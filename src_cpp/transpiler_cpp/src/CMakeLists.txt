@@ -31,6 +31,7 @@ add_library(${LIB_TRANSPILER} STATIC
                             decomposer/rule_applier.cpp
                             decomposer/decomposer.cpp
                             mapping/greedy_routing.cpp
+                            mapping/component_routing.cpp
                             mapping/sabre_routing.cpp
                             mapping/mapping_utils.cpp
                             mapping/chip_data.cpp

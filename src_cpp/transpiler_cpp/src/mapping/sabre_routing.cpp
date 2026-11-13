@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "mapping/chip_data.h"
+#include "mapping/component_routing.h"
 #include "mapping/dense_layout.h"
 #include "mapping/mapping_utils.h"
 #include "mapping/sabre_mapping.h"
@@ -255,6 +256,28 @@ std::vector<GateOperation> SABRE::all_single_qubit_mapping(
   return routed_gate_ops;
 }
 
+std::vector<int> SABRE::collect_phy_nodes() const {
+  std::set<int> phy_node_set;
+
+  // target_bits 已经先做过诱导子图过滤，剩余耦合边端点必然是其子集。
+  if (!target_bits_.empty()) {
+    phy_node_set.insert(target_bits_.begin(), target_bits_.end());
+    return std::vector<int>(phy_node_set.begin(), phy_node_set.end());
+  }
+
+  // 无 target_bits 时，把耦合边端点和有效单比特保真度节点都纳入物理图。
+  for (const auto& [qubit_a, qubit_b] : coupling_list_) {
+    phy_node_set.insert(qubit_a);
+    phy_node_set.insert(qubit_b);
+  }
+  for (size_t qubit = 0; qubit < single_qubit_fidelities_.size(); ++qubit) {
+    if (single_qubit_fidelities_[qubit] > 0.0) {
+      phy_node_set.insert(static_cast<int>(qubit));
+    }
+  }
+  return std::vector<int>(phy_node_set.begin(), phy_node_set.end());
+}
+
 SABRE::SABRE(const std::vector<std::pair<int, int>>& coupling_list,
              const std::vector<double>& edge_fidelities,
              const std::vector<double>& single_qubit_fidelities,
@@ -275,17 +298,44 @@ SABRE::SABRE(const std::vector<std::pair<int, int>>& coupling_list,
       fidelity_weight_(fidelity_weight),
       layout_method_(layout_method),
       target_bits_(target_bits) {
-  // 保存原始耦合图最大比特 ID
+  for (const auto& [qubit_a, qubit_b] : coupling_list_) {
+    if (qubit_a < 0 || qubit_b < 0) {
+      throw std::invalid_argument(
+          "Physical coupling edge contains a negative qubit ID");
+    }
+  }
+
+  // edge_fidelities 非空时必须与 coupling_list 一一对应，避免布局阶段越界。
+  if (!edge_fidelities_.empty() &&
+      edge_fidelities_.size() != coupling_list_.size()) {
+    throw std::invalid_argument("edge_fidelities size (" +
+                                std::to_string(edge_fidelities_.size()) +
+                                ") does not match coupling_list size (" +
+                                std::to_string(coupling_list_.size()) + ")");
+  }
+
+  // 保存原始芯片最大比特 ID
   max_chip_qubit_ = 0;
   for (const auto& edge : coupling_list_) {
     max_chip_qubit_ = std::max({max_chip_qubit_, edge.first, edge.second});
   }
+  if (!single_qubit_fidelities_.empty()) {
+    max_chip_qubit_ =
+        std::max(max_chip_qubit_,
+                 static_cast<int>(single_qubit_fidelities_.size()) - 1);
+  }
   if (!target_bits_.empty()) {
-    // target_bits 非空: 诱导子图 (跳过 filter_low_fidelity 与
-    // select_largest_component)
+    for (int target_bit : target_bits_) {
+      if (target_bit < 0 || target_bit > max_chip_qubit_) {
+        throw std::invalid_argument(
+            "target_bit " + std::to_string(target_bit) + " out of range [0, " +
+            std::to_string(max_chip_qubit_) + "]");
+      }
+    }
+    // target_bits 非空: 诱导子图, 跳过保真度过滤。
     induce_target_subgraph(coupling_list_, edge_fidelities_, target_bits_);
   } else {
-    // 无 target_bits: 维持原有 filter + 最大连通分量行为
+    // 无 target_bits: 先过滤低保真度边, 再保留所有物理连通分量。
     if (!edge_fidelities_.empty() && fidelity_threshold_ > 0.0) {
       ChipCalibration chip(coupling_list_, edge_fidelities_,
                            single_qubit_fidelities_);
@@ -294,10 +344,14 @@ SABRE::SABRE(const std::vector<std::pair<int, int>>& coupling_list,
       edge_fidelities_ = chip.edge_fidelities;
       single_qubit_fidelities_ = chip.single_qubit_fidelities;
     }
-    select_largest_component(coupling_list_, edge_fidelities_);
   }
 
-  build_coupling_graph(coupling_list_);
+  // 计算连通分量
+  const std::vector<int> phy_nodes = collect_phy_nodes();
+  phy_component_qubits_ =
+      component_routing::split_phy_components(coupling_list_, phy_nodes);
+
+  build_coupling_graph(coupling_list_, phy_nodes);
   init_distance_matrix();
 }
 
@@ -362,42 +416,30 @@ void SABRE::execute(
       gate_ops.begin(), gate_ops.end(), [](const GateOperation& g) {
         return g.operation_type >= OperationType::DOUBLE_QUBIT_OPERATION;
       });
-  // 多比特 + target_bits 连通性校验: 诱导子图必须单一连通
-  if (has_2q && !target_bits_.empty()) {
-    auto comp_map = find_connected_components(coupling_list_);
-    int root = -1;
-    for (int target_bit : target_bits_) {
-      auto it = comp_map.find(target_bit);
-      if (it == comp_map.end()) {
-        throw std::invalid_argument(
-            "target_bits do not form a connected graph: target_bit " +
-            std::to_string(target_bit) +
-            " is isolated in the induced subgraph");
-      }
-      if (root == -1) {
-        root = it->second;
-      } else if (it->second != root) {
-        throw std::invalid_argument(
-            "target_bits do not form a connected graph");
-      }
-    }
-  }
   std::vector<GateOperation> routed_gate_ops;
   if (!has_2q) {
     // 全单比特门: 直接映射
     routed_gate_ops = all_single_qubit_mapping(gate_ops, measure_ops);
   } else {
-    // 含双比特门 -> vf2/dense + SABRE 路由
     std::vector<int> initial_l2p;
-    if (layout_method_ == "vf2_layout") {
-      initial_l2p =
-          vf2_layout_mapping(gate_ops, coupling_list_, edge_fidelities_,
-                             single_qubit_fidelities_, logic_qubit_num_);
-    }
-    if (initial_l2p.empty()) {
-      initial_l2p = dense_layout_mapping(
+    if (phy_component_qubits_.size() == 1) {
+      // 单个物理连通分量保持原有 VF2/DenseLayout 初始映射逻辑。
+      if (layout_method_ == "vf2_layout") {
+        initial_l2p =
+            vf2_layout_mapping(gate_ops, coupling_list_, edge_fidelities_,
+                               single_qubit_fidelities_, logic_qubit_num_);
+      }
+      if (initial_l2p.empty()) {
+        initial_l2p = dense_layout_mapping(
+            gate_ops, coupling_list_, edge_fidelities_,
+            single_qubit_fidelities_, logic_qubit_num_, fidelity_weight_);
+      }
+    } else {
+      // 多个物理连通分量 -> 分量级初始映射 + 原有 SABRE 路由。
+      initial_l2p = component_routing::build_component_initial_mapping(
           gate_ops, coupling_list_, edge_fidelities_, single_qubit_fidelities_,
-          logic_qubit_num_, 0.5);
+          phy_component_qubits_, layout_method_, fidelity_weight_,
+          logic_qubit_num_);
     }
     routed_gate_ops = execute_routing(gate_ops, initial_l2p);
   }
@@ -456,13 +498,18 @@ void SABRE::init_distance_matrix() {
 }
 
 void SABRE::build_coupling_graph(
-    const std::vector<std::pair<int, int>>& coupling_list) {
+    const std::vector<std::pair<int, int>>& coupling_list,
+    const std::vector<int>& phy_nodes) {
   int max_q = 0;
   std::unordered_set<int> unique_qubits;
   for (const auto& edge : coupling_list) {
     max_q = std::max({max_q, edge.first, edge.second});
     unique_qubits.insert(edge.first);
     unique_qubits.insert(edge.second);
+  }
+  for (int phy : phy_nodes) {
+    max_q = std::max(max_q, phy);
+    unique_qubits.insert(phy);
   }
   // max_phy_qubit_id_: 用于按 ID 索引数组
   // (dist_/adj_list_/adj_matrix_/cur_l2p_/cur_p2l_)
@@ -603,6 +650,11 @@ std::vector<GateOperation> SABRE::execute_routing(
     const std::vector<int>& initial_l2p) {
   if (logic_qubit_num_ <= 0) {
     logic_qubit_num_ = get_qubit_num_from_ir(gates_list);
+  }
+  if (!initial_l2p.empty()) {
+    // 初始映射可能包含只被 measure 使用、未出现在门序列中的逻辑比特。
+    logic_qubit_num_ =
+        std::max(logic_qubit_num_, static_cast<int>(initial_l2p.size()));
   }
 
   // Node arena: all nodes owned here, stable pointers via reserve
