@@ -199,38 +199,33 @@ class TestReconstructor(unittest.TestCase):
                 prepare_data=self.mock_prepare_data,
                 results_for_execute=self.mock_results,
             )
-            try:
-                connections = [(0, 1)]
-                conn_bases = ("I", "X")
-                sorted_subcircuit_config = [0, 1]
-                evaluate_results = self.mock_results
-                topo_subcircuits = self.mock_prepare_data.topo_subcircuits
-                topo_subcircuits.get_init_meas.return_value = (
-                    ("0", "0"),
-                    ("I", "X"),
+            connections = [(0, 1)]
+            conn_bases = ("I", "X")
+            sorted_subcircuit_config = [0, 1]
+            evaluate_results = self.mock_results
+            topo_subcircuits = self.mock_prepare_data.topo_subcircuits
+            topo_subcircuits.get_init_meas.return_value = (
+                ("0", "0"),
+                ("I", "X"),
+            )
+            with patch(
+                "wy_qcos.transpiler.common.wirecut.reconstructor."
+                "tensor_product"
+            ) as mock_tensor_product:
+                mock_tensor_product.return_value = np.array([
+                    0.1,
+                    0.2,
+                    0.3,
+                    0.4,
+                ])
+                result = reconstructor.compute_tensor_product_for_bases(
+                    conn_bases,
+                    connections,
+                    sorted_subcircuit_config,
+                    evaluate_results,
+                    topo_subcircuits,
                 )
-                with patch(
-                    "wy_qcos.transpiler.common.wirecut.reconstructor."
-                    "tensor_product"
-                ) as mock_tensor_product:
-                    mock_tensor_product.return_value = np.array([
-                        0.1,
-                        0.2,
-                        0.3,
-                        0.4,
-                    ])
-                    result = reconstructor.compute_tensor_product_for_bases(
-                        conn_bases,
-                        connections,
-                        sorted_subcircuit_config,
-                        evaluate_results,
-                        topo_subcircuits,
-                    )
-                    assert isinstance(result, np.ndarray)
-            except Exception as e:
-                self.skipTest(
-                    f"compute_tensor_product_for_bases test failed: {e}"
-                )
+                assert isinstance(result, np.ndarray)
 
     def test_reconstructor_get_measure_config_length_fixed(self):
         """Test the method for obtaining measurement configuration length."""
@@ -254,18 +249,15 @@ class TestReconstructor(unittest.TestCase):
             "Reconstructor.reconstruct"
         ) as mock_reconstruct:
             mock_reconstruct.return_value = np.array([0.25, 0.25, 0.25, 0.25])
-            try:
-                reconstructor = Reconstructor(
-                    prepare_data=self.mock_prepare_data,
-                    results_for_execute=self.mock_results,
-                )
-                assert reconstructor.reconstructed_probis is not None
-                assert isinstance(reconstructor.measure_config_length, dict)
-                assert isinstance(reconstructor.sorted_subcircuit_config, list)
-                result = reconstructor.reconstructed_prob
-                assert isinstance(result, np.ndarray)
-            except Exception as e:
-                self.skipTest(f"Full workflow test failed: {e}")
+            reconstructor = Reconstructor(
+                prepare_data=self.mock_prepare_data,
+                results_for_execute=self.mock_results,
+            )
+            assert reconstructor.reconstructed_prob is not None
+            assert isinstance(reconstructor.measure_config_length, dict)
+            assert isinstance(reconstructor.sorted_subcircuit_config, list)
+            result = reconstructor.reconstructed_prob
+            assert isinstance(result, np.ndarray)
 
     def test_parse_results_from_hardware_service(self):
         """Test the parse_results_from_hardware_service method."""

@@ -314,10 +314,9 @@ class TestTranspilerCmss:
 
     @staticmethod
     def _read_qasm(samples_dir, qasm_rel_path):
-        """读取 samples 下的 qasm 文件, 缺失时跳过测试."""
+        """读取 samples 下的 qasm 文件, 缺失时断言失败."""
         qasm_file = Path(f"{samples_dir}/{qasm_rel_path}")
-        if not qasm_file.exists():
-            pytest.skip(f"qasm file not found: {qasm_rel_path}")
+        assert qasm_file.exists(), f"qasm file not found: {qasm_rel_path}"
         qasm_data = Library.read_file(str(qasm_file))
         assert qasm_data is not None
         return qasm_data
@@ -376,8 +375,9 @@ class TestTranspilerCmss:
         tech_type = driver.get_tech_type()
 
         qpu_cfg = self._load_qpu_cfg(chip_name, toml_rel_path)
-        if qpu_cfg is None:
-            pytest.skip(f"topology config not found: {toml_rel_path}")
+        assert qpu_cfg is not None, (
+            f"topology config not found: {toml_rel_path}"
+        )
         qasm_data = self._read_qasm(self.samples_dir, qasm_rel_path)
 
         orig_state = (

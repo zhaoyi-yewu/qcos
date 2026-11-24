@@ -256,45 +256,32 @@ class TestDD(unittest.TestCase):
         max_memory = 16
         is_complete_reconstruction = True
         nqubits = 4
-        try:
-            prob_dist, sparse_list = reconstruct_prob_from_bins(
-                subcircuit_out_qubits=subcircuit_out_qubits,
-                dd_bins=dd_bins,
-                max_memory=max_memory,
-                is_complete_reconstruction=is_complete_reconstruction,
-            )
-            if prob_dist is not None:
-                assert isinstance(prob_dist, np.ndarray)
-                assert isinstance(sparse_list, list)
-                assert len(prob_dist) == 2**nqubits
-                np.testing.assert_almost_equal(np.sum(prob_dist), 1.0)
-            else:
-                self.skipTest(
-                    "Function returned None, may need more complex test data"
-                )
-        except Exception as e:
-            self.skipTest(f"Function raised exception: {e}")
+        prob_dist, sparse_list = reconstruct_prob_from_bins(
+            subcircuit_out_qubits=subcircuit_out_qubits,
+            dd_bins=dd_bins,
+            max_memory=max_memory,
+            is_complete_reconstruction=is_complete_reconstruction,
+        )
+        assert isinstance(prob_dist, np.ndarray)
+        # Complete reconstruction returns no sparse list
+        assert sparse_list is None
+        assert len(prob_dist) == 2**nqubits
+        np.testing.assert_almost_equal(np.sum(prob_dist), 1.0)
 
     def test_merge_prob_vector_empty_states(self):
         """Testing the merging probability vector."""
         unmerged_prob = np.array([0.25, 0.25, 0.25, 0.25])
         qubit_states = []
-        try:
-            result = merge_prob_vector(unmerged_prob, qubit_states)
-            assert isinstance(result, np.ndarray)
-        except Exception as e:
-            self.skipTest(f"merge_prob_vector with empty states failed: {e}")
+        result = merge_prob_vector(unmerged_prob, qubit_states)
+        assert isinstance(result, np.ndarray)
 
     def test_merge_prob_vector_mixed_states(self):
         """Testing the merging probability vector."""
-        unmerged_prob = np.array([0.1, 0.2, 0.3, 0.4])
+        unmerged_prob = np.array([0.1, 0.2, 0.3, 0.4, 0.0, 0.0, 0.0, 0.0])
         qubit_states = ["active", "merged", "active"]
-        try:
-            result = merge_prob_vector(unmerged_prob, qubit_states)
-            assert isinstance(result, np.ndarray)
-            np.testing.assert_almost_equal(np.sum(result), 1.0)
-        except Exception as e:
-            self.skipTest(f"merge_prob_vector with mixed states failed: {e}")
+        result = merge_prob_vector(unmerged_prob, qubit_states)
+        assert isinstance(result, np.ndarray)
+        np.testing.assert_almost_equal(np.sum(result), 1.0)
 
     def test_reconstruct_prob_from_bins_edge_cases_1(self):
         """Testing the boundary cases of reconstruct_prob_from_bins."""
@@ -327,20 +314,14 @@ class TestDD(unittest.TestCase):
         }
         max_memory = 4
         is_complete_reconstruction = False
-        try:
-            prob_dist, sparse_list = reconstruct_prob_from_bins(
-                subcircuit_out_qubits=subcircuit_out_qubits,
-                dd_bins=dd_bins,
-                max_memory=max_memory,
-                is_complete_reconstruction=is_complete_reconstruction,
-            )
-            if prob_dist is not None:
-                assert isinstance(prob_dist, np.ndarray)
-                assert isinstance(sparse_list, list)
-            else:
-                self.skipTest("Function returned None with complex test data")
-        except Exception as e:
-            self.skipTest(f"reconstruct_prob_from_bins edge case failed: {e}")
+        prob_dist, sparse_list = reconstruct_prob_from_bins(
+            subcircuit_out_qubits=subcircuit_out_qubits,
+            dd_bins=dd_bins,
+            max_memory=max_memory,
+            is_complete_reconstruction=is_complete_reconstruction,
+        )
+        assert isinstance(prob_dist, np.ndarray)
+        assert isinstance(sparse_list, list)
 
     def test_dd_workflow_with_different_depths(self):
         """Testing the DD workflow at different depths."""
@@ -450,7 +431,7 @@ class TestDD(unittest.TestCase):
                 1: {("0", "Z"): [0.3, 0.7]},
             }
             mock_asign_probability.return_value = {
-                ("0", "Z"): np.array([0.6, 0.4])
+                ("0", "Z"): np.array([0.25, 0.25, 0.25, 0.25])
             }
             mock_reconstructor_instance = MagicMock()
             mock_reconstructor_instance.reconstructed_prob = np.array([
@@ -468,11 +449,9 @@ class TestDD(unittest.TestCase):
                 max_memory=self.max_memory,
                 max_depths=self.max_depths,
             )
-            try:
-                dd.dd()
-                assert isinstance(dd.dd_bins, dict)
-            except Exception as e:
-                self.skipTest(f"DD workflow test failed: {e}")
+            dd.dd()
+            assert isinstance(dd.dd_bins, dict)
+            assert len(dd.dd_bins) > 0
 
     def test_dd_assign_probabilities(self):
         """Testing the DD probability allocation method."""

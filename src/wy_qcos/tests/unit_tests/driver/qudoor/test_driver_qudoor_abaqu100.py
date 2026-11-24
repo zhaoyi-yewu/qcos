@@ -34,7 +34,6 @@ from wy_qcos.driver.qudoor.driver_qudoor_base import (
 )
 from wy_qcos.device.device import Device
 
-
 # -- helpers ---------------------------------------------------------------
 
 
