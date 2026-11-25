@@ -15,17 +15,17 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
-"""Generic, Qiskit-free workflow for *wire* cutting only.
+"""Generic native workflow for *wire* cutting only.
 
 The public workflow is:
 
 ``find_wire_cuts`` -> ``apply_wire_cuts`` ->
 ``generate_wire_cutting_experiments`` -> ``reconstruct_expectation_values``.
 
-The circuit is represented by :class:`.Circuit`; therefore no Qiskit circuit,
-primitive, result type, or backend is required.  The automatic planner only
-inserts cuts immediately before a multi-qubit operation.  It never cuts a
-gate, and it works with any unitary arity supported by ``Circuit``.
+The workflow uses the project's :class:`.Circuit` representation and result
+types.  The automatic planner only inserts cuts immediately before a
+multi-qubit operation.  It never cuts a gate, and it works with any unitary
+arity supported by ``Circuit``.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations, count, product
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import TypeAlias
 
 import numpy as np
 
@@ -48,7 +49,7 @@ from ._wire_cutting_core import (
 )
 
 
-ComplexArray = np.ndarray
+ComplexArray: TypeAlias = np.ndarray
 
 
 def _finite_or_infinite_power(base: float, exponent: int) -> float:
@@ -394,13 +395,13 @@ def find_width_limited_wire_cuts(
 ) -> CutPlan:
     """Find a minimum-cut pure-LO wire-cut plan for two-qubit circuits.
 
-    This is a native-model implementation of the pure-wire subset of
-    Qiskit's ``LOCutsOptimizer``.  At every two-qubit gate it performs a
-    Dijkstra best-first search over ``apply``, ``cut left``, ``cut right``,
-    and ``cut both``.  Search states explicitly retain the current wire map,
-    a union-find partition with fragment widths, and upstream-compatible
-    ``no-merge`` constraints.  The latter prevent the two sides of a prior
-    cut from being joined together by a later gate.
+    This implements the pure-wire subset of the project's
+    ``LOCutsOptimizer``.  At every two-qubit gate it performs a Dijkstra
+    best-first search over ``apply``, ``cut left``, ``cut right``, and ``cut
+    both``.  Search states explicitly retain the current wire map, a
+    union-find partition with fragment widths, and upstream-compatible
+    ``no-merge`` constraints.  The latter prevent the two sides of a prior cut
+    from being joined together by a later gate.
 
     Each LO wire cut multiplies QPD gamma by four.  Consequently minimizing
     gamma is exactly the same as minimizing the number of cuts (and the
