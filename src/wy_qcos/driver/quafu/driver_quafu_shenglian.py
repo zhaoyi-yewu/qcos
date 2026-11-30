@@ -32,6 +32,8 @@ class DriverQuafuShenglian(DriverQuafuBase):
     def __init__(self):
         """Initialize the Quafu Shenglian driver."""
         super().__init__()
+        self.vendor_name = "北京量子院"
+        self.deprecated = False
         self.alias_name = "北京量子院-夸父-Shenglian 超导驱动"
         self.description = "北京量子院-夸父-Shenglian 超导驱动"
         self.max_qubits = 84

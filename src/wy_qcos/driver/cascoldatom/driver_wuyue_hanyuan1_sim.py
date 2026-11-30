@@ -30,6 +30,8 @@ class DriverWuyueHanyuan1Sim(DriverWuyueHanyuan1):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "中科酷原"
+        self.deprecated = False
         self.version = "0.0.1"
         self.alias_name = "WY-中科酷原-汉原1 中性原子驱动-Sim"
         self.description = "WY-中科酷原-汉原1 中性原子驱动-Sim"

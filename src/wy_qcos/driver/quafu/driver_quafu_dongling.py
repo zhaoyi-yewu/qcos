@@ -32,6 +32,8 @@ class DriverQuafuDongling(DriverQuafuBase):
     def __init__(self):
         """Initialize the Quafu Dongling driver."""
         super().__init__()
+        self.vendor_name = "北京量子院"
+        self.deprecated = False
         self.alias_name = "北京量子院-夸父-Dongling 超导驱动"
         self.description = "北京量子院-夸父-Dongling 超导驱动"
         self.max_qubits = 84

@@ -48,6 +48,8 @@ class DriverQudoorAbaQu100(DriverQudoorBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "启科量子"
+        self.deprecated = False
         self.alias_name = "启科量子 AbaQu100 离子阱驱动"
         self.description = "启科量子 AbaQu100 离子阱驱动"
         self.supported_basis_gates = [

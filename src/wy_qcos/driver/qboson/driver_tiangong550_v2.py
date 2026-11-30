@@ -30,6 +30,8 @@ class DriverTiangong550V2(DriverTiangongBase):
     def __init__(self):
         """Initialize the Tiangong 550 V2 driver."""
         super().__init__()
+        self.vendor_name = "玻色量子"
+        self.deprecated = False
         self.alias_name = "玻色量子-天工550光量子伊辛机驱动-V2"
         self.description = "玻色量子-天工550光量子伊辛机驱动-V2"
         self.max_qubits = 550

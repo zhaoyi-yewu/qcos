@@ -30,6 +30,8 @@ class DriverCetcBaihua(DriverCetcBase):
     def __init__(self):
         """Initialize the CETC Baihua driver."""
         super().__init__()
+        self.vendor_name = "国基量子"
+        self.deprecated = False
         self.computer_type = 60  # baihua backend
         self.alias_name = "国基量子 百花 超导驱动"
         self.description = "国基量子 百花 超导驱动"
