@@ -28,9 +28,9 @@ cd WuYue
 git init
 git remote add origin ssh://git@gitlab.cmss.com:2223/OCRI/WuYueOs.git
 git remote add gitee git@gitee.com:OpenWuYue/qcos.git
-git checkout --orphan dev_gitee
-git pull origin dev_gitee --allow-unrelated-histories
-git branch --set-upstream-to=origin/dev_gitee dev_gitee
+git checkout --orphan develop
+git pull origin develop --allow-unrelated-histories
+git branch --set-upstream-to=origin/develop develop
 
 git checkout --orphan temp
 git rm -rf .
