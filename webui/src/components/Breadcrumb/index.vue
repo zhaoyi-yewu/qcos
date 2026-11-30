@@ -48,8 +48,9 @@ export default {
       let matched = this.$route.matched.filter(item => item.meta && item.meta.title)
       const first = matched[0]
 
-      if (!this.isDashboard(first)) {
-        matched = [{ path: '/dashboard', meta: { title: '首页' }}].concat(matched)
+      const isHomeRoute = first && first.path === '/'
+      if (!this.isDashboard(first) && !isHomeRoute) {
+        matched = [{ path: '/overview', meta: { title: '首页' }}].concat(matched)
       }
 
       // insert parent list page when activeMenu is set

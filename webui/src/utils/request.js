@@ -25,7 +25,7 @@ const service = axios.create({
   // by jsonrpc.js / httpRequest using the active endpoint's url.
   baseURL: '',
   // withCredentials: true, // send cookies when cross-domain requests
-  timeout: 5000 // request timeout
+  timeout: 30000 // request timeout
 })
 
 // request interceptor
