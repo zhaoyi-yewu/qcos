@@ -59,9 +59,15 @@ handlers:
     level: NOTSET
     class: logging.handlers.RotatingFileHandler
     formatter: file
-    filename: /var/log/qcos/prefect.log
+    filename: /var/log/qcos/prefect/prefect.log
     maxBytes: 10485760
-    backupCount: 10
+    # Unlimited backups: RotatingFileHandler has no "unlimited" mode --
+    # backupCount=0 actually DISABLES rollover (doRollover skips the
+    # rename chain, the file grows forever). A huge sentinel count keeps
+    # rotation working while never discarding an archive. (-1 in QCOS
+    # configs is the unlimited convention; Prefect's dictConfig schema
+    # requires a plain int here, so the sentinel is spelled out.)
+    backupCount: 1000000
     encoding: utf-8
 
 loggers:

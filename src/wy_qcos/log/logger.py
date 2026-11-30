@@ -175,6 +175,11 @@ class SecureRotatingFileHandler(RotatingFileHandler):
     """Rotate logs opened with restrictive permissions and UTF-8."""
 
     def _open(self):
+        # Log files may live in per-device subdirectories that do not
+        # exist yet; RotatingFileHandler itself never creates parent
+        # dirs (init and every rollover go through _open).
+        log_dir = os.path.dirname(os.path.abspath(self.baseFilename))
+        os.makedirs(log_dir, exist_ok=True)
         return open(
             self.baseFilename,
             self.mode,
@@ -211,7 +216,7 @@ def init_logger(
     *,
     logfile=None,
     max_bytes=10000000,
-    backup_count=10,
+    backup_count=-1,
     console=True,
     compression=True,
     quiet=False,
@@ -221,6 +226,11 @@ def init_logger(
     handlers = []
 
     if logfile and len(logfile) > 0:
+        # -1 (unlimited) is the QCOS convention; RotatingFileHandler
+        # needs a concrete backupCount (0 would disable rollover
+        # entirely), so translate the sentinel to a huge count.
+        if backup_count == -1:
+            backup_count = 1000000
         if compression:
             file_stream_handler = CompressedRotatingFileHandler(
                 logfile,
