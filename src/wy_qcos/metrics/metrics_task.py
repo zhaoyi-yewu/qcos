@@ -47,11 +47,14 @@ PREFECT_CHECK_TIMEOUT = 3.0
 WORKER_CHECK_TIMEOUT = 5.0
 WORKER_CHECK_RETRY_DELAY = 2.0
 REDIS_CHECK_TIMEOUT = 2.0
+RESOURCE_CHECK_TIMEOUT = 8.0
 METRICS_TOTAL_TIMEOUT = 15.0
 
 _redis_client = None
 _worker_check_executor = None
 _executor_lock = threading.Lock()
+_resource_pool_query_lock = threading.Lock()
+_resource_worker_query_lock = threading.Lock()
 _app = None
 
 
@@ -546,6 +549,185 @@ async def update_system_health_metrics():
         )
 
 
+def _call_resource_query(lock, query):
+    """Prevent new queries while a timed-out synchronous call is alive."""
+    if not lock.acquire(blocking=False):
+        raise TimeoutError("Previous resource query is still running")
+    try:
+        return query()
+    finally:
+        lock.release()
+
+
+def _collect_device_snapshots():
+    """Read effective device states from the in-process device manager."""
+    device_manager = scheduler.get_device_manager()
+    if device_manager is None:
+        raise RuntimeError("Device manager is not initialized")
+
+    snapshots = []
+    devices = device_manager.get_devices()
+    for device_name, device in sorted(devices.items()):
+        status, _ = device.get_effective_status()
+        snapshots.append({
+            "device": device_name,
+            "status": status or "unknown",
+            "enabled": device.get_enable() is True,
+        })
+    return snapshots
+
+
+def _mark_resource_collection_failure(resource_metrics, resource, error):
+    """Expose a failed source query and remove stale resource samples."""
+    logger.warning("Failed to collect %s metrics: %s", resource, error)
+    resource_metrics.clear(resource)
+    resource_metrics.update_collection_status(resource, False)
+
+
+def _raise_if_cancelled(result):
+    """Preserve task cancellation when gather returns exceptions."""
+    if isinstance(result, asyncio.CancelledError):
+        raise result
+
+
+async def update_resource_metrics():
+    """Refresh device, work pool, worker and work queue gauges."""
+    resource_metrics = get_metrics_collector().resource_metrics
+
+    devices = None
+    try:
+        devices = _collect_device_snapshots()
+        resource_metrics.update_devices(devices)
+        resource_metrics.update_collection_status(
+            resource_metrics.RESOURCE_DEVICE,
+            True,
+        )
+    except Exception as error:
+        _mark_resource_collection_failure(
+            resource_metrics,
+            resource_metrics.RESOURCE_DEVICE,
+            error,
+        )
+
+    task_manager = scheduler.get_task_manager()
+    if task_manager is None:
+        task_manager_error = RuntimeError("Task manager is not initialized")
+        for resource in (
+            resource_metrics.RESOURCE_WORK_POOL,
+            resource_metrics.RESOURCE_WORKER,
+            resource_metrics.RESOURCE_WORK_QUEUE,
+        ):
+            _mark_resource_collection_failure(
+                resource_metrics, resource, task_manager_error
+            )
+        return
+
+    executor = _get_worker_check_executor()
+    pool_result, worker_result = await asyncio.gather(
+        call_sync_with_timeout(
+            _call_resource_query,
+            timeout=RESOURCE_CHECK_TIMEOUT,
+            executor=executor,
+            lock=_resource_pool_query_lock,
+            query=task_manager.list_work_pools,
+        ),
+        call_sync_with_timeout(
+            _call_resource_query,
+            timeout=RESOURCE_CHECK_TIMEOUT,
+            executor=executor,
+            lock=_resource_worker_query_lock,
+            query=task_manager.list_workers,
+        ),
+        return_exceptions=True,
+    )
+    _raise_if_cancelled(pool_result)
+    _raise_if_cancelled(worker_result)
+
+    if (
+        isinstance(pool_result, list)
+        and not pool_result
+        and getattr(task_manager, "_client", None) is None
+    ):
+        pool_result = RuntimeError("Prefect async client is not initialized")
+    if isinstance(worker_result, list):
+        if devices is None:
+            worker_result = RuntimeError(
+                "Device query failed; worker enablement is unknown"
+            )
+        elif (
+            not worker_result
+            and getattr(task_manager, "_sync_client", None) is None
+        ):
+            worker_result = RuntimeError(
+                "Prefect sync client is not initialized"
+            )
+        elif isinstance(pool_result, Exception):
+            worker_result = RuntimeError(
+                "Work pool query failed; worker completeness is unknown"
+            )
+        elif isinstance(pool_result, list):
+            # list_workers() emits one record for every readable pool,
+            # including no_workers. Any missing pool therefore means its
+            # internal exception fallback hid a partial query failure.
+            expected_pools = {pool["work_pool_name"] for pool in pool_result}
+            actual_pools = {worker["work_pool"] for worker in worker_result}
+            missing_pools = expected_pools - actual_pools
+            if missing_pools:
+                worker_result = RuntimeError(
+                    "Worker query missing work pools: "
+                    + ", ".join(sorted(missing_pools))
+                )
+
+    if isinstance(pool_result, Exception):
+        for resource in (
+            resource_metrics.RESOURCE_WORK_POOL,
+            resource_metrics.RESOURCE_WORK_QUEUE,
+        ):
+            _mark_resource_collection_failure(
+                resource_metrics, resource, pool_result
+            )
+    else:
+        try:
+            resource_metrics.update_work_pools(pool_result)
+            for resource in (
+                resource_metrics.RESOURCE_WORK_POOL,
+                resource_metrics.RESOURCE_WORK_QUEUE,
+            ):
+                resource_metrics.update_collection_status(resource, True)
+        except Exception as error:
+            for resource in (
+                resource_metrics.RESOURCE_WORK_POOL,
+                resource_metrics.RESOURCE_WORK_QUEUE,
+            ):
+                _mark_resource_collection_failure(
+                    resource_metrics, resource, error
+                )
+
+    if isinstance(worker_result, Exception):
+        _mark_resource_collection_failure(
+            resource_metrics,
+            resource_metrics.RESOURCE_WORKER,
+            worker_result,
+        )
+    else:
+        try:
+            resource_metrics.update_workers(
+                worker_result,
+                devices=devices,
+                work_pools=pool_result,
+            )
+            resource_metrics.update_collection_status(
+                resource_metrics.RESOURCE_WORKER,
+                True,
+            )
+        except Exception as error:
+            _mark_resource_collection_failure(
+                resource_metrics,
+                resource_metrics.RESOURCE_WORKER,
+                error,
+            )
+
+
 def _collect_system_stats_sync():
     """Synchronously collect all psutil metrics (blocking).
 
@@ -657,6 +839,7 @@ async def update_metrics_task_async():
                 update_job_metrics(),
                 update_system_health_metrics(),
                 update_system_stats_metrics(),
+                update_resource_metrics(),
             ),
             timeout=METRICS_TOTAL_TIMEOUT,
         )

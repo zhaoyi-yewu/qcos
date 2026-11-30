@@ -32,6 +32,8 @@ from prometheus_client import (
 )
 
 from wy_qcos.common.constant import Constant
+from wy_qcos.metrics.resource_metrics import ResourceMetrics
+from wy_qcos.metrics.victorialogs_metrics import VictoriaLogsMetrics
 
 logger = logging.getLogger(__name__)
 
@@ -633,6 +635,12 @@ class MetricsCollector:
 
         # System stats metrics (process + host CPU/memory/disk)
         self.system_stats_metrics = SystemStatsMetrics()
+
+        # Device and Prefect scheduling resource metrics
+        self.resource_metrics = ResourceMetrics()
+
+        # VictoriaLogs low-level log audit metrics
+        self.victorialogs_metrics = VictoriaLogsMetrics()
 
         logger.info("MetricsCollector initialized")
 

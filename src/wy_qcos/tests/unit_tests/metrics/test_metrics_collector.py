@@ -29,6 +29,7 @@ from wy_qcos.metrics.metrics_collector import (
     MetricsCollector,
     SystemHealthMetrics,
 )
+from wy_qcos.metrics.resource_metrics import ResourceMetrics
 
 
 def clear_prometheus_registry():
@@ -370,6 +371,251 @@ class TestAPIMetrics(unittest.TestCase):
             assert stats["last_day_requests"] == 3
 
 
+class TestResourceMetrics(unittest.TestCase):
+    """Test cases for device and scheduling resource metrics."""
+
+    def setUp(self):
+        clear_prometheus_registry()
+        self.metrics = ResourceMetrics()
+
+    def tearDown(self):
+        clear_prometheus_registry()
+
+    def test_device_update_removes_stale_status_and_devices(self):
+        self.metrics.update_devices([
+            {"device": "d1", "status": "online", "enabled": True},
+            {"device": "d2", "status": "disconnected", "enabled": True},
+        ])
+
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_online",
+                {"device": "d1", "status": "online", "enabled": "true"},
+            )
+            == 1
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_online",
+                {"device": "d2", "status": "disconnected", "enabled": "true"},
+            )
+            == 0
+        )
+
+        self.metrics.update_devices([
+            {"device": "d1", "status": "busy", "enabled": True},
+        ])
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_online",
+                {"device": "d1", "status": "online", "enabled": "true"},
+            )
+            is None
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_online",
+                {"device": "d1", "status": "busy", "enabled": "true"},
+            )
+            == 1
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_online",
+                {"device": "d2", "status": "disconnected", "enabled": "true"},
+            )
+            is None
+        )
+
+    def test_work_pool_queue_and_worker_samples(self):
+        pools = [
+            {
+                "work_pool_name": "dev|d1",
+                "work_pool_type": "dev",
+                "work_pool_infra_type": "process",
+                "status": "ready",
+                "healthy": True,
+                "enable": True,
+                "queues": [
+                    {
+                        "queue_name": "default",
+                        "status": "ready",
+                        "healthy": True,
+                        "enable": True,
+                        "late_runs_count": 2,
+                    }
+                ],
+            }
+        ]
+        self.metrics.update_work_pools(pools)
+        self.metrics.update_workers(
+            [
+                {
+                    "worker_name": "",
+                    "work_pool": "dev|d1",
+                    "device_name": "d1",
+                    "worker_status": "no_workers",
+                }
+            ],
+            devices=[{"device": "d1", "enabled": True}],
+            work_pools=pools,
+        )
+
+        pool_labels = {
+            "work_pool": "dev|d1",
+            "work_pool_type": "dev",
+            "work_pool_infra_type": "process",
+            "status": "ready",
+            "enabled": "true",
+        }
+        queue_labels = {
+            "work_pool": "dev|d1",
+            "work_queue": "default",
+            "status": "ready",
+            "enabled": "true",
+        }
+        assert (
+            REGISTRY.get_sample_value("qcos_work_pool_healthy", pool_labels)
+            == 1
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_work_pool_queue_count", {"work_pool": "dev|d1"}
+            )
+            == 1
+        )
+        assert (
+            REGISTRY.get_sample_value("qcos_work_queue_healthy", queue_labels)
+            == 1
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_work_queue_late_runs",
+                {"work_pool": "dev|d1", "work_queue": "default"},
+            )
+            == 2
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_worker_online",
+                {
+                    "worker": "",
+                    "work_pool": "dev|d1",
+                    "device": "d1",
+                    "status": "no_workers",
+                    "enabled": "true",
+                },
+            )
+            == 0
+        )
+
+    def test_disabled_device_worker_is_not_expected_to_run(self):
+        self.metrics.update_workers(
+            [
+                {
+                    "worker_name": "",
+                    "work_pool": "dev|d1",
+                    "device_name": "d1",
+                    "worker_status": "no_workers",
+                }
+            ],
+            devices=[{"device": "d1", "enabled": False}],
+            work_pools=[{"work_pool_name": "dev|d1", "enable": True}],
+        )
+
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_worker_online",
+                {
+                    "worker": "",
+                    "work_pool": "dev|d1",
+                    "device": "d1",
+                    "status": "no_workers",
+                    "enabled": "false",
+                },
+            )
+            == 0
+        )
+
+    def test_unknown_pool_and_queue_health_uses_minus_one(self):
+        pools = [
+            {
+                "work_pool_name": "dev|d1",
+                "work_pool_type": "dev",
+                "work_pool_infra_type": "process",
+                "status": None,
+                "healthy": None,
+                "enable": True,
+                "queues": [
+                    {
+                        "queue_name": "default",
+                        "status": "ready",
+                        "healthy": None,
+                        "enable": True,
+                        "late_runs_count": None,
+                    }
+                ],
+            }
+        ]
+        self.metrics.update_work_pools(pools)
+
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_work_pool_healthy",
+                {
+                    "work_pool": "dev|d1",
+                    "work_pool_type": "dev",
+                    "work_pool_infra_type": "process",
+                    "status": "unknown",
+                    "enabled": "true",
+                },
+            )
+            == -1
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_work_queue_healthy",
+                {
+                    "work_pool": "dev|d1",
+                    "work_queue": "default",
+                    "status": "ready",
+                    "enabled": "true",
+                },
+            )
+            == -1
+        )
+
+    def test_collection_failure_clears_samples_but_keeps_last_success(self):
+        self.metrics.update_devices([
+            {"device": "d1", "status": "online", "enabled": True},
+        ])
+        self.metrics.update_collection_status("device", True, timestamp=123)
+        self.metrics.clear("device")
+        self.metrics.update_collection_status("device", False)
+
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_online",
+                {"device": "d1", "status": "online", "enabled": "true"},
+            )
+            is None
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_resource_metrics_collection_success",
+                {"resource": "device"},
+            )
+            == 0
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_resource_metrics_last_success_timestamp",
+                {"resource": "device"},
+            )
+            == 123
+        )
+
+
 class TestMetricsCollector(unittest.TestCase):
     """Test cases for MetricsCollector singleton class."""
 
@@ -463,6 +709,22 @@ class TestMetricsCollector(unittest.TestCase):
 
         assert isinstance(metrics_output, bytes)
         assert len(metrics_output) > 0
+
+    def test_resource_metrics_in_prometheus_output(self):
+        """Test that resource samples are exposed by the /metrics registry."""
+        self.collector.resource_metrics.update_devices([
+            {"device": "d1", "status": "online", "enabled": True},
+        ])
+
+        output = self.collector.get_metrics().decode("utf-8")
+
+        assert (
+            'qcos_device_online{device="d1",enabled="true",status="online"} '
+            "1.0"
+        ) in output
+        assert (
+            'qcos_resource_metrics_collection_success{resource="device"} 0.0'
+        ) in output
 
     def test_get_content_type(self):
         """Test getting content type for metrics."""
