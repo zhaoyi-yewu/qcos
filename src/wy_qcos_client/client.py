@@ -93,7 +93,9 @@ class Client:
         self.user_url = f"{endpoint_url}/user"
         self.project_url = f"{endpoint_url}/project"
         self.system_url = f"{endpoint_url}/system"
+        self.workflows_url = f"{endpoint_url}/workflows"
         self.metrics_url = f"{endpoint_url}/metrics"
+        self.alertmanager_url = f"{endpoint_url}/proxy/alertmanager"
         self.flavor_url = f"{endpoint_url}/flavor"
         self.device_group_url = f"{endpoint_url}/device_group"
 
@@ -661,6 +663,7 @@ class Client:
         )
         return status_code, reason, text, result
 
+    # [Workflow]
     def list_workers(
         self, *, filters=None, pagination=None, sort=None, search=None
     ):
@@ -680,13 +683,71 @@ class Client:
 
         # construct data and call json rpc
         status_code, reason, text, result = self.call_json_rpc(
-            self.system_url,
+            self.workflows_url,
             method_name,
             body_data=None,
             filters=filters,
             pagination=pagination,
             sort=sort,
             search=search,
+        )
+        return status_code, reason, text, result
+
+    def get_worker(self, *, worker_name):
+        """Get a single prefect worker by worker name.
+
+        Args:
+            worker_name: worker name
+
+        Returns:
+            worker information
+        """
+        method_name = "get_worker"
+        data = {"worker_name": worker_name}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.workflows_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def list_work_pools(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
+        """List prefect work pools with queue details.
+
+        Args:
+            filters: filter conditions dict
+            pagination: pagination params dict
+            sort: sort fields list
+            search: global search keyword for OR fuzzy matching
+
+        Returns:
+            list of work pools
+        """
+        method_name = "list_work_pools"
+        status_code, reason, text, result = self.call_json_rpc(
+            self.workflows_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
+        return status_code, reason, text, result
+
+    def get_work_pools(self, *, work_pool_names):
+        """Get selected prefect work pools with queue details.
+
+        Args:
+            work_pool_names: list of work pool names
+
+        Returns:
+            selected work pools
+        """
+        method_name = "get_work_pools"
+        data = {"work_pool_names": work_pool_names}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.workflows_url, method_name, data
         )
         return status_code, reason, text, result
 
@@ -704,7 +765,7 @@ class Client:
         # construct data and call json rpc
         data = {"worker_name": worker_name}
         status_code, reason, text, result = self.call_json_rpc(
-            self.system_url, method_name, data
+            self.workflows_url, method_name, data
         )
         return status_code, reason, text, result
         return status_code, reason, text, result
@@ -2024,18 +2085,74 @@ class Client:
         return status_code, reason, text, result
 
     # [Proxy]
-    def get_proxy_health(self):
-        """Get reverse-proxy upstream health status.
+    def list_proxies(self):
+        """List reverse-proxy upstream health status.
 
         Returns:
             Health status of every registered proxy target
             (Prometheus, Alertmanager, ...)
         """
-        method_name = "get_proxy_health"
+        method_name = "list_proxies"
         status_code, reason, text, result = self.call_json_rpc(
             self.metrics_url, method_name, body_data=None
         )
         return status_code, reason, text, result
+
+    def get_proxy(self, proxy_name):
+        """Get one reverse-proxy upstream by name.
+
+        Args:
+            proxy_name: Proxy path segment, e.g. ``prometheus``
+
+        Returns:
+            Configuration and health status of the selected proxy target
+        """
+        method_name = "get_proxy"
+        data = {"name": proxy_name}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.metrics_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alerts(self):
+        """Get current alerts from Alertmanager.
+
+        Returns:
+            List of Alertmanager alert objects, or None when Alertmanager
+            is disabled or unreachable.
+
+        Raises:
+            errors.GenericException: On an HTTP or response parsing error.
+        """
+        try:
+            response = requests.get(
+                f"{self.alertmanager_url}/api/v2/alerts",
+                headers=self._ai_headers(),
+                timeout=Client.timeout,
+                verify=self._ai_verify(),
+                cert=self._ai_cert(),
+            )
+        except requests.exceptions.RequestException:
+            return None
+
+        if response.status_code in (
+            HttpCode.ERROR_NOT_FOUND,
+            502,
+            HttpCode.ERROR_SERVICE_UNAVAILABLE,
+            504,
+        ):
+            return None
+        if response.status_code != HttpCode.SUCCESS_OK:
+            raise errors.GenericException(
+                "Failed to get alerts "
+                f"[status_code: {response.status_code}]: {response.text}"
+            )
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise errors.GenericException(
+                "Invalid JSON response from alert manager"
+            ) from exc
 
     # [AI Agent]
     # The AI endpoints are plain REST (not JSON-RPC) and the chat

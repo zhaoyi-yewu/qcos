@@ -51,6 +51,7 @@ class QcosShell(App):
     CMD_GROUP_DEFAULT = "Default"
     CMD_GROUP_VERSION = "Version"
     CMD_GROUP_SYSTEM = "System"
+    CMD_GROUP_WORKFLOW = "Workflow"
     CMD_GROUP_AUTH = "Auth"
     CMD_GROUP_USER = "User"
     CMD_GROUP_PROJECT = "Project"
@@ -62,11 +63,13 @@ class QcosShell(App):
     CMD_GROUP_DEVICE_GROUP = "DeviceGroup"
     CMD_GROUP_METRICS = "Metrics"
     CMD_GROUP_PROXY = "Proxy"
+    CMD_GROUP_ALERTS = "Alerts"
     CMD_GROUP_AI = "AI"
     CMD_GROUPS = [
         CMD_GROUP_DEFAULT,
         CMD_GROUP_VERSION,
         CMD_GROUP_SYSTEM,
+        CMD_GROUP_WORKFLOW,
         CMD_GROUP_AUTH,
         CMD_GROUP_USER,
         CMD_GROUP_PROJECT,
@@ -78,6 +81,7 @@ class QcosShell(App):
         CMD_GROUP_FLAVOR,
         CMD_GROUP_METRICS,
         CMD_GROUP_PROXY,
+        CMD_GROUP_ALERTS,
         CMD_GROUP_AI,
     ]
 
@@ -1818,10 +1822,11 @@ class TraceMem(Lister):
         return table_values
 
 
+# Workflow commands
 class ListWorkers(Lister):
     """List all prefect workers with name and status."""
 
-    group = QcosShell.CMD_GROUP_SYSTEM
+    group = QcosShell.CMD_GROUP_WORKFLOW
 
     def get_parser(self, prog_name):
         """Get parser for this command.
@@ -1943,10 +1948,215 @@ class ListWorkers(Lister):
         return table_values
 
 
+class GetWorker(ShowOne):
+    """Get a single prefect worker by worker name."""
+
+    group = QcosShell.CMD_GROUP_WORKFLOW
+
+    def get_parser(self, prog_name):
+        """Get parser for this command.
+
+        Args:
+            prog_name: program name
+
+        Returns:
+            parser
+        """
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "worker_name",
+            type=str,
+            help="Name of the prefect worker",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        """Take action for command line arguments.
+
+        Args:
+            parsed_args: command line arguments
+        """
+        resource = self.group
+        status_code, reason, text, result = self.app.client.get_worker(
+            worker_name=parsed_args.worker_name
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_worker", status_code, reason, text
+        )
+        return CommandHelper.get_table_data(json_results)
+
+
+class ListWorkPools(Lister):
+    """List prefect work pools with queue details."""
+
+    group = QcosShell.CMD_GROUP_WORKFLOW
+
+    def get_parser(self, prog_name):
+        """Get parser for this command.
+
+        Args:
+            prog_name: program name
+
+        Returns:
+            parser
+        """
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filters, e.g. --filter status=ready",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword. Searches work_pool_name, "
+            "work_pool_type, and status",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        """Take action for command line arguments.
+
+        Args:
+            parsed_args: command line arguments
+        """
+        resource = self.group
+        filters = CommandHelper.parse_filters(parsed_args.filters)
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
+        status_code, reason, text, result = self.app.client.list_work_pools(
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
+        )
+        json_results = CommandHelper.check_results(
+            resource, "list_work_pools", status_code, reason, text
+        )
+
+        is_paginated = False
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            work_pools = json_results.get("items", [])
+        else:
+            work_pools = json_results.get("work_pools", [])
+
+        header_list = [
+            "work_pool_name",
+            "work_pool_type",
+            "work_pool_infra_type",
+            "concurrency_limit",
+            "status",
+            "healthy",
+            "enable",
+            "queue_names",
+        ]
+        table_values = CommandHelper.get_table_list_data(
+            work_pools, header_list
+        )
+        if not work_pools:
+            print("No work pools found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
+        else:
+            self.extra_messages = f"Total work pools: {len(work_pools)}\n"
+        return table_values
+
+
+class GetWorkPools(ShowOne):
+    """Get a prefect work pool with detailed queue information."""
+
+    group = QcosShell.CMD_GROUP_WORKFLOW
+
+    def get_parser(self, prog_name):
+        """Get parser for this command.
+
+        Args:
+            prog_name: program name
+
+        Returns:
+            parser
+        """
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "work_pool_name",
+            type=str,
+            metavar="WORK_POOL",
+            help="Name of the prefect work pool",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        """Take action for command line arguments.
+
+        Args:
+            parsed_args: command line arguments
+        """
+        resource = self.group
+        work_pool_name = parsed_args.work_pool_name
+        status_code, reason, text, result = self.app.client.get_work_pools(
+            work_pool_names=[work_pool_name]
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_work_pools", status_code, reason, text
+        )
+        work_pools = json_results.get("work_pools", [])
+        if not work_pools:
+            raise errors.GenericException(
+                f"Work pool '{work_pool_name}' is not found"
+            )
+        return CommandHelper.get_table_data(work_pools[0])
+
+
 class RestartWorker(Command):
     """Restart a single prefect worker by worker name."""
 
-    group = QcosShell.CMD_GROUP_SYSTEM
+    group = QcosShell.CMD_GROUP_WORKFLOW
 
     def get_parser(self, prog_name):
         """Get parser for this command.
@@ -4788,8 +4998,8 @@ class GetSystemStats(Lister):
 
 
 # Proxy commands
-class GetProxyHealth(Lister):
-    """Get reverse-proxy upstream health status."""
+class ListProxies(Lister):
+    """List reverse-proxy upstream health status."""
 
     group = QcosShell.CMD_GROUP_PROXY
 
@@ -4800,9 +5010,9 @@ class GetProxyHealth(Lister):
     def take_action(self, parsed_args):
         resource = self.group
 
-        status_code, reason, text, result = self.app.client.get_proxy_health()
+        status_code, reason, text, result = self.app.client.list_proxies()
         json_results = CommandHelper.check_results(
-            resource, "get_proxy_health", status_code, reason, text
+            resource, "list_proxies", status_code, reason, text
         )
 
         if "targets" not in json_results:
@@ -4843,6 +5053,133 @@ class GetProxyHealth(Lister):
             stats_list, header_list, is_dict=False
         )
         return table_values
+
+
+class GetProxy(ShowOne):
+    """Get one reverse-proxy upstream by name."""
+
+    group = QcosShell.CMD_GROUP_PROXY
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "proxy_name",
+            type=str,
+            metavar="PROXY_NAME",
+            help="Proxy name shown by list-proxies, e.g. prometheus",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        status_code, reason, text, result = self.app.client.get_proxy(
+            parsed_args.proxy_name
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_proxy", status_code, reason, text
+        )
+        return CommandHelper.get_table_data(json_results, keep_value_none=True)
+
+
+# Alerts commands
+def _get_alerts(client):
+    """Get alerts and report a disabled Alertmanager consistently."""
+    alerts = client.get_alerts()
+    if alerts is None:
+        print("alert manager is disabled")
+        return None
+    if not isinstance(alerts, list):
+        raise errors.GenericException(
+            "Invalid response format: expected a list of alerts"
+        )
+    return alerts
+
+
+class ListAlerts(Lister):
+    """List current alerts from Alertmanager."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        return parser
+
+    def take_action(self, parsed_args):
+        alerts = _get_alerts(self.app.client)
+        if alerts is None:
+            return (), ()
+
+        header_list = [
+            "FINGERPRINT",
+            "ALERTNAME",
+            "SEVERITY",
+            "INSTANCE",
+            "STATUS",
+            "STARTS_AT",
+            "ENDS_AT",
+            "SUMMARY",
+        ]
+        stats_list = []
+        for alert in alerts:
+            labels = alert.get("labels") or {}
+            annotations = alert.get("annotations") or {}
+            status = alert.get("status") or {}
+            stats_list.append({
+                "FINGERPRINT": alert.get("fingerprint", ""),
+                "ALERTNAME": labels.get("alertname", ""),
+                "SEVERITY": labels.get("severity", ""),
+                "INSTANCE": labels.get("instance", ""),
+                "STATUS": status.get("state", ""),
+                "STARTS_AT": alert.get("startsAt", ""),
+                "ENDS_AT": alert.get("endsAt", ""),
+                "SUMMARY": annotations.get(
+                    "summary", annotations.get("description", "")
+                ),
+            })
+
+        table_values = CommandHelper.get_table_list_data(
+            stats_list, header_list, is_dict=False
+        )
+        if not alerts:
+            print("No alerts found")
+        else:
+            self.extra_messages = f"Total alerts: {len(alerts)}\n"
+        return table_values
+
+
+class ShowAlerts(ShowOne):
+    """Show details of an Alertmanager alert by fingerprint."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "fingerprint",
+            type=str,
+            help="Alert fingerprint shown by list-alerts",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        alerts = _get_alerts(self.app.client)
+        if alerts is None:
+            return (), ()
+
+        fingerprint = parsed_args.fingerprint
+        alert = next(
+            (
+                item
+                for item in alerts
+                if item.get("fingerprint") == fingerprint
+            ),
+            None,
+        )
+        if alert is None:
+            raise errors.GenericException(
+                f"Alert with fingerprint '{fingerprint}' not found"
+            )
+        return CommandHelper.get_table_data(alert, keep_value_none=True)
 
 
 # Flavor commands
@@ -6446,7 +6783,11 @@ command_manager.add_command("system-info", SystemInfo)
 command_manager.add_command("trace-mem", TraceMem)
 command_manager.add_command("show-mem", ShowMem)
 command_manager.add_command("gc-mem", GcMem)
+# workflow command
 command_manager.add_command("list-workers", ListWorkers)
+command_manager.add_command("get-worker", GetWorker)
+command_manager.add_command("list-work-pools", ListWorkPools)
+command_manager.add_command("get-work-pools", GetWorkPools)
 command_manager.add_command("restart-worker", RestartWorker)
 # job command
 command_manager.add_command("submit-job", SubmitJob)
@@ -6511,7 +6852,11 @@ command_manager.add_command("get-api-stats", GetApiStats)
 command_manager.add_command("get-job-stats", GetJobStats)
 command_manager.add_command("get-system-stats", GetSystemStats)
 # proxy command
-command_manager.add_command("get-proxy-health", GetProxyHealth)
+command_manager.add_command("list-proxies", ListProxies)
+command_manager.add_command("get-proxy", GetProxy)
+# alerts command
+command_manager.add_command("list-alerts", ListAlerts)
+command_manager.add_command("show-alerts", ShowAlerts)
 # ai command
 command_manager.add_command("ai-ask", AiAsk)
 command_manager.add_command("ai-chat", AiChat)

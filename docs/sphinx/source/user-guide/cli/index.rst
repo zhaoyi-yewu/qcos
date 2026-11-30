@@ -23,5 +23,8 @@
    job
    qem
    system
+   workflows
    metrics
+   proxy
+   alerts
    ai
