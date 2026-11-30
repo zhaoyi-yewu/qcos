@@ -27,9 +27,18 @@ services:
     environment:
       TZ: Asia/Shanghai
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD}
+    # The postgres image only reads PGDATA/postgresql.conf by default,
+    # which silently ignored the QCOS file mounted below. Point the
+    # server at the mounted config explicitly. hba_file must be given
+    # too: once config_file is set, it defaults to the directory of
+    # config_file (/etc/postgresql), where the image ships no file.
+    command: >
+      postgres -c config_file=/etc/postgresql/postgresql.conf
+      -c hba_file=/etc/postgresql/pg_hba.conf
     volumes:
       - /etc/hosts:/etc/hosts
       - /etc/qcos/postgres/postgresql.conf:/etc/postgresql/postgresql.conf
+      - /etc/qcos/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf
       - /var/run/postgresql:/var/run/postgresql
       - /var/log/qcos:/var/log/qcos
       - /var/qcos/db/postgresql:/var/lib/postgresql

@@ -1,0 +1,14 @@
+# QCOS Redis server log rotation.
+#
+# Redis keeps the current log file open, so use copytruncate instead of
+# renaming it from underneath the server. Archives are compressed and
+# retained effectively indefinitely, matching the PostgreSQL policy.
+/var/log/qcos/redis/redis.log {
+    daily
+    maxsize 10M
+    rotate 1000000
+    missingok
+    notifempty
+    compress
+    copytruncate
+}

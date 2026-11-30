@@ -138,16 +138,40 @@ prepare_qcos_directories() {
     /etc/qcos/postgres/initdb \
     /var/qcos/db/postgresql \
     /var/qcos/backup/database \
-    /var/prefect
+    /var/prefect \
+    /var/log/qcos/pgsql \
+    /var/log/qcos/redis
+
+  # postgres runs as uid 999 inside the container, so the bind-mounted
+  # log directory must be writable by it.
+  chmod 0777 /var/log/qcos/pgsql
 
   rm -f /etc/qcos/prefect/profiles.toml
   if [ ! -f /etc/qcos/prefect/logging.yml ]; then
     cp "${TOP_DIR}/etc/prefect/logging.yml" /etc/qcos/prefect/
   fi
+  # Copy the postgres config templates only when absent, mirroring the
+  # build-scripts/run-docker.sh semantics: an existing /etc/qcos copy is
+  # treated as operator-owned and never clobbered. After a template
+  # update, refresh manually: rm /etc/qcos/postgres/postgresql.conf
+  # (and pg_hba.conf), then re-run this script.
   if [ ! -f /etc/qcos/postgres/postgresql.conf ]; then
     cp "${TOP_DIR}/etc/postgres/postgresql.conf" /etc/qcos/postgres/
   fi
+  if [ ! -f /etc/qcos/postgres/pg_hba.conf ]; then
+    cp "${TOP_DIR}/etc/postgres/pg_hba.conf" /etc/qcos/postgres/
+  fi
   cp -f "${TOP_DIR}"/etc/postgres/initdb/*.sql /etc/qcos/postgres/initdb/
+  # Rotation + gzip compression with an unlimited archive count runs
+  # host-side via logrotate. PostgreSQL and Redis keep their active log
+  # files open, so both policies use copytruncate.
+  if command -v logrotate > /dev/null 2>&1; then
+    mkdir -p /etc/logrotate.d
+    cp -f "${TOP_DIR}/etc/logrotate.d/qcos-pgsql" /etc/logrotate.d/qcos-pgsql
+    cp -f "${TOP_DIR}/etc/logrotate.d/qcos-redis" /etc/logrotate.d/qcos-redis
+  else
+    echo "Warning: logrotate not found; PG/Redis log rotation disabled"
+  fi
 }
 
 setup_db_user() {

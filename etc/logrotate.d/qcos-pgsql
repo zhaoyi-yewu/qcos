@@ -1,0 +1,18 @@
+# QCOS PostgreSQL server log rotation.
+#
+# PG cannot gzip a fixed-name log file itself (its time-driven gzip
+# only applies to strftime-named files), so rotation and compression
+# are delegated to logrotate. PG keeps the file descriptor open, hence
+# copytruncate instead of create+rename.
+#
+# rotate is capped at 1000000 because logrotate has no "unlimited"
+# keyword; a million archives is effectively unlimited.
+/var/log/qcos/pgsql/postgresql.log {
+    daily
+    maxsize 10M
+    rotate 1000000
+    missingok
+    notifempty
+    compress
+    copytruncate
+}

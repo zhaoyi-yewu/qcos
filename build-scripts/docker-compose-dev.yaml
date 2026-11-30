@@ -68,14 +68,19 @@ services:
   redis:
     image: ${REGISTRY}${REDIS_IMAGE_NAME}:${REDIS_IMAGE_VERSION}
     container_name: redis
+    user: "999:999"
     restart: always
     network_mode: "host"
-    command: redis-server --requirepass "${REDIS_PASSWORD:-123456}" --bind ${REDIS_SERVER_LISTEN_IP:-127.0.0.1}
+    command: redis-server --requirepass "${REDIS_PASSWORD:-123456}" --bind ${REDIS_SERVER_LISTEN_IP:-127.0.0.1} --protected-mode yes --loglevel notice --logfile /var/log/qcos/redis/redis.log
     read_only: true
     security_opt:
       - no-new-privileges:true
     tmpfs:
       - /tmp
+    environment:
+      - TZ=Asia/Shanghai
+    volumes:
+      - /var/log/qcos/redis:/var/log/qcos/redis
   qcos-dev:
     container_name: qcos-dev
     image: ${REGISTRY}${QCOS_REGISTRY}${QCOS_IMAGE_NAME}:dev
