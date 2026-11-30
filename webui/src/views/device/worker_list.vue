@@ -36,7 +36,16 @@
         label="工作池"
         class-name="center-column"
         sortable="custom"
-      />
+      >
+        <template #default="scope">
+          <el-link
+            type="primary"
+            @click="viewWorkPoolDetails(scope.row.work_pool)"
+          >
+            {{ scope.row.work_pool }}
+          </el-link>
+        </template>
+      </filterable-table-column>
       <filterable-table-column
         prop="device_name"
         label="设备名称"
@@ -94,7 +103,7 @@ import { ElMessageBox, ElMessage } from 'element-plus'
 import { View, Refresh } from '@element-plus/icons-vue'
 import PageTable from '@/components/PageTable'
 import FilterableTableColumn from '@/components/PageTable/FilterableTableColumn.vue'
-import { getWorkers, restartWorker } from '@/api/device'
+import { getWorkers, restartWorker } from '@/api/workflow'
 
 export default {
   components: {
@@ -131,6 +140,13 @@ export default {
 
     viewWorkerDetails(workerName) {
       this.$router.push({ name: 'WorkerDetails', params: { workerName: workerName }})
+    },
+
+    viewWorkPoolDetails(workPoolName) {
+      this.$router.push({
+        name: 'WorkPoolDetails',
+        params: { workPoolName }
+      })
     },
 
     handleRestartWorker(workerName) {

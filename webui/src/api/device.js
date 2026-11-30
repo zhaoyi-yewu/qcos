@@ -109,22 +109,3 @@ export function deleteDeviceGroups(groupIds) {
     group_ids: groupIds
   })
 }
-
-/**
- * Query all worker processes.
- *
- * @returns {Promise} JSON-RPC response, result.workers is a list of worker objects.
- */
-export function getWorkers(query = null) {
-  return jsonrpcRequest('/v1/system', 'list_workers', {}, query)
-}
-
-/**
- * Restart a specific Prefect worker.
- *
- * @param {string} workerName Worker name to restart.
- * @returns {Promise} JSON-RPC response with restart result.
- */
-export function restartWorker(workerName) {
-  return jsonrpcRequest('/v1/system', 'restart_worker', { worker_name: workerName })
-}

@@ -14,7 +14,7 @@
 -->
 
 <template>
-  <div v-if="loaded" class="worker-detail-container">
+  <div v-loading="loading" class="worker-detail-container">
     <div class="header">
       <h2>工作器详情</h2>
       <el-button
@@ -26,48 +26,34 @@
         重启工作器
       </el-button>
     </div>
-    <div class="detail-container">
-      <el-card class="detail-card">
-        <div class="detail-header">
-          <h2>{{ workerDetails.worker_name || '未命名' }}</h2>
-          <el-tag
-            :type="getWorkerStatusTagType(workerDetails.worker_status)"
-            class="status-tag"
-          >
+
+    <el-card class="detail-card">
+      <div class="detail-header">
+        <h2>{{ workerDetails.worker_name || '未命名工作器' }}</h2>
+        <el-tag :type="getWorkerStatusTagType(workerDetails.worker_status)">
+          {{ getWorkerStatusDisplay(workerDetails.worker_status) }}
+        </el-tag>
+      </div>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="工作器名称">
+          {{ workerDetails.worker_name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="工作池">
+          {{ workerDetails.work_pool || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="设备名称">
+          {{ workerDetails.device_name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="工作器状态">
+          <el-tag :type="getWorkerStatusTagType(workerDetails.worker_status)">
             {{ getWorkerStatusDisplay(workerDetails.worker_status) }}
           </el-tag>
-        </div>
-
-        <div class="two-column-layout">
-          <div class="left-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in leftItems"
-                :key="'left-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-          <div class="right-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in rightItems"
-                :key="'right-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-        </div>
-      </el-card>
-    </div>
+        </el-descriptions-item>
+        <el-descriptions-item label="进程ID" :span="2">
+          {{ workerDetails.pid ?? '-' }}
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-card>
   </div>
 </template>
 
@@ -75,13 +61,14 @@
 import { markRaw } from 'vue'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { getWorkers, restartWorker } from '@/api/device'
+import { getWorker, restartWorker } from '@/api/workflow'
 
 export default {
   name: 'WorkerDetails',
   data() {
     return {
-      loaded: false,
+      loading: false,
+      restarting: false,
       // expose the Refresh icon to the template via data (markRaw); it is
       // only used as an :icon value, not as a component tag
       Refresh: markRaw(Refresh),
@@ -92,9 +79,7 @@ export default {
         device_name: '',
         worker_status: '',
         pid: ''
-      },
-      leftItems: [],
-      rightItems: []
+      }
     }
   },
   watch: {
@@ -120,47 +105,23 @@ export default {
 
     async queryData() {
       await this.fetchWorkerDetails()
-      this.formatWorkerItems()
-      this.loaded = true
     },
 
     async fetchWorkerDetails() {
+      this.loading = true
       try {
-        const response = await getWorkers()
-        if (!response.error) {
-          const workers = response.result.workers
-          if (Array.isArray(workers)) {
-            const found = workers.find(
-              w => w.worker_name === this.workerName
-            )
-            this.workerDetails = found || {
-              worker_name: this.workerName,
-              work_pool: '',
-              device_name: '',
-              worker_status: '',
-              pid: ''
-            }
-          }
+        const response = await getWorker(this.workerName)
+        if (!response.error && response.result) {
+          this.workerDetails = response.result
         } else {
           this.$message.error(`获取工作器详情失败：${response.message || '未知错误'}`)
         }
       } catch (error) {
         console.error('获取工作器详情失败:', error)
         this.$message.error('获取工作器详情失败，请检查网络连接')
+      } finally {
+        this.loading = false
       }
-    },
-
-    formatWorkerItems() {
-      const w = this.workerDetails
-      this.leftItems = [
-        { label: '工作器名称', value: w.worker_name || '-', color: '#409EFF' },
-        { label: '工作池', value: w.work_pool || '-', color: '#409EFF' },
-        { label: '设备名称', value: w.device_name || '-', color: '#409EFF' }
-      ]
-      this.rightItems = [
-        { label: '工作器状态', value: this.getWorkerStatusDisplay(w.worker_status), color: '#67C23A' },
-        { label: '进程ID', value: w.pid ?? '-', color: '#67C23A' }
-      ]
     },
 
     handleRestartWorker(workerName) {
@@ -209,59 +170,32 @@ export default {
 
 <style scoped>
 .worker-detail-container {
-  padding: 10px;
+  padding: 20px;
 }
 
 .header {
-  margin: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
-}
-
-.detail-container {
-  background: var(--el-bg-color);
+  margin-bottom: 16px;
 }
 
 .detail-card {
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  overflow: hidden;
+  margin-bottom: 20px;
 }
 
 .detail-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid #f0f0f0;
+  margin-bottom: 20px;
 }
 
-.status-tag {
-  font-size: 14px;
-  font-weight: bold;
-}
-
-.two-column-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 0 20px 20px;
-}
-
-.timeline-item {
-  padding: 10px 0;
-}
-
-.timeline-label {
-  font-weight: bold;
-  margin-bottom: 5px;
-  color: var(--el-text-color-primary);
-}
-
-.timeline-content {
-  white-space: pre-line;
-  color: var(--el-text-color-regular);
-  word-break: break-all;
+@media (max-width: 768px) {
+  .header,
+  .detail-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
 }
 </style>
