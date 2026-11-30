@@ -28,6 +28,7 @@ from wy_qcos.common.constant import Constant, HttpMethod
 from wy_qcos.common.errors import BaseException
 from wy_qcos.common.library import _s, Library
 from wy_qcos.device.device import Device
+from wy_qcos.transpiler.cmss.compiler.parser import compile
 from wy_qcos.driver.driver_gate_base import DriverGateBase
 from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit as QCircuit
 from wy_qcos.transpiler.high_performance import OperationType, BaseOperation
@@ -42,6 +43,7 @@ class DriverLogicalQubitBase(DriverGateBase):
 
     def __init__(self) -> None:
         super().__init__()
+        self.initial_layout = None
         self.backend = None
         self.provider = None
         self.qpu_name = None
@@ -60,6 +62,10 @@ class DriverLogicalQubitBase(DriverGateBase):
             Constant.SINGLE_QUBIT_GATE_X,
             Constant.SINGLE_QUBIT_GATE_Y,
             Constant.SINGLE_QUBIT_GATE_Z,
+            Constant.SINGLE_QUBIT_GATE_U,
+            Constant.SINGLE_QUBIT_GATE_U1,
+            Constant.SINGLE_QUBIT_GATE_U2,
+            Constant.SINGLE_QUBIT_GATE_U3,
             Constant.SINGLE_QUBIT_GATE_RZ,
             Constant.TWO_QUBIT_GATE_CZ,
         ]
@@ -210,17 +216,21 @@ class DriverLogicalQubitBase(DriverGateBase):
         qasm_code = converter.to_qasm2()
         return qasm_code
 
-    def convert_code(self, transpile_results, phys_to_logical):
+    def convert_code(self, transpile_results, phys_to_logical, num_qubits):
         """Convert code.
 
         Args:
             transpile_results: transpile results
             phys_to_logical: phys to logical
+            num_qubits: num qubits
 
         Returns:
             converted code
         """
-        qc = QuantumCircuit(self.max_qubits, self.max_qubits)
+        if self.initial_layout is not None:
+            qc = QuantumCircuit(num_qubits, num_qubits)
+        else:
+            qc = QuantumCircuit(self.max_qubits, num_qubits)
         method_mapping = {
             "id": qc.id,
             "h": qc.h,
@@ -230,8 +240,15 @@ class DriverLogicalQubitBase(DriverGateBase):
             "x": qc.x,
             "y": qc.y,
             "z": qc.z,
+            "rx": qc.rx,
+            "ry": qc.ry,
             "rz": qc.rz,
+            "u": qc.u,
+            "u1": qc.u,
+            "u2": qc.u,
+            "u3": qc.u,
             "cz": qc.cz,
+            "cx": qc.cx,
         }
         measure_list = []
         for operation in transpile_results:
@@ -252,9 +269,31 @@ class DriverLogicalQubitBase(DriverGateBase):
                 qc.barrier(operation.targets[0])
                 continue
             if operation.arg_value:
-                method_mapping[gate_name](
-                    operation.arg_value[0], operation.targets[0]
-                )
+                if gate_name == "u2":
+                    method_mapping[gate_name](
+                        operation.arg_value[0],
+                        operation.arg_value[1],
+                        0,
+                        operation.targets[0],
+                    )
+                elif gate_name == "u3" or gate_name == "u":
+                    method_mapping[gate_name](
+                        operation.arg_value[0],
+                        operation.arg_value[1],
+                        operation.arg_value[2],
+                        operation.targets[0],
+                    )
+                elif gate_name == "u1":
+                    method_mapping[gate_name](
+                        operation.arg_value[0],
+                        0,
+                        0,
+                        operation.targets[0],
+                    )
+                else:
+                    method_mapping[gate_name](
+                        operation.arg_value[0], operation.targets[0]
+                    )
             else:
                 method_mapping[gate_name](operation.targets[0])
         qc.barrier()
@@ -368,11 +407,14 @@ class DriverLogicalQubitBase(DriverGateBase):
         device_running_info["details"]["calibration"] = {}
         qpu_update_time = cfg["properties"].get("last_update", None)
         if qpu_update_time:
-            dt_obj = datetime.strptime(qpu_update_time, "%Y-%m-%d %H:%M:%S")
-            target_str = dt_obj.strftime("%Y-%m-%d %H:%M:%S.%f")
-            target_str = datetime.strptime(target_str, "%Y-%m-%d %H:%M:%S.%f")
-            result = Library.to_iso(target_str.timestamp())
-            result = result + ".000000"
+            dt_obj = datetime.fromisoformat(
+                qpu_update_time.strip().replace("Z", "+00:00")
+            )
+            if dt_obj.tzinfo is None:
+                dt_obj = dt_obj.replace(tzinfo=timezone.utc)
+            result = dt_obj.astimezone(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%S.%f"
+            )
             device_running_info["details"]["calibration"][
                 "last_updated_at"
             ] = result
@@ -437,6 +479,21 @@ class DriverLogicalQubitBase(DriverGateBase):
         )
         src_code = data["source_code"]
         final_layout = data["final_layout_dict"]
+        transpile_results = data["transpile_results"]
+        if isinstance(transpile_results, dict):
+            num_qubits, parse_result = compile(src_code)
+            transpile_results = parse_result
+            default_layout = {}
+            if final_layout is None:
+                for i in range(num_qubits):
+                    default_layout[i] = i
+                default_layout_dict = {f"{job_id}": default_layout}
+                final_layout = default_layout_dict
+            else:
+                values = next(iter(final_layout.values()))
+                self.initial_layout = []
+                for key, value in values.items():
+                    self.initial_layout.append(value)
         if final_layout is None:
             err = {
                 "error_message": "please enable mapping.",
@@ -452,13 +509,16 @@ class DriverLogicalQubitBase(DriverGateBase):
         # 1. Convert code
         logger.info("1. convert code")
         self.set_progress_by_task(self.TASK_STAGE_VALIDATING)
-        transpile_results = data["transpile_results"]
-        final_code = self.convert_code(transpile_results, phys_to_logical)
+        final_code = self.convert_code(
+            transpile_results, phys_to_logical, num_qubits
+        )
 
         # 2. Submit task
         logger.info("2. submit task")
         self.set_progress_by_task(self.TASK_STAGE_SUBMIT_TASK)
-        success, err_cls, task = self.submit_task(final_code, shots)
+        success, err_cls, task = self.submit_task(
+            final_code, shots, self.initial_layout
+        )
         if not success:
             vendor_error_code, vendor_error_message = (
                 self.convert_error_message(err_cls)
@@ -602,13 +662,13 @@ class DriverLogicalQubitBase(DriverGateBase):
         self.set_optimized_circuit(optimized_circuits)
         self.set_device_status(Device.DEVICE_STATUS_ONLINE)
 
-    def submit_task(self, qc, shots):
+    def submit_task(self, qc, shots, initial_layout=None):
         """Submit task.
 
         Args:
             qc: task info
             shots: circuit shots
-
+            initial_layout: initial layout
         Returns:
             task
         """
@@ -629,11 +689,19 @@ class DriverLogicalQubitBase(DriverGateBase):
                 circuits = qc if isinstance(qc, (list, tuple)) else [qc]
                 for circuit in circuits:
                     circuit.dynamic_decoupling = True
-            task = self.backend.run(
-                qc,
-                shots=shots,
-                readout_correction=enable_readout_correction,
-            )
+            if initial_layout is not None:
+                task = self.backend.run(
+                    qc,
+                    shots=shots,
+                    initial_layout=initial_layout,
+                    readout_correction=enable_readout_correction,
+                )
+            else:
+                task = self.backend.run(
+                    qc,
+                    shots=shots,
+                    readout_correction=enable_readout_correction,
+                )
             return True, None, task
         except Exception as e:
             return False, e, None
@@ -735,7 +803,7 @@ class DriverLogicalQubitBase(DriverGateBase):
             if http_code in errors_code_mapping:
                 message = errors_code_mapping[http_code]
             return http_code, message
-
-        if err.error_type in errors_mapping:
-            message = errors_mapping[err.error_type]
+        if hasattr(err, 'error_type'):
+            if err.error_type in errors_mapping:
+                message = errors_mapping[err.error_type]
         return http_code, message

@@ -15,6 +15,7 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+from schema import Optional
 
 from wy_qcos.common.constant import Constant
 from wy_qcos.transpiler.transpiler_base import TranspilerBase
@@ -38,6 +39,13 @@ class TranspilerDummy(TranspilerBase):
         self.alias_name = "空载转译器"
         # version
         self.version = "0.1"
+        self.transpiler_options = {
+            "target_bits": [],
+        }
+        # transpiler_options schema used in submit-job from user
+        self.transpiler_options_schema = {
+            Optional("target_bits"): [int],
+        }
 
     def init_transpiler(self):
         """Init transpiler."""
@@ -88,4 +96,12 @@ class TranspilerDummy(TranspilerBase):
         Returns:
             transpiled quantum circuit, mapping dict, final layout dict
         """
+        target_bits = self.transpiler_options.get("target_bits", [])
+        key = next(iter(parse_result))
+        if target_bits:
+            final_layout = {}
+            for i in range(len(target_bits)):
+                final_layout[i] = target_bits[i]
+            final_layout_dict = {f"{key}": final_layout}
+            return parse_result, None, final_layout_dict
         return parse_result, None, None
