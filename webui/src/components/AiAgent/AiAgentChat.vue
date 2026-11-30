@@ -292,17 +292,19 @@
                tooltip) when the backend embedding service is not
                configured. -->
           <t-tooltip
-            :content="embeddingEnabled
-              ? (enableRag ? '关闭知识库检索' : '启用知识库检索')
-              : '知识库检索能力未启动'"
+            :content="customModelSelected
+              ? '自定义模型由浏览器直连，不使用QCOS知识库'
+              : (embeddingEnabled
+                ? (enableRag ? '关闭知识库检索' : '启用知识库检索')
+                : '知识库检索能力未启动')"
             placement="top"
           >
             <t-button
               size="small"
               variant="text"
               shape="square"
-              :class="{ 'is-active': enableRag && embeddingEnabled, 'is-disabled': !embeddingEnabled }"
-              :disabled="!embeddingEnabled"
+              :class="{ 'is-active': enableRag && ragAvailable, 'is-disabled': !ragAvailable }"
+              :disabled="!ragAvailable"
               @click="toggleRag"
             >
               <template #icon><BookIcon /></template>
@@ -351,7 +353,8 @@
           <t-dropdown
             class="model-dropdown"
             :options="modelOptions"
-            :disabled="!store.modelsLoaded"
+            :max-column-width="480"
+            :disabled="!store.modelSelectionAvailable"
             trigger="click"
             placement="top-left"
             :popup-props="{
@@ -367,7 +370,7 @@
               size="small"
               variant="text"
               class="model-selector"
-              :disabled="!store.modelsLoaded"
+              :disabled="!store.modelSelectionAvailable"
             >
               <template #icon><CpuIcon /></template>
               <t-tooltip
@@ -747,6 +750,12 @@ function _teardownActionbarSync() {
 const pendingAttachments = computed(() => store.pendingAttachments)
 const messageQueue = computed(() => store.messageQueue)
 const embeddingEnabled = computed(() => componentsStore.embeddingEnabled)
+const customModelSelected = computed(
+  () => store.currentModel?.source === 'custom'
+)
+const ragAvailable = computed(
+  () => embeddingEnabled.value && !customModelSelected.value
+)
 // Cumulative token counters across the current session. Fed by the
 // backend's `usage` payload on every RUN_FINISHED event.
 const tokenUsage = computed(() => store.tokenUsage)
@@ -811,27 +820,39 @@ const visionEnabled = computed(() => {
 })
 
 // ===== Model selector =====
+function formatModelLabel(model) {
+  const sourceLabel = model.source === 'custom' ? '(自定义)' : '(内置)'
+  return `${model.display_name} ${sourceLabel}`
+}
+
+function formatModelTooltip(model) {
+  if (model.source === 'custom') {
+    const endpoint = model.customConfig.base_url || '服务商默认地址'
+    return `浏览器直连：${endpoint} (${model.model})`
+  }
+  return `${model.id} (${model.model})`
+}
+
 const currentModelDisplayName = computed(() => {
-  if (!store.modelsLoaded) return '默认模型'
+  if (!store.modelSelectionAvailable) return '默认模型'
   const model = store.currentModel
-  return model ? model.display_name : '默认模型'
+  return model ? formatModelLabel(model) : '默认模型'
 })
 
 const currentModelTooltip = computed(() => {
-  if (!store.modelsLoaded) return '使用服务端默认模型'
+  if (!store.modelSelectionAvailable) return '使用服务端默认模型'
   const model = store.currentModel
   if (!model) return '使用服务端默认模型'
-  return `${model.id} (${model.model})`
+  return formatModelTooltip(model)
 })
 
-// Dropdown items show only the display name; hovering an item shows
-// a tooltip with the full `id (model)` so similarly-named entries
-// stay distinguishable. The button tooltip uses the same format.
-const modelOptions = computed(() => store.availableModels.map(m => ({
+// Dropdown items show the display name and source. Custom models owned
+// by the current browser user are returned first by the store getter.
+const modelOptions = computed(() => store.allModels.map(m => ({
   content: () => h(
     TTooltip,
     {
-      content: `${m.id} (${m.model})`,
+      content: formatModelTooltip(m),
       placement: 'right',
       showArrow: false
     },
@@ -839,7 +860,7 @@ const modelOptions = computed(() => store.availableModels.map(m => ({
       default: () => h(
         'span',
         { class: 'model-option-label' },
-        m.display_name
+        formatModelLabel(m)
       )
     }
   ),
@@ -848,6 +869,17 @@ const modelOptions = computed(() => store.availableModels.map(m => ({
   active: m.id === (store.selectedModelId || store.defaultModelId)
 })))
 
+watch(
+  () => store.allModels.map(model => model.id),
+  modelIds => {
+    const selectedId = store.selectedModelId || store.defaultModelId
+    if (selectedId && !modelIds.includes(selectedId)) {
+      store.setSelectedModel(store.defaultModelId || modelIds[0])
+    }
+  },
+  { immediate: true }
+)
+
 function onModelSelect(item) {
   // TDesign Dropdown passes the clicked option object; tolerate a
   // plain value too so a shape mismatch can never silently reset the
@@ -855,7 +887,7 @@ function onModelSelect(item) {
   store.setSelectedModel(item?.value ?? item)
 }
 const enableRag = computed({
-  get: () => store.enableRag && embeddingEnabled.value,
+  get: () => store.enableRag && ragAvailable.value,
   set: v => store.setEnableRag(v)
 })
 
@@ -2193,9 +2225,9 @@ async function onCopyMessage(item) {
 }
 
 /* The dropdown popup is teleported to <body>, so its rules must be
-   global. The popup width adapts to its content only (capped at
-   480px) - no forced minimum width - and every option label is
-   shown in full without wrapping or ellipsis. */
+   global. maxColumnWidth on t-dropdown overrides TDesign's 100px item
+   cap. The menu grows with content up to 480px; longer names stay on
+   one line and use an ellipsis, with details available in the tooltip. */
 :global(.model-dropdown-popup .t-dropdown__menu) {
   width: max-content;
   max-width: 480px;
@@ -2206,16 +2238,20 @@ async function onCopyMessage(item) {
 }
 
 :global(.model-dropdown-popup .t-dropdown__item-text) {
-  overflow: visible;
-  text-overflow: unset;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Stretch the label so the tooltip hover area covers the whole
-   option row, not just the text width. */
 :global(.model-dropdown-popup .model-option-label) {
-  display: inline-block;
-  min-width: 100%;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .toolbar-right {

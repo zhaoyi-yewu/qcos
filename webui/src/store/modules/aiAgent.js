@@ -15,7 +15,9 @@
 
 import { defineStore } from 'pinia'
 import { streamChatAgui, listModels, listSessions, getSession, deleteSession, createSession, clearSessionMessages, truncateSessionMessages } from '@/api/aiAgent'
+import { streamCustomChat } from '@/api/customAiAgent'
 import { useComponentsStore } from '@/store/modules/components'
+import { useAiProviderStore } from '@/store/modules/aiProvider'
 
 const STORAGE_KEY = 'qcos-ai-agent'
 
@@ -149,6 +151,19 @@ export const useAiAgentStore = defineStore('aiAgent', {
   },
 
   getters: {
+    /** Custom models first, followed by QCOS built-in models. */
+    allModels(state) {
+      const customModels = useAiProviderStore().customModels
+      const builtInModels = state.availableModels.map(model => ({
+        ...model,
+        source: 'builtin'
+      }))
+      return [...customModels, ...builtInModels]
+    },
+    /** Custom models remain selectable without a server model list. */
+    modelSelectionAvailable(state) {
+      return state.modelsLoaded || useAiProviderStore().customModels.length > 0
+    },
     /**
      * Effective model for the NEXT message: the explicit selection
      * when present, otherwise the server default. Null when the model
@@ -157,7 +172,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
     currentModel(state) {
       const id = state.selectedModelId || state.defaultModelId
       if (!id) return null
-      return state.availableModels.find(m => m.id === id) || null
+      return this.allModels.find(m => m.id === id) || null
     },
     /**
      * Whether the CURRENT model accepts image attachments. Falls back
@@ -167,7 +182,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
     currentModelSupportsVision(state) {
       const id = state.selectedModelId || state.defaultModelId
       if (!id) return null
-      const model = state.availableModels.find(m => m.id === id)
+      const model = this.allModels.find(m => m.id === id)
       return model ? model.supports_vision : null
     }
   },
@@ -289,7 +304,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
           // server configuration; fall back to the default entry.
           if (
             this.selectedModelId &&
-            !this.availableModels.some(m => m.id === this.selectedModelId)
+            !this.allModels.some(m => m.id === this.selectedModelId)
           ) {
             this.selectedModelId = this.defaultModelId
           }
@@ -297,7 +312,11 @@ export const useAiAgentStore = defineStore('aiAgent', {
           console.warn('AI model list unavailable; using server default:', e)
           this.availableModels = []
           this.defaultModelId = null
-          this.selectedModelId = null
+          this.selectedModelId = this.allModels.some(
+            m => m.id === this.selectedModelId
+          )
+            ? this.selectedModelId
+            : (this.allModels[0]?.id || null)
           this.modelsLoaded = false
           this.modelsUnavailable = true
         } finally {
@@ -313,10 +332,10 @@ export const useAiAgentStore = defineStore('aiAgent', {
      * in-flight or already-queued messages (they keep their snapshot).
      */
     setSelectedModel(modelId) {
-      if (!this.modelsLoaded) return
-      const target = modelId || this.defaultModelId
+      if (!this.modelSelectionAvailable) return
+      const target = modelId || this.defaultModelId || this.allModels[0]?.id
       if (!target) return
-      if (!this.availableModels.some(m => m.id === target)) return
+      if (!this.allModels.some(m => m.id === target)) return
       this.selectedModelId = target
     },
 
@@ -374,14 +393,14 @@ export const useAiAgentStore = defineStore('aiAgent', {
         // each other into an inconsistent selection.
         await this.fetchModels()
         const savedModelId = res.session?.model_id || null
-        if (this.modelsLoaded) {
-          if (savedModelId && this.availableModels.some(m => m.id === savedModelId)) {
+        if (this.modelSelectionAvailable) {
+          if (savedModelId && this.allModels.some(m => m.id === savedModelId)) {
             this.selectedModelId = savedModelId
           } else {
             // Deleted / unknown model: fall back to the default entry.
             // The backend repairs its session metadata on next append;
             // we repair the local value here.
-            this.selectedModelId = this.defaultModelId
+            this.selectedModelId = this.defaultModelId || this.allModels[0]?.id || null
           }
         }
       } catch (e) {
@@ -406,6 +425,16 @@ export const useAiAgentStore = defineStore('aiAgent', {
     },
 
     async createNewSession(title = '新的会话') {
+      // Custom models are browser-only: starting a custom conversation
+      // must not create a QCOS session or send any message to QCOS.
+      if (this.currentModel?.source === 'custom') {
+        this.activeSessionId = null
+        persist(this)
+        this.tokenUsage = { inputTokens: 0, outputTokens: 0, contextWindow: 0 }
+        this.messages = []
+        this.chatItems = []
+        return null
+      }
       try {
         const res = await createSession(title)
         this.activeSessionId = res.session_id
@@ -540,7 +569,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
       const sessionId = this.activeSessionId
       this.messages = []
       this.chatItems = []
-      if (sessionId) {
+      if (sessionId && this.currentModel?.source !== 'custom') {
         try {
           await clearSessionMessages(sessionId)
         } catch (e) {
@@ -601,29 +630,36 @@ export const useAiAgentStore = defineStore('aiAgent', {
       if (this.streaming || this.historyMutating || this.messageQueue.length) {
         throw new Error('请等待当前回答完成后再修改问题')
       }
+      const customDirect = this.currentModel?.source === 'custom'
       const sessionId = this.activeSessionId
-      if (!sessionId) {
+      if (!customDirect && !sessionId) {
         throw new Error('当前会话尚未保存，请刷新后重试')
       }
 
       this.historyMutating = true
       try {
-        const res = await truncateSessionMessages(
-          sessionId,
-          idx,
-          rawUserMessage.content
-        )
-        if (this.activeSessionId !== sessionId) {
-          throw new Error('会话已切换，请重新选择后再修改')
+        if (customDirect) {
+          // Browser-only history can be truncated locally without any
+          // QCOS session request.
+          this.messages = this.messages.slice(0, idx)
+        } else {
+          const res = await truncateSessionMessages(
+            sessionId,
+            idx,
+            rawUserMessage.content
+          )
+          if (this.activeSessionId !== sessionId) {
+            throw new Error('会话已切换，请重新选择后再修改')
+          }
+          this.messages = (res.messages || []).map(m => ({
+            role: m.role,
+            content: m.content,
+            createdAt: m.created_at,
+            attachments: m.attachments || [],
+            modelId: m.model_id || null,
+            model: m.model || null
+          }))
         }
-        this.messages = (res.messages || []).map(m => ({
-          role: m.role,
-          content: m.content,
-          createdAt: m.created_at,
-          attachments: m.attachments || [],
-          modelId: m.model_id || null,
-          model: m.model || null
-        }))
         this._rebuildChatItems()
         this.tokenUsage = { inputTokens: 0, outputTokens: 0, contextWindow: 0 }
 
@@ -680,7 +716,10 @@ export const useAiAgentStore = defineStore('aiAgent', {
       // (the in-flight assistant bubble shows the failure). The
       // queued model snapshot is passed explicitly so a later model
       // switch cannot rewrite already-queued messages.
-      this.sendMessage(next.text, { modelId: next.modelId }).catch(err => {
+      this.sendMessage(next.text, {
+        modelId: next.modelId,
+        customModel: next.customModel
+      }).catch(err => {
         console.error('Failed to flush queued message:', err)
       })
     },
@@ -714,15 +753,27 @@ export const useAiAgentStore = defineStore('aiAgent', {
       const requestModelId = options.modelId !== undefined
         ? options.modelId
         : (this.selectedModelId || this.defaultModelId)
+      const requestModel = this.allModels.find(m => m.id === requestModelId)
+      const customModel = options.customModel !== undefined
+        ? options.customModel
+        : (requestModel?.customConfig ? { ...requestModel.customConfig } : null)
+      const customHistory = customModel
+        ? this.messages.map(item => ({
+          role: item.role,
+          content: item.content,
+          attachments: (item.attachments || []).map(attachment => ({
+            ...attachment
+          }))
+        }))
+        : []
 
       // Block image attachments for vision-less models. The pending
       // attachments are intentionally NOT dropped: the user can switch
       // to a vision-capable model and send again.
-      if (this.pendingAttachments.length > 0 && this.modelsLoaded) {
-        const model = this.currentModel
-        if (model && !model.supports_vision) {
+      if (this.pendingAttachments.length > 0 && this.modelSelectionAvailable) {
+        if (requestModel && !requestModel.supports_vision) {
           throw new Error(
-            `当前模型「${model.display_name}」不支持图片分析，` +
+            `当前模型「${requestModel.display_name}」不支持图片分析，` +
             '请切换到支持视觉的模型或先移除图片'
           )
         }
@@ -740,7 +791,8 @@ export const useAiAgentStore = defineStore('aiAgent', {
           id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           text,
           attachments: [...this.pendingAttachments],
-          modelId: requestModelId
+          modelId: requestModelId,
+          customModel
         })
         this.clearPendingAttachments()
         return
@@ -851,13 +903,17 @@ export const useAiAgentStore = defineStore('aiAgent', {
           }
         }
 
-        // Use AG-UI protocol for chat streaming
-        streamChatAgui({
-          sessionId: this.activeSessionId,
+        // Built-in models use QCOS AG-UI. Custom models bypass QCOS
+        // entirely and stream directly from the configured provider.
+        const streamRequest = customModel ? streamCustomChat : streamChatAgui
+        streamRequest({
+          sessionId: customModel ? null : this.activeSessionId,
           message: text,
+          history: customHistory,
           enableRag: effectiveEnableRag,
           attachments,
           modelId: requestModelId,
+          customModel,
           signal: abortController.signal,
           onChunk: (delta) => {
             this.waitingForResponse = false
