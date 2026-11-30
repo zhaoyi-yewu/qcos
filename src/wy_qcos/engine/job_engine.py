@@ -144,6 +144,9 @@ def init_driver(
         # copy device configs to driver
         driver.set_configs(device_configs)
 
+        # update driver params from configs
+        driver.update_driver_params_from_configs()
+
         # init driver
         logger.info("init_driver: calling driver.init_driver()")
         driver.init_driver()
@@ -1182,7 +1185,8 @@ def job_flow(job_info):
     debug = global_configs.get("DEBUG", False)
     if "debug" in device_configs:
         debug = device_configs["debug"]
-    device_log_file = f"/var/log/qcos/device_{backend}.log"
+    # Default per-device log layout: /var/log/qcos/devices/<name>/<name>.log
+    device_log_file = f"/var/log/qcos/devices/{backend}/{backend}.log"
     if "device_log_file" in device_configs:
         device_log_file = device_configs["device_log_file"]
 
@@ -2742,6 +2746,27 @@ def flow_task_monitor(monitor_info):
     task_monitor.submit(monitor_info)
 
 
+def _resolve_driver_task_timeout(driver):
+    """Resolve a positive task timeout in seconds from the driver.
+
+    Falls back to ``Constant.DEFAULT_JOB_WAIT_TIME`` when the driver is
+    missing, the attribute is absent, or the configured value is not a
+    positive number. This guarantees that the Prefect task framework
+    always enforces a finite upper bound even if a vendor SDK ignores
+    its own timeout parameter.
+    """
+    timeout = getattr(driver, "max_job_wait_time", None)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        return Constant.DEFAULT_JOB_WAIT_TIME
+    try:
+        timeout = int(timeout)
+    except (ValueError, OverflowError):
+        return Constant.DEFAULT_JOB_WAIT_TIME
+    if timeout <= 0:
+        return Constant.DEFAULT_JOB_WAIT_TIME
+    return timeout
+
+
 def flow_run_driver(job_info, num_qubits, driver, data, transpiler=None):
     """Flow: run driver.
 
@@ -2761,7 +2786,16 @@ def flow_run_driver(job_info, num_qubits, driver, data, transpiler=None):
 
     wait_for = [init_driver, transpile]
 
-    run_task = driver_run.submit(
+    # Enforce a Prefect task-level timeout derived from the device
+    # config max_job_wait_time. This bounds the entire driver.run()
+    # call at the framework layer, independent of whether the vendor
+    # SDK honors its own timeout parameter.
+    task_timeout = _resolve_driver_task_timeout(driver)
+    logger.info(f"Driver max_job_wait_time: {task_timeout}")
+    # ensure sdk timeouts gracefully before driver_run timeout, leave extra 60s
+    _task_timeout = task_timeout + 60
+
+    run_task = driver_run.with_options(timeout_seconds=_task_timeout).submit(
         job_info,
         driver,
         num_qubits,
@@ -2770,7 +2804,30 @@ def flow_run_driver(job_info, num_qubits, driver, data, transpiler=None):
         wait_for=wait_for,
     )
 
-    run_task_results = run_task.result()
+    try:
+        run_task_results = run_task.result()
+    except Exception as exc:
+        # Prefect raises TaskRunTimeoutError (or TimeoutError on some
+        # versions) when timeout_seconds is exceeded. Detect by class
+        # name to remain compatible across Prefect releases.
+        if type(exc).__name__ not in ("TaskRunTimeoutError", "TimeoutError"):
+            raise
+        job_id = job_info["data"]["job_id"]
+        logger.error(
+            f"driver_run task timed out after {task_timeout}s "
+            f"(job_id={job_id})"
+        )
+        run_task_results = {
+            "results": None,
+            "metadata": {},
+            "error": {
+                "error": (
+                    f"Driver run exceeded max_job_wait_time={task_timeout}s"
+                ),
+                "vendor_error_code": None,
+                "vendor_error_message": None,
+            },
+        }
 
     # record driver_run end_time
     driver_run_ended_at = time.time()
@@ -2787,10 +2844,34 @@ def flow_run_driver_batch(job_info, driver, data_list):
     """Submit a prepared circuit list through a driver's native batch API."""
     driver_run_started_at = time.time()
     wait_for = [init_driver, transpile]
-    run_task = driver_run_batch.submit(
-        job_info, driver, data_list, wait_for=wait_for
-    )
-    run_task_results = run_task.result()
+
+    # Enforce a Prefect task-level timeout derived from the device
+    # config max_job_wait_time, consistent with flow_run_driver.
+    task_timeout = _resolve_driver_task_timeout(driver)
+    # ensure sdk timeouts gracefully before driver_run timeout, leave extra 60s
+    _task_timeout = task_timeout + 60
+
+    run_task = driver_run_batch.with_options(
+        timeout_seconds=_task_timeout
+    ).submit(job_info, driver, data_list, wait_for=wait_for)
+
+    try:
+        run_task_results = run_task.result()
+    except Exception as exc:
+        if type(exc).__name__ not in ("TaskRunTimeoutError", "TimeoutError"):
+            raise
+        job_id = job_info["data"]["job_id"]
+        logger.error(
+            f"driver_run_batch task timed out after {task_timeout}s "
+            f"(job_id={job_id})"
+        )
+        run_task_results = {
+            "results": None,
+            "error": ValueError(
+                f"Driver batch run exceeded max_job_wait_time={task_timeout}s"
+            ),
+        }
+
     driver_run_ended_at = time.time()
     driver_run_profiling = {
         "driver_run_started_at": driver_run_started_at,
