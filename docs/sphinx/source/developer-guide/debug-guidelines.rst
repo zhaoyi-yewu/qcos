@@ -154,7 +154,7 @@ Prefect worker 进程中包含量子线路的解析、转译优化、驱动执�
         logger.info("fetch_configs: calling get_configs()")
         # ... 远程 API 调用
 
-日志输出到驱动的日志文件 ``/var/log/qcos/device_<backend>.log``。
+日志输出到驱动的日志文件 ``/var/log/qcos/devices/<backend>/<backend>.log``。
 
 **2. 使用远程 pdb 调试**
 
@@ -317,13 +317,13 @@ WebUI 功能说明：
 **作业提交失败排查**
 
 1. 查看 qcos-api 日志：``tail -f /var/log/qcos/api.log``
-2. 查看驱动日志：``tail -f /var/log/qcos/device_<backend>.log``
+2. 查看驱动日志：``tail -f /var/log/qcos/devices/<backend>/<backend>.log``
 3. 在 ``job.py`` 的 ``submit_job`` 路由中添加 ``logger.info``
    打印设备状态和参数
 
 **设备状态异常排查**
 
-1. 查看 device monitor 日志：``tail -f /var/log/qcos/device_monitor_<backend>.log``
+1. 查看 device monitor 日志：``tail -f /var/log/qcos/devices/<backend>/monitor-<backend>.log``
 2. 在 ``device.py`` 的 ``set_device_running_info`` 中添加日志
 3. 使用 ``py-spy dump`` 查看 monitor 进程堆栈
 

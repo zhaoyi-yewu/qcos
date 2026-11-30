@@ -513,8 +513,8 @@ jobs:
             docker logs qcos
             echo "Print /var/log/qos/qcos-api.log ..."
             cat /var/log/qcos/qcos-api.log || true
-            echo "Print /var/log/qcos/postgresql.log ..."
-            cat /var/log/qcos/postgresql.log || true
+            echo "Print /var/log/qcos/pgsql/postgresql.log ..."
+            cat /var/log/qcos/pgsql/postgresql.log || true
             exit 1
           fi
 
@@ -530,8 +530,8 @@ jobs:
 
           # print log files for debug purpose
           echo -e "\n----------------------------------\nPrint log files for debug purpose:"
-          ls -al /var/log/qcos || true
-          awk 'FNR==1{print "\n\n--- Log File: " FILENAME " ---"} {print} END{print ""}' /var/log/qcos/qcos-api.log /var/log/qcos/postgresql.log /var/log/qcos/device*.log || true
+          ls -alR /var/log/qcos || true
+          awk 'FNR==1{print "\n\n--- Log File: " FILENAME " ---"} {print} END{print ""}' /var/log/qcos/qcos-api.log /var/log/qcos/pgsql/postgresql.log /var/log/qcos/devices/*/*.log || true
 
           exit ${TEST_EXIT_CODE}
           EOF
