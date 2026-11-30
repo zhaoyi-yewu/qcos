@@ -46,6 +46,89 @@ groups:
           summary: "Worker组件异常"
           description: "Worker组件健康检查失败超过2分钟"
 
+      # ===== Device and scheduling resource alerts =====
+      - alert: QcosDeviceOffline
+        expr: qcos_device_online{enabled="true"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "设备 {{ $labels.device }} 不在线"
+          description: "设备 {{ $labels.device }} 当前状态为 {{ $labels.status }}，已持续2分钟不在线"
+
+      - alert: QcosWorkPoolUnhealthy
+        expr: qcos_work_pool_healthy{enabled="true"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "工作池 {{ $labels.work_pool }} 不健康"
+          description: "工作池 {{ $labels.work_pool }} 状态为 {{ $labels.status }}，启用状态为 {{ $labels.enabled }}"
+
+      - alert: QcosWorkPoolHealthUnknown
+        expr: qcos_work_pool_healthy{enabled="true"} == -1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "工作池 {{ $labels.work_pool }} 健康状态未知"
+          description: "工作池 {{ $labels.work_pool }} 的 Prefect 状态无法获取，已持续2分钟"
+
+      - alert: QcosWorkerOffline
+        expr: qcos_worker_online{enabled="true"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "工作池 {{ $labels.work_pool }} 的 Worker 不在线"
+          description: "Worker {{ $labels.worker }} 当前状态为 {{ $labels.status }}；Worker 名为空表示工作池没有 Worker"
+
+      - alert: QcosWorkQueueUnhealthy
+        expr: qcos_work_queue_healthy{enabled="true"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "工作队列 {{ $labels.work_queue }} 不健康"
+          description: "工作池 {{ $labels.work_pool }} 的队列 {{ $labels.work_queue }} 状态为 {{ $labels.status }}，启用状态为 {{ $labels.enabled }}"
+
+      - alert: QcosWorkQueueHealthUnknown
+        expr: qcos_work_queue_healthy{enabled="true"} == -1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "工作队列 {{ $labels.work_queue }} 健康状态未知"
+          description: "工作池 {{ $labels.work_pool }} 的队列 {{ $labels.work_queue }} 健康检查无法获取，已持续2分钟"
+
+      - alert: QcosResourceMetricsCollectionFailed
+        expr: qcos_resource_metrics_collection_success == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.resource }} 指标采集失败"
+          description: "{{ $labels.resource }} 资源指标连续2分钟无法从 QCOS 或 Prefect 获取，资源健康状态未知"
+
+      # ===== VictoriaLogs low-level log audit alerts =====
+      - alert: QcosUnexpectedLowLevelLog
+        expr: (qcos_low_level_logs > 0) and on(instance) (qcos_victorialogs_query_success == 1)
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "组件 {{ $labels.component }} 出现 DEBUG 或更低级别日志"
+          description: "logger={{ $labels.logger }}，level={{ $labels.level }}，当前查询窗口内共 {{ $value }} 条；正常生产环境不应存在此类日志"
+
+      - alert: QcosVictoriaLogsUnavailable
+        expr: (qcos_victorialogs_query_success == 0) and on(instance) (qcos_log_audit_enabled == 1)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "VictoriaLogs 日志审计不可用"
+          description: "QCOS 已连续2分钟无法查询 VictoriaLogs，当前无法判断是否存在 DEBUG 或更低级别日志"
+
       - alert: HeartbeatStale
         expr: (time() - heartbeat_timestamp) > 300
         for: 0m
