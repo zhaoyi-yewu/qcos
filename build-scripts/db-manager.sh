@@ -44,6 +44,7 @@ function usage {
   echo "  -u, --upgrade[=HEAD]  Upgrade QCOS database to specified version (default: head)"
   echo "  -d, --downgrade[=BASE] Downgrade QCOS database to specified version (default: base)"
   echo "  -l, --list            List all database migration history"
+  echo "  -f, --force           Skip confirmation prompts for upgrade and downgrade"
   echo "  -D, --dir <path>      Database migration directory (default: ${DB_MIGRATION_DIR})"
   echo "  -h, --help            Print this usage message"
   echo ""
@@ -58,7 +59,7 @@ function usage {
   echo ""
 }
 
-opts=$(getopt -o H:U:P:q:iu::d::lD: --long db-host:,db-user:,db-password:,db-qcos-password:,init,upgrade::,downgrade::,list,dir:,help -- "$@")
+opts=$(getopt -o H:U:P:q:iu::d::lfD: --long db-host:,db-user:,db-password:,db-qcos-password:,init,upgrade::,downgrade::,list,force,dir:,help -- "$@")
 if [[ $? -ne 0 ]]; then
   exit 1
 fi
@@ -71,6 +72,7 @@ upgrade_target="head"
 downgrade=false
 downgrade_target="base"
 list=false
+force=false
 db_migration_dir="${DB_MIGRATION_DIR}"
 
 while true; do
@@ -78,23 +80,20 @@ while true; do
     -h | --help )    usage ; exit 0; shift ;;
     -i | --init )    init=true;   shift ;;
     -l | --list )    list=true;   shift ;;
+    -f | --force )   force=true;  shift ;;
     -u | --upgrade )
       upgrade=true
       if [ -n "$2" ]; then
         upgrade_target="$2"
-        shift 2
-      else
-        shift
       fi
+      shift 2
       ;;
     -d | --downgrade )
       downgrade=true
       if [ -n "$2" ]; then
         downgrade_target="$2"
-        shift 2
-      else
-        shift
       fi
+      shift 2
       ;;
     -D | --dir )
       db_migration_dir="$2"
@@ -115,6 +114,39 @@ while true; do
     * )         break ;;
   esac
 done
+
+# Confirm high-risk database operations
+function confirm_high_risk_operation {
+  local operation="$1"
+  local target="$2"
+  local answer
+
+  if [ "${force}" = true ]; then
+    return 0
+  fi
+
+  echo "WARNING: Database ${operation} to '${target}' is a high-risk operation and may result in data loss."
+  while true; do
+    if ! read -r -p "Type YES to continue or NO to cancel: " answer; then
+      echo ""
+      echo "ERROR: Confirmation input is required. Use -f or --force to skip this prompt."
+      return 1
+    fi
+
+    case "${answer}" in
+      YES )
+        return 0
+        ;;
+      NO )
+        echo "Database ${operation} cancelled."
+        return 1
+        ;;
+      * )
+        echo "Invalid input. Please type YES or NO."
+        ;;
+    esac
+  done
+}
 
 # init database
 function init_db {
@@ -233,6 +265,19 @@ if [ "${init}" = false -a "${upgrade}" = false -a "${downgrade}" = false -a "${l
   echo "[OPTION] must be specified"
   usage
   exit 1
+fi
+
+# Confirm high-risk operations before making any database changes
+if [ "${upgrade}" = true ]; then
+  if ! confirm_high_risk_operation "upgrade" "${upgrade_target}"; then
+    exit 1
+  fi
+fi
+
+if [ "${downgrade}" = true ]; then
+  if ! confirm_high_risk_operation "downgrade" "${downgrade_target}"; then
+    exit 1
+  fi
 fi
 
 if [ "${init}" = true ]; then

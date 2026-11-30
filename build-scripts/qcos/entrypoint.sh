@@ -180,8 +180,8 @@ if [ "${db_migration}" = true ]; then
   # Verify db-manager.sh exists
   if [ -f "${INIT_DB_SCRIPT}" ]; then
     # Execute database migration and capture output
-    echo "Executing: ${INIT_DB_SCRIPT} --db-user postgres --db-qcos-password ****** -D ${DB_MIGRATION_DIR} -i -u"
-    migration_output=$(bash "${INIT_DB_SCRIPT}" --db-user postgres --db-qcos-password "${QCOS_DATABASE_PASSWORD}" -D "${DB_MIGRATION_DIR}" -i -u 2>&1)
+    echo "Executing: ${INIT_DB_SCRIPT} --db-user postgres --db-qcos-password ****** -D ${DB_MIGRATION_DIR} -i -u -f"
+    migration_output=$(bash "${INIT_DB_SCRIPT}" --db-user postgres --db-qcos-password "${QCOS_DATABASE_PASSWORD}" -D "${DB_MIGRATION_DIR}" -i -u -f 2>&1)
     migration_exit_code=$?
 
     if [ ${migration_exit_code} -eq 0 ]; then
