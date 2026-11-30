@@ -17,6 +17,7 @@
 
 from . import auth
 from . import system
+from . import workflows
 from . import version
 from . import user
 from . import driver
