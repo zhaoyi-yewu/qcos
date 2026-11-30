@@ -20,9 +20,10 @@ from wy_qcos.common.constant import Constant
 import uuid as uuid_lib
 from typing import Any
 
-from sqlalchemy import asc, desc, or_, select, delete, func
+from sqlalchemy import String, asc, desc, or_, select, delete, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.type_api import TypeDecorator
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,37 @@ class ControllerDatabaseError(Exception):
 class BaseRepository:
     def __init__(self, db_session: Session) -> None:
         self._db_session = db_session
+
+    @staticmethod
+    def _build_filter_condition(column, value):
+        """Build a SQLAlchemy filter condition for a column.
+
+        Plain String columns are matched case-insensitively so that
+        filter values such as ``job_status=running`` match the stored
+        ``RUNNING`` value. Columns backed by ``TypeDecorator`` (e.g.
+        GUID) and non-String columns keep the original exact-match
+        semantics. List values use IN semantics in both cases.
+
+        Args:
+            column: SQLAlchemy column (e.g. ``Job.job_status``)
+            value: filter value, may be a scalar or a list
+
+        Returns:
+            SQLAlchemy binary expression suitable for ``query.where``.
+        """
+        is_plain_string = isinstance(column.type, String) and not (
+            isinstance(column.type, TypeDecorator)
+        )
+        if isinstance(value, list):
+            if is_plain_string:
+                lowered = [
+                    v.lower() if isinstance(v, str) else v for v in value
+                ]
+                return func.lower(column).in_(lowered)
+            return column.in_(value)
+        if is_plain_string and isinstance(value, str):
+            return func.lower(column) == value.lower()
+        return column == value
 
     def create(self, model_class: type, **kwargs: Any):
         """Create a record in table."""
@@ -186,15 +218,10 @@ class BaseRepository:
 
                     # Check if the attribute exists on the model
                     if hasattr(model_class, key):
-                        # Handle list values with IN operator
-                        if isinstance(value, list):
-                            query = query.where(
-                                getattr(model_class, key).in_(value)
-                            )
-                        else:
-                            query = query.where(
-                                getattr(model_class, key) == value
-                            )
+                        column = getattr(model_class, key)
+                        query = query.where(
+                            self._build_filter_condition(column, value)
+                        )
                     else:
                         logger.warning(
                             f"Filter key '{key}' does not exist on model "
@@ -295,15 +322,10 @@ class BaseRepository:
                     if value is None:
                         continue
                     if hasattr(model_class, key):
-                        # Handle list values with IN operator
-                        if isinstance(value, list):
-                            query = query.where(
-                                getattr(model_class, key).in_(value)
-                            )
-                        else:
-                            query = query.where(
-                                getattr(model_class, key) == value
-                            )
+                        column = getattr(model_class, key)
+                        query = query.where(
+                            self._build_filter_condition(column, value)
+                        )
                     else:
                         logger.warning(
                             f"Filter key '{key}' does not exist on model "
@@ -315,7 +337,7 @@ class BaseRepository:
             return count if count is not None else 0
         except Exception as e:
             logger.error(
-                f"Error counting records in {model_class} "
+                f"Error counting records in {model_class.__name__} "
                 f"with filters {filters}: {e}"
             )
             return 0
@@ -358,14 +380,10 @@ class BaseRepository:
                     if value is None:
                         continue
                     if hasattr(model_class, key):
-                        if isinstance(value, list):
-                            query = query.where(
-                                getattr(model_class, key).in_(value)
-                            )
-                        else:
-                            query = query.where(
-                                getattr(model_class, key) == value
-                            )
+                        column = getattr(model_class, key)
+                        query = query.where(
+                            self._build_filter_condition(column, value)
+                        )
                     else:
                         logger.warning(
                             f"Filter key '{key}' does not exist on "
@@ -400,14 +418,10 @@ class BaseRepository:
                     if value is None:
                         continue
                     if hasattr(model_class, key):
-                        if isinstance(value, list):
-                            count_query = count_query.where(
-                                getattr(model_class, key).in_(value)
-                            )
-                        else:
-                            count_query = count_query.where(
-                                getattr(model_class, key) == value
-                            )
+                        column = getattr(model_class, key)
+                        count_query = count_query.where(
+                            self._build_filter_condition(column, value)
+                        )
             if search and search_fields:
                 sql_search = search.replace("*", "%").replace("?", "_")
                 if "%" not in sql_search and "_" not in sql_search:
