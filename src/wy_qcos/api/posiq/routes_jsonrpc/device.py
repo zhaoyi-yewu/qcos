@@ -262,6 +262,7 @@ def _get_device_info(
         "alias_name": device.alias_name,
         "description": device.description,
         "driver_name": device.driver.get_name(),
+        "vendor_name": device.get_driver().vendor_name,
         "enable": device.enable,
         "status": eff_status,
         "is_manual": is_manual,

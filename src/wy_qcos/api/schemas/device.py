@@ -60,6 +60,10 @@ class GetDeviceResponse(BaseModel):
     description: str | None = Field(default=None, description="Description")
     # driver name
     driver_name: str = Field(description="Driver name")
+    # device vendor name
+    vendor_name: str | None = Field(
+        default=None, description="Device vendor name"
+    )
     # device enable
     enable: bool = Field(description="Device enable status")
     # device status
