@@ -14,46 +14,57 @@
 -->
 
 <template>
-  <div v-if="loaded" class="flavor-detail-container">
+  <div v-loading="loading" class="flavor-detail-container">
     <div class="header">
       <h2>资源规格详情</h2>
     </div>
-    <div class="detail-container">
-      <el-card class="flavor-card">
-        <div class="flavor-header">
-          <h2>{{ flavorDetails.name || '未命名' }}</h2>
-        </div>
 
-        <div class="two-column-layout">
-          <div class="left-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in leftItems"
-                :key="'left-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-          <div class="right-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in rightItems"
-                :key="'right-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-        </div>
-      </el-card>
-    </div>
+    <el-card class="detail-card">
+      <div class="detail-header">
+        <h2>{{ flavorDetails.name || '未命名资源规格' }}</h2>
+      </div>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="规格ID">
+          {{ flavorDetails.id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="名称">
+          {{ flavorDetails.name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="项目ID">
+          {{ flavorDetails.project_id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="是否公开">
+          {{ flavorDetails.is_public ? '是' : '否' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="最小量子比特数">
+          {{ flavorDetails.min_qubits ?? '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="最大量子比特数">
+          {{ flavorDetails.max_qubits ?? '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="单比特门保真度">
+          {{ flavorDetails.gate_fidelity_1q_min ?? '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="双比特门保真度">
+          {{ flavorDetails.gate_fidelity_2q_min ?? '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="创建时间">
+          {{ flavorDetails.created_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="更新时间">
+          {{ flavorDetails.updated_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="设备组" :span="2">
+          {{ formatDeviceGroups(flavorDetails.device_groups) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="描述" :span="2">
+          {{ flavorDetails.description || '未填写' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="额外属性" :span="2">
+          <pre class="detail-pre">{{ formatExtraProperties(flavorDetails.extra_properties) }}</pre>
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-card>
   </div>
 </template>
 
@@ -64,33 +75,29 @@ export default {
   name: 'FlavorDetails',
   data() {
     return {
-      loaded: false,
+      loading: false,
       flavorId: this.$route.params.flavorId,
-      flavorDetails: {},
-      leftItems: [],
-      rightItems: []
+      flavorDetails: {}
     }
   },
   watch: {
     '$route.params.flavorId'(newVal) {
       if (newVal !== this.flavorId) {
         this.flavorId = newVal
-        this.fetchFlavorDetails()
+        this.queryData()
       }
     }
   },
   created() {
     this.queryData()
   },
-
   methods: {
     async queryData() {
       await this.fetchFlavorDetails()
-      this.formatFlavorItems()
-      this.loaded = true
     },
 
     async fetchFlavorDetails() {
+      this.loading = true
       try {
         const response = await getFlavor(this.flavorId)
         if (!response.error) {
@@ -101,44 +108,13 @@ export default {
       } catch (error) {
         console.error('获取资源规格详情失败:', error)
         this.$message.error('获取资源规格详情失败，请检查网络连接')
+      } finally {
+        this.loading = false
       }
     },
 
-    formatFlavorItems() {
-      const detail = this.flavorDetails
-
-      // 左列信息
-      this.leftItems = [
-        { label: '规格ID', value: detail.id || '-', color: '#409EFF' },
-        { label: '名称', value: detail.name || '-', color: '#409EFF' },
-        { label: '项目ID', value: detail.project_id || '-', color: '#409EFF' },
-        { label: '是否公开', value: detail.is_public ? '是' : '否', color: '#409EFF' },
-        { label: '最小量子比特数', value: detail.min_qubits ?? '-', color: '#409EFF' },
-        { label: '最大量子比特数', value: detail.max_qubits ?? '-', color: '#409EFF' },
-        {
-          label: '描述',
-          value: detail.description || '未填写',
-          color: '#409EFF'
-        }
-      ]
-
-      // 右列信息
-      this.rightItems = [
-        { label: '单比特门保真度', value: detail.gate_fidelity_1q_min ?? '-', color: '#67C23A' },
-        { label: '双比特门保真度', value: detail.gate_fidelity_2q_min ?? '-', color: '#67C23A' },
-        { label: '设备组', value: this.formatDeviceGroups(detail.device_groups), color: '#67C23A' },
-        {
-          label: '额外属性',
-          value: this.formatExtraProperties(detail.extra_properties),
-          color: '#67C23A'
-        },
-        { label: '创建时间', value: detail.created_at || '-', color: '#67C23A' },
-        { label: '更新时间', value: detail.updated_at || '-', color: '#67C23A' }
-      ]
-    },
-
     formatDeviceGroups(deviceGroups) {
-      if (!deviceGroups || !Array.isArray(deviceGroups) || deviceGroups.length === 0) {
+      if (!Array.isArray(deviceGroups) || deviceGroups.length === 0) {
         return '-'
       }
       return deviceGroups.join(', ')
@@ -156,65 +132,40 @@ export default {
 
 <style scoped>
 .flavor-detail-container {
-  padding: 10px;
+  padding: 20px;
 }
 
-.header { margin: 0; }
-
-.detail-container {
-  background: var(--el-bg-color);
-}
-
-.flavor-card {
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.flavor-header {
+.header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid #f0f0f0;
+  margin-bottom: 16px;
 }
 
-.two-column-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 0 20px 20px;
+.detail-card {
+  margin-bottom: 20px;
 }
 
-.timeline-item {
-  padding: 10px 0;
+.detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
 }
 
-.timeline-label {
-  font-weight: bold;
-  margin-bottom: 5px;
-  color: var(--el-text-color-primary);
-}
-
-.timeline-content {
-  white-space: pre-wrap;
-  color: var(--el-text-color-regular);
-  word-break: break-all;
-}
-
-:deep(.scrollable-content ) {
-  width: 100%;
-  max-height: 600px;
-  overflow: auto;
-  background-color: var(--el-fill-color-light);
-  padding: 15px;
-  border-radius: 5px;
-  font-family: 'Courier New', Courier, monospace;
-  color: #65676a;
-  white-space: pre-wrap;
-}
-:deep(pre ) {
+.detail-pre {
   margin: 0;
   white-space: pre-wrap;
+  word-break: break-all;
+  font-family: inherit;
+  color: var(--el-text-color-regular);
+}
+
+@media (max-width: 768px) {
+  .header,
+  .detail-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
 }
 </style>

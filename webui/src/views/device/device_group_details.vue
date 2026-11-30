@@ -14,46 +14,42 @@
 -->
 
 <template>
-  <div v-if="loaded" class="device-group-detail-container">
+  <div v-loading="loading" class="device-group-detail-container">
     <div class="header">
       <h2>设备组详情</h2>
     </div>
-    <div class="detail-container">
-      <el-card class="detail-card">
-        <div class="detail-header">
-          <h2>{{ groupDetails.name || '未命名' }}</h2>
-        </div>
 
-        <div class="two-column-layout">
-          <div class="left-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in leftItems"
-                :key="'left-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-          <div class="right-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in rightItems"
-                :key="'right-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-        </div>
-      </el-card>
-    </div>
+    <el-card class="detail-card">
+      <div class="detail-header">
+        <h2>{{ groupDetails.name || '未命名设备组' }}</h2>
+      </div>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="设备组ID">
+          {{ groupDetails.id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="设备组名称">
+          {{ groupDetails.name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="所属项目ID">
+          {{ groupDetails.project_id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="是否公开">
+          {{ formatBool(groupDetails.is_public) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="创建时间">
+          {{ groupDetails.created_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="更新时间">
+          {{ groupDetails.updated_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="设备名称列表" :span="2">
+          {{ formatDeviceNames(groupDetails.device_names) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="描述" :span="2">
+          {{ groupDetails.description || '未填写' }}
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-card>
   </div>
 </template>
 
@@ -64,7 +60,7 @@ export default {
   name: 'DeviceGroupDetails',
   data() {
     return {
-      loaded: false,
+      loading: false,
       groupId: this.$route.params.groupId,
       groupDetails: {
         id: '',
@@ -75,9 +71,7 @@ export default {
         is_public: false,
         created_at: '',
         updated_at: ''
-      },
-      leftItems: [],
-      rightItems: []
+      }
     }
   },
   watch: {
@@ -109,38 +103,23 @@ export default {
 
     async queryData() {
       await this.fetchGroupDetails()
-      this.formatItems()
-      this.loaded = true
     },
 
     async fetchGroupDetails() {
+      this.loading = true
       try {
         const response = await getDeviceGroup(this.groupId)
         if (!response.error) {
-          this.groupDetails = response.result
+          this.groupDetails = response.result || {}
         } else {
           this.$message.error(`获取设备组详情失败：${response.message || '未知错误'}`)
         }
       } catch (error) {
         console.error('获取设备组详情失败:', error)
         this.$message.error('获取设备组详情失败，请检查网络连接')
+      } finally {
+        this.loading = false
       }
-    },
-
-    formatItems() {
-      const d = this.groupDetails
-      this.leftItems = [
-        { label: '设备组ID', value: d.id || '-', color: '#409EFF' },
-        { label: '设备组名称', value: d.name || '-', color: '#409EFF' },
-        { label: '所属项目ID', value: d.project_id || '-', color: '#409EFF' },
-        { label: '描述', value: d.description || '未填写', color: '#409EFF' }
-      ]
-      this.rightItems = [
-        { label: '设备名称列表', value: this.formatDeviceNames(d.device_names), color: '#67C23A' },
-        { label: '是否公开', value: this.formatBool(d.is_public), color: '#67C23A' },
-        { label: '创建时间', value: d.created_at || '-', color: '#67C23A' },
-        { label: '更新时间', value: d.updated_at || '-', color: '#67C23A' }
-      ]
     }
   }
 }
@@ -148,49 +127,32 @@ export default {
 
 <style scoped>
 .device-group-detail-container {
-  padding: 10px;
+  padding: 20px;
 }
 
-.header { margin: 0; }
-
-.detail-container {
-  background: var(--el-bg-color);
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
 }
 
 .detail-card {
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  overflow: hidden;
+  margin-bottom: 20px;
 }
 
 .detail-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid #f0f0f0;
+  margin-bottom: 20px;
 }
 
-.two-column-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 0 20px 20px;
-}
-
-.timeline-item {
-  padding: 10px 0;
-}
-
-.timeline-label {
-  font-weight: bold;
-  margin-bottom: 5px;
-  color: var(--el-text-color-primary);
-}
-
-.timeline-content {
-  white-space: pre-line;
-  color: var(--el-text-color-regular);
-  word-break: break-all;
+@media (max-width: 768px) {
+  .header,
+  .detail-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
 }
 </style>
