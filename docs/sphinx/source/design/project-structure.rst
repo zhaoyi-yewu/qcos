@@ -71,7 +71,7 @@
         - Device: 设备实例，绑定设备与驱动，维护设备状态/工作状态
         - DeviceManager: 从配置文件加载设备并管理设备生命周期
         - DeviceGroupManager: 设备分组管理
-   * - src/wy_qcos/drivers
+   * - src/wy_qcos/driver
      - 驱动实现。包括：厂商驱动、模拟器驱动、测试驱动等
    * - src/wy_qcos/engine
      - 量子工作引擎，包括：量子QASM/QUBO代码解析、转译、驱动调用、回调、聚合、性能评估等等
