@@ -192,6 +192,7 @@ services:
     volumes:
       - /etc/qcos/fluent-bit:/fluent-bit/etc:ro
       - /var/log/qcos:/var/log/qcos:ro
+      - fluentbit-state:/fluent-bit/state
     # fluent-bit parses naive timestamps in the container's local
     # timezone. The image defaults to UTC, which re-labels Beijing
     # wall-clock times as UTC and stamps events 8 hours ahead of real
@@ -216,4 +217,6 @@ volumes:
   grafana-data:
     driver: local
   victorialogs-data:
+    driver: local
+  fluentbit-state:
     driver: local
