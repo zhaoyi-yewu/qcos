@@ -1,7 +1,7 @@
 [quafu_ling]
-alias_name = "北京量子院-夸父-Ling"
+alias_name = "北京量子院 夸父-Ling"
 driver = "DriverQuafuLing"
-description = "北京量子院-夸父-Ling"
+description = "北京量子院 夸父-Ling"
 
 # [Optional] enable or disable the device
 # enable = true
@@ -11,11 +11,11 @@ description = "北京量子院-夸父-Ling"
 debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/device_quafu_ling.log
-device_log_file = "/var/log/qcos/device_quafu_ling.log"
+# device_log_file = /var/log/qcos/devices/quafu_ling/quafu_ling.log
+device_log_file = "/var/log/qcos/devices/quafu_ling/quafu_ling.log"
 
 # [Optional] device manager log file path
-# mgr_log_file = /var/log/qcos/device_quafu_ling.log
+# mgr_log_file = /var/log/qcos/devices/quafu_ling/mgr-quafu_ling.log
 
 # [Optional] log format string
 # log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
@@ -23,8 +23,8 @@ device_log_file = "/var/log/qcos/device_quafu_ling.log"
 # [Optional] log rotate, max_size (MB). default: 10MB
 # log_rotate_max_size_mb = 10
 
-# [Optional] log rotate, backup count. default: 10
-# log_rotate_backup_count = 10
+# [Optional] log rotate, backup count. default: -1 (-1 means unlimited)
+# log_rotate_backup_count = -1
 
 # [Optional] log rotate, compression. default: true
 # log_rotate_compression = true
@@ -47,7 +47,7 @@ url = ""
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/device_monitor_quafu_ling.log"
+monitor_log_file = "/var/log/qcos/devices/quafu_ling/monitor-quafu_ling.log"
 
 # [Optional] monitor polling interval (secs)
 polling_interval = 60

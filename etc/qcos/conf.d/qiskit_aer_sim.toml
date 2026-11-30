@@ -1,7 +1,7 @@
 [qiskit_aer_sim]
-alias_name = "IBM-Qiskit-Aer模拟器"
+alias_name = "Qiskit Aer模拟器"
 driver = "DriverQiskitAerSim"
-description = "IBM-Qiskit-Aer模拟器(qiskit-aer-sim)"
+description = "QiskitAer模拟器(qiskit-aer-sim)"
 
 # [Optional] enable or disable the device
 # enable = true
@@ -14,11 +14,11 @@ description = "IBM-Qiskit-Aer模拟器(qiskit-aer-sim)"
 debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/device_qiskit_aer_sim.log
-device_log_file = "/var/log/qcos/device_qiskit_aer_sim.log"
+# device_log_file = /var/log/qcos/devices/qiskit_aer_sim/qiskit_aer_sim.log
+device_log_file = "/var/log/qcos/devices/qiskit_aer_sim/qiskit_aer_sim.log"
 
 # [Optional] device manager log file path
-# mgr_log_file = /var/log/qcos/device_mgr_qiskit_aer_sim.log
+# mgr_log_file = /var/log/qcos/devices/qiskit_aer_sim/mgr-qiskit_aer_sim.log
 
 # [Optional] log format string
 # log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
@@ -26,8 +26,8 @@ device_log_file = "/var/log/qcos/device_qiskit_aer_sim.log"
 # [Optional] log rotate, max_size (MB). default: 10MB
 # log_rotate_max_size_mb = 10
 
-# [Optional] log rotate, backup count. default: 10
-# log_rotate_backup_count = 10
+# [Optional] log rotate, backup count. default: -1 (-1 means unlimited)
+# log_rotate_backup_count = -1
 
 # [Optional] log rotate, compression. default: true
 # log_rotate_compression = true
@@ -40,7 +40,7 @@ max_queued_jobs = -1
 enable_device_monitor = false
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/device_monitor_qiskit_aer_sim.log"
+monitor_log_file = "/var/log/qcos/devices/qiskit_aer_sim/monitor-qiskit_aer_sim.log"
 
 # [Optional] monitor polling interval (secs)
 polling_interval = 60

@@ -1,18 +1,18 @@
 [spinq_triangulum]
-alias_name = "量旋科技-三角座核磁量子计算机"
+alias_name = "量旋科技 三角座"
 driver = "DriverSpinQTriangulum"
-description = "量旋科技-三角座核磁量子计算机"
+description = "量旋科技 三角座"
 
 # [Optional] debug
 # debug = false
 debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/device_spinq_triangulum.log
-device_log_file = "/var/log/qcos/device_spinq_triangulum.log"
+# device_log_file = /var/log/qcos/devices/spinq_triangulum/spinq_triangulum.log
+device_log_file = "/var/log/qcos/devices/spinq_triangulum/spinq_triangulum.log"
 
 # [Optional] device manager log file path
-# mgr_log_file = /var/log/qcos/device_mgr_spinq_triangulum.log
+# mgr_log_file = /var/log/qcos/devices/spinq_triangulum/mgr-spinq_triangulum.log
 
 # [Optional] log format string
 # log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
@@ -20,8 +20,8 @@ device_log_file = "/var/log/qcos/device_spinq_triangulum.log"
 # [Optional] log rotate, max size (MB). default: 10MB
 # log_rotate_max_size_mb = 10
 
-# [Optional] log rotate, backup count. default: 10
-# log_rotate_backup_count = 10
+# [Optional] log rotate, backup count. default: -1 (-1 means unlimited)
+# log_rotate_backup_count = -1
 
 # [Optional] log rotate, compression. default: true
 # log_rotate_compression = true
@@ -50,7 +50,7 @@ machine_code = "Triangulum-pro-2"
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/device_monitor_spinq_triangulum.log"
+monitor_log_file = "/var/log/qcos/devices/spinq_triangulum/monitor-spinq_triangulum.log"
 
 # [Optional] monitor polling interval (secs)
 polling_interval = 60
