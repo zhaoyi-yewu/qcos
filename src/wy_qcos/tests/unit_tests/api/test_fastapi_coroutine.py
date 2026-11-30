@@ -122,6 +122,9 @@ class TestAppLifespan:
                 "wy_qcos.api.fastapi_coroutine.MetricsScheduler"
             ) as mock_metrics_sched,
             patch(
+                "wy_qcos.api.fastapi_coroutine.VictoriaLogsAuditScheduler"
+            ) as mock_victorialogs_audit,
+            patch(
                 "wy_qcos.api.fastapi_coroutine.DeviceAvailabilityCollector"
             ) as mock_collector,
             patch(
@@ -154,6 +157,13 @@ class TestAppLifespan:
             mock_metrics_sched_instance.start = AsyncMock()
             mock_metrics_sched_instance.stop = AsyncMock()
             mock_metrics_sched.return_value = mock_metrics_sched_instance
+
+            mock_victorialogs_audit_instance = MagicMock()
+            mock_victorialogs_audit_instance.start = AsyncMock()
+            mock_victorialogs_audit_instance.stop = AsyncMock()
+            mock_victorialogs_audit.return_value = (
+                mock_victorialogs_audit_instance
+            )
 
             mock_collector_instance = MagicMock()
             mock_collector.return_value = mock_collector_instance
