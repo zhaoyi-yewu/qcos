@@ -15,13 +15,23 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
-"""Pydantic schemas for the reverse-proxy health check API."""
+"""Pydantic schemas for the reverse-proxy status API."""
 
 from pydantic import BaseModel, Field
 
 
-class GetProxyHealthRequest(BaseModel):
-    """Get proxy health request (no parameters)."""
+class ListProxiesRequest(BaseModel):
+    """List proxies request (no parameters)."""
+
+
+class GetProxyRequest(BaseModel):
+    """Get proxy request."""
+
+    name: str = Field(
+        ...,
+        min_length=1,
+        description="Proxy path segment, e.g. 'prometheus'",
+    )
 
 
 class ProxyHealthItem(BaseModel):
@@ -57,8 +67,12 @@ class ProxyHealthItem(BaseModel):
     )
 
 
-class GetProxyHealthResponse(BaseModel):
-    """Get proxy health response."""
+class GetProxyResponse(ProxyHealthItem):
+    """Get proxy response."""
+
+
+class ListProxiesResponse(BaseModel):
+    """List proxies response."""
 
     targets: list[ProxyHealthItem] = Field(
         default_factory=list,

@@ -15,7 +15,7 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
-"""Unit tests for the get_proxy_health JSON-RPC method."""
+"""Unit tests for the list_proxies and get_proxy JSON-RPC methods."""
 
 import dataclasses
 from types import SimpleNamespace
@@ -24,7 +24,13 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from wy_qcos.api.posiq.routes_jsonrpc.proxy import _probe_one, get_proxy_health
+from wy_qcos.api import schemas
+from wy_qcos.api.posiq.routes_jsonrpc import errors as jsonrpc_errors
+from wy_qcos.api.posiq.routes_jsonrpc.proxy import (
+    _probe_one,
+    get_proxy,
+    list_proxies,
+)
 from wy_qcos.api.posiq.routes_rest.proxy_registry import (
     PROXY_TARGETS,
     ProxyTarget,
@@ -122,8 +128,8 @@ class TestProbeOne:
             await client.aclose()
 
 
-class TestGetProxyHealth:
-    """End-to-end tests for the get_proxy_health RPC method."""
+class TestListProxies:
+    """End-to-end tests for the list_proxies RPC method."""
 
     @pytest.mark.asyncio
     async def test_all_healthy(self):
@@ -133,7 +139,7 @@ class TestGetProxyHealth:
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         try:
             request = _make_request(client)
-            response = await get_proxy_health(request=request, body=None)
+            response = await list_proxies(request=request, body=None)
             assert len(response.targets) == len(PROXY_TARGETS)
             for item in response.targets:
                 assert item.enabled is True
@@ -156,7 +162,7 @@ class TestGetProxyHealth:
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         try:
             request = _make_request(client)
-            response = await get_proxy_health(request=request, body=None)
+            response = await list_proxies(request=request, body=None)
             by_name = {t.name: t for t in response.targets}
             assert by_name["prometheus"].healthy is True
             assert by_name["alertmanager"].healthy is False
@@ -188,7 +194,7 @@ class TestGetProxyHealth:
                 "wy_qcos.api.posiq.routes_jsonrpc.proxy.PROXY_TARGETS",
                 replaced,
             ):
-                response = await get_proxy_health(request=request, body=None)
+                response = await list_proxies(request=request, body=None)
             by_name = {t.name: t for t in response.targets}
             assert by_name["prometheus"].status == "online"
             assert by_name["alertmanager"].status == "disabled"
@@ -222,7 +228,7 @@ class TestGetProxyHealth:
                 "wy_qcos.api.posiq.routes_jsonrpc.proxy.PROXY_TARGETS",
                 replaced,
             ):
-                response = await get_proxy_health(request=request, body=None)
+                response = await list_proxies(request=request, body=None)
             by_name = {t.name: t for t in response.targets}
             assert by_name["prometheus"].status == "disabled"
             assert "config error" in by_name["prometheus"].detail
@@ -246,8 +252,99 @@ class TestGetProxyHealth:
 
         request = _make_request(client=None)
         with patch.object(httpx.AsyncClient, "__init__", patched_init):
-            response = await get_proxy_health(request=request, body=None)
+            response = await list_proxies(request=request, body=None)
         assert all(t.healthy for t in response.targets)
+
+
+class TestGetProxy:
+    """End-to-end tests for the get_proxy RPC method."""
+
+    @pytest.mark.asyncio
+    async def test_online_and_only_probes_selected_target(self):
+        requested_urls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requested_urls.append(str(request.url))
+            return httpx.Response(200, text="OK")
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            response = await get_proxy(
+                request=_make_request(client),
+                body=schemas.GetProxyRequest(name="prometheus"),
+            )
+            assert response.name == "prometheus"
+            assert response.path == "/v1/proxy/prometheus"
+            assert response.status == "online"
+            assert response.healthy is True
+            assert len(requested_urls) == 1
+            assert ":9090" in requested_urls[0]
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_offline(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("connection refused")
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            response = await get_proxy(
+                request=_make_request(client),
+                body=schemas.GetProxyRequest(name="alertmanager"),
+            )
+            assert response.name == "alertmanager"
+            assert response.status == "offline"
+            assert response.healthy is False
+            assert "connect error" in response.detail
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_disabled(self):
+        requested_urls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requested_urls.append(str(request.url))
+            return httpx.Response(200)
+
+        target = ProxyTarget(
+            path_segment="prometheus",
+            config_getter=lambda: "",
+            health_path="/-/healthy",
+        )
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            with patch(
+                "wy_qcos.api.posiq.routes_jsonrpc.proxy.PROXY_TARGETS",
+                [target],
+            ):
+                response = await get_proxy(
+                    request=_make_request(client),
+                    body=schemas.GetProxyRequest(name="prometheus"),
+                )
+            assert response.status == "disabled"
+            assert response.enabled is False
+            assert response.base_url == ""
+            assert requested_urls == []
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_unknown_name_returns_not_found(self):
+        client = httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200))
+        )
+        try:
+            with pytest.raises(jsonrpc_errors.NotFoundError) as exc_info:
+                await get_proxy(
+                    request=_make_request(client),
+                    body=schemas.GetProxyRequest(name="missing"),
+                )
+            assert exc_info.value.CODE == -404
+            assert "Proxy: 'missing' is not found" in str(exc_info.value.data)
+        finally:
+            await client.aclose()
 
 
 class TestProxyTargetDataclass:

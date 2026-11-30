@@ -118,9 +118,19 @@ from .system import (
     TraceMemRequest,
     TraceMemStatItem,
     TraceMemResponse,
+)
+from .workflows import (
     ListWorkersRequest,
     WorkerInfo,
     ListWorkersResponse,
+    GetWorkerRequest,
+    GetWorkerResponse,
+    ListWorkPoolsRequest,
+    GetWorkPoolsRequest,
+    WorkQueueInfo,
+    WorkPoolInfo,
+    ListWorkPoolsResponse,
+    GetWorkPoolsResponse,
     RestartWorkerRequest,
     RestartWorkerResponse,
 )
@@ -137,8 +147,10 @@ from .metrics import (
     GetSystemStatsResponse,
 )
 from .proxy import (
-    GetProxyHealthRequest,
-    GetProxyHealthResponse,
+    GetProxyRequest,
+    GetProxyResponse,
+    ListProxiesRequest,
+    ListProxiesResponse,
     ProxyHealthItem,
 )
 from .flavor import (
