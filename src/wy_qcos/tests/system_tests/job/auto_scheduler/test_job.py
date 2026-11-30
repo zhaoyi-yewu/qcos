@@ -467,7 +467,6 @@ class TestJob:
             self.admin_client.set_device(DEVICE_QUTIP_SIM2, max_qubits="auto")
             self._restore_devices()
 
-    @pytest.mark.slow
     def test_auto_wirecut_multi_device(self):
         """Cut an oversized circuit and reconstruct its final result."""
         self._restore_devices()
