@@ -791,6 +791,9 @@ class TestMcpSystemTools:
             result = await qcos_list_workers()
             data = json.loads(result)
             assert "workers" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/workflows", "list_workers", None
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_restart_worker(self):
@@ -802,6 +805,11 @@ class TestMcpSystemTools:
             result = await qcos_restart_worker(worker_name="worker-1")
             data = json.loads(result)
             assert data["restarted"] is True
+            mock_call.assert_awaited_once_with(
+                "/v1/workflows",
+                "restart_worker",
+                {"worker_name": "worker-1"},
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_get_api_stats(self):

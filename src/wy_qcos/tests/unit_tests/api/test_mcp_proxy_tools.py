@@ -149,9 +149,7 @@ class TestProxyHealth:
             result = await qcos_proxy_get_health()
         data = json.loads(result)
         assert data == fake
-        mock_call.assert_awaited_once_with(
-            "/v1/metrics", "get_proxy_health", None
-        )
+        mock_call.assert_awaited_once_with("/v1/metrics", "list_proxies", None)
 
 
 class TestProxyMetrics:
