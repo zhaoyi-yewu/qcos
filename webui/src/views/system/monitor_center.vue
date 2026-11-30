@@ -674,6 +674,14 @@
                 </div>
               </div>
             </div>
+            <ResourceHealthPanel
+              v-else-if="item.i === 'resource-health'"
+              :refresh-trigger="resourceHealthRefreshTrigger"
+              @pointerdown="onPanelPointerDown('metrics', $event)"
+              @pointerup="onPanelPointerUp"
+              @pointerleave="onPanelPointerUp"
+              @pointercancel="onPanelPointerUp"
+            />
             <!-- Chart panels -->
             <div
               v-else
@@ -978,6 +986,7 @@ import PageTable from '@/components/PageTable/index.vue'
 import FilterableTableColumn from '@/components/PageTable/FilterableTableColumn.vue'
 import LogsPanel from '@/views/system/components/LogsPanel.vue'
 import NodeInfoPanel from '@/views/system/components/NodeInfoPanel.vue'
+import ResourceHealthPanel from '@/views/system/components/ResourceHealthPanel.vue'
 import { useConfigStore } from '@/store/modules/config'
 import { useUserStore } from '@/store/modules/user'
 import { useComponentsStore } from '@/store/modules/components'
@@ -1085,7 +1094,7 @@ const LONG_PRESS_DURATION_MS = 600 // press-and-hold to enter edit mode
 // added/removed, default x/y/w/h rearranged). Saved layouts whose
 // embedded version does not match are discarded on load so users
 // always land on the current default after an upgrade.
-const LAYOUT_VERSION = 7
+const LAYOUT_VERSION = 8
 
 // Overview-tab grouped panel constants. The overview grid hosts three
 // grouped border panels; each group renders a fixed set of inner
@@ -1120,7 +1129,8 @@ export default {
     GridItem,
     PageTable,
     FilterableTableColumn,
-    LogsPanel
+    LogsPanel,
+    ResourceHealthPanel
   },
   data() {
     return {
@@ -1142,6 +1152,7 @@ export default {
       // header selector). Passed to the overview logs group so the
       // embedded LogsPanel refreshes in sync with the other panels.
       refreshIntervalSec: 10,
+      resourceHealthRefreshTrigger: 0,
       jobStats: {
         total: 0,
         running: 0,
@@ -1315,7 +1326,7 @@ export default {
       // history line chart. Kept separate from gaugePanels[id].viewMode
       // so opening the fullscreen dialog never mutates the in-grid view.
       fullscreenGaugeView: 'gauge',
-      // Metrics tab grid layout: 3 gauge cards (top row) + 4 charts (2x2)
+      // Metrics tab grid: gauges, charts, and scheduling resource health.
       metricsLayout: [
         { i: 'gauge-cpu', x: 0, y: 0, w: 4, h: 5 },
         { i: 'gauge-mem', x: 4, y: 0, w: 4, h: 5 },
@@ -1323,7 +1334,8 @@ export default {
         { i: 'chart-job-trend', x: 0, y: 5, w: 6, h: 12 },
         { i: 'chart-api-rate', x: 6, y: 5, w: 6, h: 12 },
         { i: 'chart-api-duration', x: 0, y: 17, w: 6, h: 12 },
-        { i: 'chart-job-status', x: 6, y: 17, w: 6, h: 12 }
+        { i: 'chart-job-status', x: 6, y: 17, w: 6, h: 12 },
+        { i: 'resource-health', x: 0, y: 29, w: 12, h: 15 }
       ],
       // Overview tab grid layout. Three grouped border panels fit one
       // screen: 1) OS metrics (system status / job counts / API requests
@@ -1535,6 +1547,7 @@ export default {
     // ==================== 数据获取 ====================
     async fetchAllData() {
       this.loading = true
+      this.resourceHealthRefreshTrigger += 1
       try {
         await Promise.all([
           this.fetchSystemHealth(),
@@ -2821,7 +2834,8 @@ export default {
         { i: 'chart-job-trend', x: 0, y: 5, w: 6, h: 12 },
         { i: 'chart-api-rate', x: 6, y: 5, w: 6, h: 12 },
         { i: 'chart-api-duration', x: 0, y: 17, w: 6, h: 12 },
-        { i: 'chart-job-status', x: 6, y: 17, w: 6, h: 12 }
+        { i: 'chart-job-status', x: 6, y: 17, w: 6, h: 12 },
+        { i: 'resource-health', x: 0, y: 29, w: 12, h: 15 }
       ]
     }
   }
