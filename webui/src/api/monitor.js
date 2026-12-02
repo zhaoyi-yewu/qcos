@@ -45,7 +45,7 @@ function ensureAlertmanagerEnabled() {
 }
 
 /**
- * Query health status of reverse-proxy upstream services
+ * List health status of reverse-proxy upstream services
  * (Prometheus, Alertmanager, etc.).
  *
  * The response.result contains:
@@ -53,8 +53,18 @@ function ensureAlertmanagerEnabled() {
  *
  * @returns {Promise} axios response promise
  */
-export function getProxyHealth() {
-  return jsonrpcRequest('/v1/metrics', 'get_proxy_health')
+export function listProxies() {
+  return jsonrpcRequest('/v1/metrics', 'list_proxies')
+}
+
+/**
+ * Get health status of one reverse-proxy upstream service.
+ *
+ * @param {string} name - Proxy name, e.g. 'prometheus'
+ * @returns {Promise} axios response promise
+ */
+export function getProxy(name) {
+  return jsonrpcRequest('/v1/metrics', 'get_proxy', { name })
 }
 
 /**
@@ -218,6 +228,13 @@ export function getAlertGroups() {
 export const PROMQL = {
   // 系统健康
   systemHealthy: 'system_healthy',
+  // 设备与调度资源健康
+  deviceOnline: 'qcos_device_online',
+  workPoolHealthy: 'qcos_work_pool_healthy',
+  workerOnline: 'qcos_worker_online',
+  workQueueHealthy: 'qcos_work_queue_healthy',
+  workQueueLateRuns: 'qcos_work_queue_late_runs',
+  resourceCollectionSuccess: 'qcos_resource_metrics_collection_success',
   // 作业统计
   jobTotal: 'sum(job_count{status="total"}) or vector(0)',
   jobRunning: 'sum(job_count{status="running"}) or vector(0)',

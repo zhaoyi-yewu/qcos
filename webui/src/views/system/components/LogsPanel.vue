@@ -207,6 +207,7 @@
           size="small"
           layout="prev, pager, next"
           :total="total"
+          :page-size="pageSize"
           :current-page="currentPage"
           @current-change="onPageChange"
         />
@@ -263,6 +264,8 @@ const TIME_RANGE_OPTIONS = [
 const TAG_OPTIONS = [
   { label: 'API 服务', value: 'api' },
   { label: '工作流组件', value: 'prefect' },
+  { label: 'Redis', value: 'redis' },
+  { label: 'PostgreSQL', value: 'pgsql' },
   { label: '设备作业', value: 'device' },
   { label: '设备监控', value: 'device_monitor' },
   { label: '设备管理', value: 'device_manager' }
@@ -271,9 +274,13 @@ const TAG_OPTIONS = [
 const LEVEL_OPTIONS = [
   { label: 'DEBUG', value: 'DEBUG' },
   { label: 'INFO', value: 'INFO' },
+  { label: 'NOTICE', value: 'NOTICE' },
   { label: 'WARNING', value: 'WARNING' },
   { label: 'ERROR', value: 'ERROR' },
+  { label: 'LOG', value: 'LOG' },
   { label: 'CRITICAL', value: 'CRITICAL' },
+  { label: 'FATAL', value: 'FATAL' },
+  { label: 'PANIC', value: 'PANIC' },
   { label: 'PERF', value: 'PERF' },
   // emitted by the fluent-bit fallback FILTER when the parser regex
   // didn't match (uvicorn access lines, tracebacks, empty lines, etc.)
@@ -491,6 +498,8 @@ export default {
       const map = {
         api: 'primary',
         prefect: 'primary',
+        redis: 'warning',
+        pgsql: 'primary',
         device: 'success',
         device_monitor: 'warning',
         device_manager: 'danger'
@@ -502,10 +511,14 @@ export default {
       const map = {
         DEBUG: 'info',
         INFO: 'success',
+        NOTICE: 'success',
+        LOG: 'success',
         PERF: 'success',
         WARNING: 'warning',
         ERROR: 'danger',
         CRITICAL: 'danger',
+        FATAL: 'danger',
+        PANIC: 'danger',
         // UNKNOWN is the sentinel written by fluent-bit's fallback FILTER
         // when the parser regex didn't match (uvicorn access lines,
         // tracebacks, empty lines, etc.)
