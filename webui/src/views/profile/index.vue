@@ -18,50 +18,60 @@
     <div class="header">
       <h2>用户信息</h2>
     </div>
-    <div class="detail-container">
-      <el-card class="detail-card">
-        <div class="detail-header">
-          <h2>{{ userInfo.user_name || '未命名' }}</h2>
-          <el-button
-            type="primary"
-            size="small"
-            :icon="Edit"
-            @click="openEditDialog"
-          >
-            修改信息
-          </el-button>
-        </div>
-
-        <div class="two-column-layout">
-          <div class="left-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in leftItems"
-                :key="'left-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-          <div class="right-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in rightItems"
-                :key="'right-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-        </div>
-      </el-card>
-    </div>
+    <el-card class="detail-card">
+      <div class="detail-header">
+        <h2>{{ userInfo.user_name || '未命名' }}</h2>
+        <el-button
+          type="primary"
+          size="small"
+          :icon="Edit"
+          @click="openEditDialog"
+        >
+          修改信息
+        </el-button>
+      </div>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="用户ID">
+          {{ userInfo.id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="用户名">
+          {{ userInfo.user_name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="项目ID">
+          {{ userInfo.project_id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="角色">
+          {{ formatRoles(userInfo.roles) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="是否启用">
+          {{ formatBool(userInfo.is_enabled) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="是否锁定">
+          {{ formatBool(userInfo.is_locked) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="密码过期天数">
+          {{ userInfo.password_expiry_days ?? '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="最后登录时间">
+          {{ userInfo.last_login || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="密码修改时间">
+          {{ userInfo.password_changed_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="锁定截止时间">
+          {{ userInfo.locked_until || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="创建时间">
+          {{ userInfo.created_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="更新时间">
+          {{ userInfo.updated_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="描述" :span="2">
+          {{ userInfo.description || '未填写' }}
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-card>
 
     <el-dialog
       v-model="showEditDialog"
@@ -162,8 +172,6 @@ export default {
         created_at: '',
         updated_at: ''
       },
-      leftItems: [],
-      rightItems: [],
       // edit dialog state
       showEditDialog: false,
       submitting: false,
@@ -235,7 +243,6 @@ export default {
 
     async queryData() {
       await this.fetchUserInfo()
-      this.formatItems()
       this.loaded = true
     },
 
@@ -251,27 +258,6 @@ export default {
         console.error('获取用户信息失败:', error)
         this.$message.error('获取用户信息失败，请检查网络连接')
       }
-    },
-
-    formatItems() {
-      const d = this.userInfo
-      this.leftItems = [
-        { label: '用户ID', value: d.id || '-', color: '#409EFF' },
-        { label: '用户名', value: d.user_name || '-', color: '#409EFF' },
-        { label: '项目ID', value: d.project_id || '-', color: '#409EFF' },
-        { label: '角色', value: this.formatRoles(d.roles), color: '#409EFF' },
-        { label: '是否启用', value: this.formatBool(d.is_enabled), color: '#409EFF' },
-        { label: '是否锁定', value: this.formatBool(d.is_locked), color: '#409EFF' },
-        { label: '描述', value: d.description || '未填写', color: '#409EFF' }
-      ]
-      this.rightItems = [
-        { label: '密码过期天数', value: d.password_expiry_days ?? '-', color: '#67C23A' },
-        { label: '最后登录时间', value: d.last_login || '-', color: '#67C23A' },
-        { label: '密码修改时间', value: d.password_changed_at || '-', color: '#67C23A' },
-        { label: '锁定截止时间', value: d.locked_until || '-', color: '#67C23A' },
-        { label: '创建时间', value: d.created_at || '-', color: '#67C23A' },
-        { label: '更新时间', value: d.updated_at || '-', color: '#67C23A' }
-      ]
     },
 
     // open edit dialog with current user info pre-filled
@@ -356,55 +342,32 @@ export default {
 
 <style scoped>
 .user-detail-container {
-  padding: 10px;
+  padding: 20px;
 }
 
-.header { margin: 0; }
-
-/* use element-plus variables so the card background follows the active
-   color mode (white in 白天, dark panel in 夜晚) instead of hard-coded white */
-.detail-container {
-  background: var(--el-bg-color);
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
 }
 
 .detail-card {
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  overflow: hidden;
+  margin-bottom: 20px;
 }
 
 .detail-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  margin-bottom: 20px;
 }
 
-.two-column-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 0 20px 20px;
-}
-
-.timeline-item {
-  padding: 10px 0;
-}
-
-.timeline-label {
-  font-weight: bold;
-  margin-bottom: 5px;
-  /* use element-plus primary text color so it stays readable in both
-     light and dark modes (dark gray in light, light gray in dark) */
-  color: var(--el-text-color-primary);
-}
-
-.timeline-content {
-  white-space: pre-line;
-  /* regular text color: slightly dimmer than primary but still readable
-     on both light and dark backgrounds */
-  color: var(--el-text-color-regular);
-  word-break: break-all;
+@media (max-width: 768px) {
+  .header,
+  .detail-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
 }
 </style>

@@ -14,54 +14,69 @@
 -->
 
 <template>
-  <div v-if="loaded" class="user-detail-container">
+  <div v-loading="loading" class="user-detail-container">
     <div class="header">
       <h2>用户详情</h2>
     </div>
-    <div class="detail-container">
-      <el-card class="detail-card">
-        <div class="detail-header">
-          <h2>{{ userDetails.user_name || '未命名' }}</h2>
-          <el-button
-            type="primary"
-            size="small"
-            :icon="Edit"
-            @click="openUpdateDialog"
-          >
-            更新信息
-          </el-button>
-        </div>
 
-        <div class="two-column-layout">
-          <div class="left-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in leftItems"
-                :key="'left-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
+    <el-card class="detail-card">
+      <div class="detail-header">
+        <h2>{{ userDetails.user_name || '未命名' }}</h2>
+        <el-button
+          type="primary"
+          size="small"
+          :icon="Edit"
+          @click="openUpdateDialog"
+        >
+          更新信息
+        </el-button>
+      </div>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="用户ID">
+          {{ userDetails.id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="用户名">
+          {{ userDetails.user_name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="所属项目ID">
+          {{ userDetails.project_id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="角色">
+          <div class="description-content">
+            {{ formatRoles(userDetails.roles) }}
           </div>
-          <div class="right-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in rightItems"
-                :key="'right-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
+        </el-descriptions-item>
+        <el-descriptions-item label="启用">
+          {{ formatBool(userDetails.is_enabled) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="锁定">
+          {{ formatBool(userDetails.is_locked) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="密码到期天数">
+          {{ userDetails.password_expiry_days ?? '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="最后登录">
+          {{ userDetails.last_login || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="密码修改时间">
+          {{ userDetails.password_changed_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="锁定截止时间">
+          {{ userDetails.locked_until || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="创建时间">
+          {{ userDetails.created_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="更新时间">
+          {{ userDetails.updated_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="描述" :span="2">
+          <div class="description-content">
+            {{ userDetails.description || '未填写' }}
           </div>
-        </div>
-      </el-card>
-    </div>
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-card>
 
     <el-dialog
       v-model="showUpdateDialog"
@@ -176,7 +191,7 @@ export default {
   name: 'UserDetails',
   data() {
     return {
-      loaded: false,
+      loading: false,
       userId: this.$route.params.userId,
       userDetails: {
         id: '',
@@ -193,8 +208,6 @@ export default {
         created_at: '',
         updated_at: ''
       },
-      leftItems: [],
-      rightItems: [],
       // update dialog state
       Edit: markRaw(Edit),
       showUpdateDialog: false,
@@ -269,9 +282,12 @@ export default {
     },
 
     async queryData() {
-      await this.fetchUserDetails()
-      this.formatItems()
-      this.loaded = true
+      this.loading = true
+      try {
+        await this.fetchUserDetails()
+      } finally {
+        this.loading = false
+      }
     },
 
     async fetchUserDetails() {
@@ -286,27 +302,6 @@ export default {
         console.error('获取用户详情失败:', error)
         this.$message.error('获取用户详情失败，请检查网络连接')
       }
-    },
-
-    formatItems() {
-      const d = this.userDetails
-      this.leftItems = [
-        { label: '用户ID', value: d.id || '-', color: '#409EFF' },
-        { label: '用户名', value: d.user_name || '-', color: '#409EFF' },
-        { label: '所属项目ID', value: d.project_id || '-', color: '#409EFF' },
-        { label: '角色', value: this.formatRoles(d.roles), color: '#409EFF' },
-        { label: '启用', value: this.formatBool(d.is_enabled), color: '#409EFF' },
-        { label: '锁定', value: this.formatBool(d.is_locked), color: '#409EFF' },
-        { label: '描述', value: d.description || '未填写', color: '#409EFF' }
-      ]
-      this.rightItems = [
-        { label: '密码到期天数', value: d.password_expiry_days ?? '-', color: '#67C23A' },
-        { label: '最后登录', value: d.last_login || '-', color: '#67C23A' },
-        { label: '密码修改时间', value: d.password_changed_at || '-', color: '#67C23A' },
-        { label: '锁定截止时间', value: d.locked_until || '-', color: '#67C23A' },
-        { label: '创建时间', value: d.created_at || '-', color: '#67C23A' },
-        { label: '更新时间', value: d.updated_at || '-', color: '#67C23A' }
-      ]
     },
 
     // normalize roles value to an array for multi-select binding
@@ -433,49 +428,37 @@ export default {
 
 <style scoped>
 .user-detail-container {
-  padding: 10px;
+  padding: 20px;
 }
 
-.header { margin: 0; }
-
-.detail-container {
-  background: var(--el-bg-color);
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
 }
 
 .detail-card {
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  overflow: hidden;
+  margin-bottom: 20px;
 }
 
 .detail-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid #f0f0f0;
+  margin-bottom: 20px;
 }
 
-.two-column-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 0 20px 20px;
-}
-
-.timeline-item {
-  padding: 10px 0;
-}
-
-.timeline-label {
-  font-weight: bold;
-  margin-bottom: 5px;
-  color: var(--el-text-color-primary);
-}
-
-.timeline-content {
+.description-content {
   white-space: pre-line;
-  color: var(--el-text-color-regular);
   word-break: break-all;
+}
+
+@media (max-width: 768px) {
+  .header,
+  .detail-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
 }
 </style>

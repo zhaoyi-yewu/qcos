@@ -14,46 +14,34 @@
 -->
 
 <template>
-  <div v-if="loaded" class="role-detail-container">
+  <div v-loading="loading" class="role-detail-container">
     <div class="header">
       <h2>角色详情</h2>
     </div>
-    <div class="detail-container">
-      <el-card class="detail-card">
-        <div class="detail-header">
-          <h2>{{ roleDetails.role_name || '未命名' }}</h2>
-        </div>
 
-        <div class="two-column-layout">
-          <div class="left-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in leftItems"
-                :key="'left-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
+    <el-card class="detail-card">
+      <div class="detail-header">
+        <h2>{{ roleDetails.role_name || '未命名' }}</h2>
+      </div>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="角色ID">
+          {{ roleDetails.id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="角色名称">
+          {{ roleDetails.role_name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="描述" :span="2">
+          <div class="description-content">
+            {{ roleDetails.description || '未填写' }}
           </div>
-          <div class="right-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in rightItems"
-                :key="'right-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
+        </el-descriptions-item>
+        <el-descriptions-item label="权限" :span="2">
+          <div class="description-content">
+            {{ formatPermissions(roleDetails.permissions) }}
           </div>
-        </div>
-      </el-card>
-    </div>
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-card>
   </div>
 </template>
 
@@ -64,16 +52,14 @@ export default {
   name: 'RoleDetails',
   data() {
     return {
-      loaded: false,
+      loading: false,
       roleId: this.$route.params.roleId,
       roleDetails: {
         id: '',
         role_name: '',
         permissions: null,
         description: ''
-      },
-      leftItems: [],
-      rightItems: []
+      }
     }
   },
   watch: {
@@ -100,9 +86,12 @@ export default {
     },
 
     async queryData() {
-      await this.fetchRoleDetails()
-      this.formatItems()
-      this.loaded = true
+      this.loading = true
+      try {
+        await this.fetchRoleDetails()
+      } finally {
+        this.loading = false
+      }
     },
 
     async fetchRoleDetails() {
@@ -117,18 +106,6 @@ export default {
         console.error('获取角色详情失败:', error)
         this.$message.error('获取角色详情失败，请检查网络连接')
       }
-    },
-
-    formatItems() {
-      const d = this.roleDetails
-      this.leftItems = [
-        { label: '角色ID', value: d.id || '-', color: '#409EFF' },
-        { label: '角色名称', value: d.role_name || '-', color: '#409EFF' },
-        { label: '描述', value: d.description || '未填写', color: '#409EFF' }
-      ]
-      this.rightItems = [
-        { label: '权限', value: this.formatPermissions(d.permissions), color: '#67C23A' }
-      ]
     }
   }
 }
@@ -136,49 +113,37 @@ export default {
 
 <style scoped>
 .role-detail-container {
-  padding: 10px;
+  padding: 20px;
 }
 
-.header { margin: 0; }
-
-.detail-container {
-  background: var(--el-bg-color);
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
 }
 
 .detail-card {
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  overflow: hidden;
+  margin-bottom: 20px;
 }
 
 .detail-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid #f0f0f0;
+  margin-bottom: 20px;
 }
 
-.two-column-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 0 20px 20px;
-}
-
-.timeline-item {
-  padding: 10px 0;
-}
-
-.timeline-label {
-  font-weight: bold;
-  margin-bottom: 5px;
-  color: var(--el-text-color-primary);
-}
-
-.timeline-content {
+.description-content {
   white-space: pre-line;
-  color: var(--el-text-color-regular);
   word-break: break-all;
+}
+
+@media (max-width: 768px) {
+  .header,
+  .detail-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
 }
 </style>

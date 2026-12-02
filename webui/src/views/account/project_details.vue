@@ -14,46 +14,35 @@
 -->
 
 <template>
-  <div v-if="loaded" class="project-detail-container">
+  <div v-loading="loading" class="project-detail-container">
     <div class="header">
       <h2>项目详情</h2>
     </div>
-    <div class="detail-container">
-      <el-card class="detail-card">
-        <div class="detail-header">
-          <h2>{{ projectDetails.name || '未命名' }}</h2>
-        </div>
 
-        <div class="two-column-layout">
-          <div class="left-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in leftItems"
-                :key="'left-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
+    <el-card class="detail-card">
+      <div class="detail-header">
+        <h2>{{ projectDetails.name || '未命名' }}</h2>
+      </div>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="项目ID">
+          {{ projectDetails.id || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="项目名称">
+          {{ projectDetails.name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="项目描述" :span="2">
+          <div class="description-content">
+            {{ projectDetails.description || '未填写' }}
           </div>
-          <div class="right-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in rightItems"
-                :key="'right-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-        </div>
-      </el-card>
-    </div>
+        </el-descriptions-item>
+        <el-descriptions-item label="创建时间">
+          {{ projectDetails.created_at || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="更新时间">
+          {{ projectDetails.updated_at || '-' }}
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-card>
   </div>
 </template>
 
@@ -64,7 +53,7 @@ export default {
   name: 'ProjectDetails',
   data() {
     return {
-      loaded: false,
+      loading: false,
       projectId: this.$route.params.projectId,
       projectDetails: {
         id: '',
@@ -72,9 +61,7 @@ export default {
         description: '',
         created_at: '',
         updated_at: ''
-      },
-      leftItems: [],
-      rightItems: []
+      }
     }
   },
   watch: {
@@ -90,9 +77,12 @@ export default {
   },
   methods: {
     async queryData() {
-      await this.fetchProjectDetails()
-      this.formatItems()
-      this.loaded = true
+      this.loading = true
+      try {
+        await this.fetchProjectDetails()
+      } finally {
+        this.loading = false
+      }
     },
 
     async fetchProjectDetails() {
@@ -107,19 +97,6 @@ export default {
         console.error('获取项目详情失败:', error)
         this.$message.error('获取项目详情失败，请检查网络连接')
       }
-    },
-
-    formatItems() {
-      const d = this.projectDetails
-      this.leftItems = [
-        { label: '项目ID', value: d.id || '-', color: '#409EFF' },
-        { label: '项目名称', value: d.name || '-', color: '#409EFF' },
-        { label: '项目描述', value: d.description || '未填写', color: '#409EFF' }
-      ]
-      this.rightItems = [
-        { label: '创建时间', value: d.created_at || '-', color: '#67C23A' },
-        { label: '更新时间', value: d.updated_at || '-', color: '#67C23A' }
-      ]
     }
   }
 }
@@ -127,49 +104,37 @@ export default {
 
 <style scoped>
 .project-detail-container {
-  padding: 10px;
+  padding: 20px;
 }
 
-.header { margin: 0; }
-
-.detail-container {
-  background: var(--el-bg-color);
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
 }
 
 .detail-card {
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  overflow: hidden;
+  margin-bottom: 20px;
 }
 
 .detail-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid #f0f0f0;
+  margin-bottom: 20px;
 }
 
-.two-column-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 0 20px 20px;
-}
-
-.timeline-item {
-  padding: 10px 0;
-}
-
-.timeline-label {
-  font-weight: bold;
-  margin-bottom: 5px;
-  color: var(--el-text-color-primary);
-}
-
-.timeline-content {
+.description-content {
   white-space: pre-line;
-  color: var(--el-text-color-regular);
   word-break: break-all;
+}
+
+@media (max-width: 768px) {
+  .header,
+  .detail-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
 }
 </style>
