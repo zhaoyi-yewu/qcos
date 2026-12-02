@@ -82,6 +82,9 @@ System monitoring:
 - qcos_get_current_user: Get current authenticated user info
 - qcos_get_system_health / qcos_get_api_stats / qcos_get_job_stats
 - qcos_ping / qcos_system_info / qcos_show_mem / qcos_gc_mem
+
+Workflow operations:
+
 - qcos_list_workers / qcos_restart_worker
 
 Resources provided:
@@ -1846,7 +1849,7 @@ async def qcos_list_workers() -> str:
         JSON string with a list of workers (worker_name, work_pool,
         device_name, worker_status, pid).
     """
-    result = await _jsonrpc_call("/v1/system", "list_workers", None)
+    result = await _jsonrpc_call("/v1/workflows", "list_workers", None)
     return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
 
@@ -1861,7 +1864,7 @@ async def qcos_restart_worker(worker_name: str) -> str:
         JSON string with restart result.
     """
     result = await _jsonrpc_call(
-        "/v1/system", "restart_worker", {"worker_name": worker_name}
+        "/v1/workflows", "restart_worker", {"worker_name": worker_name}
     )
     return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
@@ -1924,15 +1927,14 @@ async def qcos_proxy_get_health() -> str:
 
     Probes every registered upstream (Prometheus / Alertmanager /
     VictoriaLogs) via its lightweight health endpoint and returns a
-    per-target status summary. Equivalent to ``qcos-cli
-    get-proxy-health``.
+    per-target status summary. Equivalent to ``qcos-cli list-proxies``.
 
     Returns:
         JSON string with a ``targets`` array. Each item has: name,
         status (online/offline/disabled), enabled, healthy, latency_ms,
         base_url, path, detail.
     """
-    result = await _jsonrpc_call("/v1/metrics", "get_proxy_health", None)
+    result = await _jsonrpc_call("/v1/metrics", "list_proxies", None)
     return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
 
