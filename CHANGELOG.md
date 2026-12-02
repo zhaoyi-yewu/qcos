@@ -12,12 +12,22 @@
   逻辑比特超导脉冲驱动: DriverLqMQ02Pulse
 - 新增列表API统一分页(pagination)、排序(sort)、过滤(filters)和模糊搜索(search)功能
 - 新增内置AI-agent能力，可通过WEBUI界面连接AI-agent进行对话
+- WebUI账户设置新增AI智能体设置，支持按用户保存OpenAI Compatible、OpenAI、Anthropic
+  自定义模型；模型菜单优先展示自定义模型并标注来源，配置和密钥保存在浏览器中，
+  对话由浏览器直接连接模型服务，不经过Node.js/QCOS后台
 - 新增MCP服务能力，可通过内部或外部AI-agent对话使用MCP工具
 - 新增WEBUI管理界面
+- Worker/Work Pool管理从System独立至Workflow，相关API统一使用/v1/workflows入口，
+  CLI归入[Workflow]，支持查询Worker详情、Work Pool并发与健康状态，以及队列优先级、启用状态和延迟运行数
+- WebUI设备管理新增独立工作池列表页（位于工作器列表上方）和工作池详情页，
+  展示Pool及Queue运行信息，并支持从工作器记录中的工作池名称直接跳转到对应详情页
 
 ### 变更功能
 
 - get_login_logs 移除 limit/offset 参数，统一使用 pagination.page/page_size
+- 统一WebUI工作池、工作器、资源规格、驱动、设备组、设备、用户信息、项目、角色、
+  用户、转译器和作业详情页为Card与Descriptions布局，保留现有业务操作、状态展示、
+  长文本配置格式化、作业代码高亮及结果折叠能力
 
 ### 修复问题
 
