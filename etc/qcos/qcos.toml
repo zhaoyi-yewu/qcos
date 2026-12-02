@@ -147,8 +147,8 @@ API_LOG_FILE = "/var/log/qcos/qcos-api.log"
 # log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
 # log rotate, max_size (MB). default: 10MB
 # LOG_ROTATE_MAX_SIZE_MB = 10
-# log rotate, backup count. default: 10
-# LOG_ROTATE_BACKUP_COUNT = 10
+# log rotate, backup count. default: -1 (-1 means unlimited)
+# LOG_ROTATE_BACKUP_COUNT = -1
 # log rotate, compression. default: true
 # LOG_ROTATE_COMPRESSION = true
 
@@ -172,6 +172,10 @@ USE_SSL = false
 METRICS_SERVER_LISTEN_IP = ""
 # API server listen port
 METRICS_SERVER_LISTEN_PORT = 19400
+# VictoriaLogs DEBUG-and-lower log audit interval in seconds (default: 600)
+VICTORIALOGS_AUDIT_INTERVAL_SECONDS = 600
+# Timeout for each VictoriaLogs audit query in seconds (default: 5)
+VICTORIALOGS_AUDIT_QUERY_TIMEOUT_SECONDS = 5
 
 [PROXY]
 # Reverse-proxy upstream endpoints mounted under /v1/proxy/<service>.
@@ -183,7 +187,7 @@ METRICS_SERVER_LISTEN_PORT = 19400
 #     reach Prometheus via /v1/proxy/prometheus/*.
 #   - Empty string "": disable that proxy endpoint; the matching
 #     /v1/proxy/<service>/* routes are not registered and the health
-#     check (get_proxy_health) reports the item as status="disabled".
+#     check (list_proxies) reports the item as status="disabled".
 #     When all three fields are empty, the reverse-proxy mount loop
 #     skips every item, effectively disabling the whole proxy.
 #
@@ -198,8 +202,8 @@ PROMETHEUS_BASE_URL = "http://127.0.0.1:9090"
 # Alertmanager base URL (used by /v1/proxy/alertmanager/*).
 # Set to "" to disable the alertmanager proxy endpoint.
 ALERTMANAGER_BASE_URL = "http://127.0.0.1:9093"
-# VictoriaLogs base URL (used by /v1/proxy/victorialogs/*).
-# Set to "" to disable the victorialogs proxy endpoint.
+# VictoriaLogs base URL (used by /v1/proxy/victorialogs/* and log audit).
+# Set to "" to disable both the proxy endpoint and periodic log audit.
 VICTORIALOGS_BASE_URL = "http://127.0.0.1:9428"
 
 [AI]

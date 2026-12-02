@@ -134,6 +134,18 @@ class MetricsServerSection(BaseModel):
         le=65535,
         description="Metrics server listen port (1024-65535)",
     )
+    VICTORIALOGS_AUDIT_INTERVAL_SECONDS: int = Field(
+        default=Constant.DEFAULT_VICTORIALOGS_AUDIT_INTERVAL_SECONDS,
+        ge=60,
+        le=86400,
+        description="VictoriaLogs low-level log audit interval in seconds",
+    )
+    VICTORIALOGS_AUDIT_QUERY_TIMEOUT_SECONDS: float = Field(
+        default=Constant.DEFAULT_VICTORIALOGS_AUDIT_QUERY_TIMEOUT_SECONDS,
+        gt=0,
+        le=60,
+        description="VictoriaLogs audit query timeout in seconds",
+    )
 
 
 class ProxySection(BaseModel):
@@ -336,7 +348,11 @@ class LogSection(BaseModel):
         default=10, ge=1, description="Log file max size in MB before rotation"
     )
     LOG_ROTATE_BACKUP_COUNT: int = Field(
-        default=10, ge=1, description="Number of backup log files to keep"
+        default=-1,
+        description=(
+            "Number of backup log files to keep; -1 means unlimited "
+            "(translated internally to a huge retention count)"
+        ),
     )
     LOG_ROTATE_COMPRESSION: bool = Field(
         default=True, description="Enable log file compression"

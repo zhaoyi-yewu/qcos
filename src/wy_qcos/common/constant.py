@@ -186,6 +186,8 @@ class Constant:
     DEFAULT_METRICS_SERVER_LISTEN_IP = ""
     DEFAULT_METRICS_SERVER_LISTEN_PORT = 19400
     DEFAULT_UPDATE_METRICS_INTERVAL_SECONDS = 30
+    DEFAULT_VICTORIALOGS_AUDIT_INTERVAL_SECONDS = 600
+    DEFAULT_VICTORIALOGS_AUDIT_QUERY_TIMEOUT_SECONDS = 5.0
 
     # QCOS client-side server default IP and port
     DEFAULT_QCOS_SERVER_IP = "127.0.0.1"
@@ -603,6 +605,9 @@ class Constant:
     # max wait time (seconds) for fetch_running_info before
     # treating the device as disconnected
     DEFAULT_DEVICE_MONITOR_FETCH_TIMEOUT = 30
+    # interval (seconds) for periodic liveness heartbeat logging in
+    # the device monitor loop (default: 1 hour)
+    DEFAULT_DEVICE_MONITOR_ALIVE_LOG_INTERVAL = 3600
 
     # device availability rate aggregation
     # cron minute (0 = top of every hour) for hourly availability aggregation
@@ -826,6 +831,31 @@ class Constant:
     SYSTEM_STATS_DISK_TOTAL_MB = "qcos_system_disk_total_mb"
     SYSTEM_STATS_DISK_FREE_MB = "qcos_system_disk_free_mb"
     SYSTEM_STATS_DISK_PERCENT = "qcos_system_disk_percent"
+
+    # Scheduling resource metrics
+    DEVICE_ONLINE = "qcos_device_online"
+    WORK_POOL_HEALTHY = "qcos_work_pool_healthy"
+    WORK_POOL_QUEUE_COUNT = "qcos_work_pool_queue_count"
+    WORKER_ONLINE = "qcos_worker_online"
+    WORK_QUEUE_HEALTHY = "qcos_work_queue_healthy"
+    WORK_QUEUE_LATE_RUNS = "qcos_work_queue_late_runs"
+    RESOURCE_METRICS_COLLECTION_SUCCESS = (
+        "qcos_resource_metrics_collection_success"
+    )
+    RESOURCE_METRICS_LAST_SUCCESS_TIMESTAMP = (
+        "qcos_resource_metrics_last_success_timestamp"
+    )
+
+    # VictoriaLogs low-level log audit metrics
+    VICTORIALOGS_LOW_LEVEL_LOGS = "qcos_low_level_logs"
+    VICTORIALOGS_AUDIT_ENABLED = "qcos_log_audit_enabled"
+    VICTORIALOGS_QUERY_SUCCESS = "qcos_victorialogs_query_success"
+    VICTORIALOGS_LAST_SUCCESS_TIMESTAMP = (
+        "qcos_victorialogs_query_last_success_timestamp"
+    )
+    VICTORIALOGS_QUERY_DURATION_SECONDS = (
+        "qcos_victorialogs_query_duration_seconds"
+    )
 
     DEFAULT_JOB_QUERY_INTERVAL = 5
     DEFAULT_JOB_WAIT_TIME = 604800
