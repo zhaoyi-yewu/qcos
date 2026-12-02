@@ -120,18 +120,12 @@ class TestDriverBase:
     def test_driver_options_defaults_include_max_job_wait_time(self):
         """Test driver_options defaults include max_job_wait_time."""
         assert "max_job_wait_time" in driver_base.driver_options
-        assert (
-            driver_base.driver_options["max_job_wait_time"]
-            == Constant.DEFAULT_JOB_WAIT_TIME
-        )
+        assert driver_base.driver_options["max_job_wait_time"] is None
 
     def test_driver_options_defaults_include_job_query_interval(self):
         """Test driver_options defaults include job_query_interval."""
         assert "job_query_interval" in driver_base.driver_options
-        assert (
-            driver_base.driver_options["job_query_interval"]
-            == Constant.DEFAULT_JOB_QUERY_INTERVAL
-        )
+        assert driver_base.driver_options["job_query_interval"] is None
 
     def test_driver_options_schema_includes_max_job_wait_time(self):
         """Test driver_options_schema includes max_job_wait_time."""

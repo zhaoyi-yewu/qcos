@@ -83,6 +83,10 @@ class DriverBase:
         self.alias_name = None
         # description
         self.description = None
+        # device vendor name
+        self.vendor_name = None
+        # whether the driver is deprecated
+        self.deprecated = False
         # module name
         self._module_name = None
         # package path list
@@ -145,8 +149,8 @@ class DriverBase:
             "max_qubits": 10,
             "enable_wirecut": False,
             "wirecut_qubit_width": 0,
-            "max_job_wait_time": Constant.DEFAULT_JOB_WAIT_TIME,
-            "job_query_interval": Constant.DEFAULT_JOB_QUERY_INTERVAL,
+            "max_job_wait_time": None,
+            "job_query_interval": None,
             "compute_fidelity": False,
             "enable_raw_results": False,
             "compiler": None,
@@ -312,7 +316,7 @@ class DriverBase:
             "job_shots": None,
         }
 
-        self.max_job_wait_time = Constant.DEFAULT_JOB_WAIT_TIME  # 7 days
+        self.max_job_wait_time = Constant.DEFAULT_JOB_WAIT_TIME
         self.job_query_interval = Constant.DEFAULT_JOB_QUERY_INTERVAL
 
     def validate_driver(self):
@@ -402,10 +406,14 @@ class DriverBase:
         Sync instance attributes from driver_options dict, so that
         user-provided values in driver_options take effect.
         """
-        if "max_job_wait_time" in self.driver_options:
-            self.max_job_wait_time = self.driver_options["max_job_wait_time"]
-        if "job_query_interval" in self.driver_options:
-            self.job_query_interval = self.driver_options["job_query_interval"]
+        max_job_wait_time = self.driver_options.get("max_job_wait_time", None)
+        if max_job_wait_time:
+            self.max_job_wait_time = max_job_wait_time
+        job_query_interval = self.driver_options.get(
+            "job_query_interval", None
+        )
+        if job_query_interval:
+            self.job_query_interval = job_query_interval
 
     def get_driver_info(self):
         """Show driver info."""
@@ -597,6 +605,16 @@ class DriverBase:
             configs
         """
         return self.job_runtime_data["configs"]
+
+    def update_driver_params_from_configs(self):
+        """Update driver params from configs."""
+        configs = self.job_runtime_data["configs"]
+        max_job_wait_time = configs.get("max_job_wait_time", None)
+        if max_job_wait_time:
+            self.max_job_wait_time = max_job_wait_time
+        job_query_interval = configs.get("job_query_interval", None)
+        if job_query_interval:
+            self.job_query_interval = job_query_interval
 
     def fetch_configs(self):
         """Fetch configs.
