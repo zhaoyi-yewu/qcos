@@ -23,13 +23,32 @@ source ${build_scripts_dir}/setup-env.sh
 export QCOS_LOCAL_SRC_DIR="${top_dir}"
 
 # copy config files
-mkdir -p /etc/qcos/
+mkdir -p /etc/qcos
 mkdir -p /etc/qcos/prefect
 mkdir -p /var/qcos/db
 mkdir -p /var/qcos/db/postgresql
 mkdir -p /var/qcos/backup/database
 mkdir -p /etc/qcos/postgres
-mkdir -p /var/prefect/
+mkdir -p /var/prefect
+mkdir -p /var/log/qcos/pgsql
+mkdir -p /var/log/qcos/prefect
+mkdir -p /var/log/qcos/redis
+
+# Redis runs as uid/gid 999 inside the container and needs write access
+# to its bind-mounted log directory.
+chown 999:999 /var/log/qcos/redis
+chmod 0755 /var/log/qcos/redis
+
+# PostgreSQL runs as uid 999 inside the container and needs write access
+# to its bind-mounted log directory.
+chmod 0777 /var/log/qcos/pgsql
+
+# Rotation + gzip compression with an unlimited archive count is done
+# host-side by logrotate. PostgreSQL and Redis keep their active log
+# files open, so both policies use copytruncate.
+mkdir -p /etc/logrotate.d
+cp -f ${QCOS_LOCAL_SRC_DIR}/etc/logrotate.d/qcos-pgsql /etc/logrotate.d/qcos-pgsql
+cp -f ${QCOS_LOCAL_SRC_DIR}/etc/logrotate.d/qcos-redis /etc/logrotate.d/qcos-redis
 
 # copy prefect config files
 rm -rf /etc/qcos/prefect/profiles.toml
@@ -37,9 +56,14 @@ if [ ! -f /etc/prefect/logging.yml ]; then
   cp ${QCOS_LOCAL_SRC_DIR}/etc/prefect/logging.yml /etc/qcos/prefect/
 fi
 
-# copy postgresql config files
+# copy postgresql config files (only when absent: an existing /etc/qcos
+# copy is treated as operator-owned and never clobbered; refresh it
+# manually after template updates)
 if [ ! -f /etc/qcos/postgres/postgresql.conf ]; then
-  cp -r ${QCOS_LOCAL_SRC_DIR}/etc/postgres/postgresql.conf /etc/qcos/postgres/
+  cp -f ${QCOS_LOCAL_SRC_DIR}/etc/postgres/postgresql.conf /etc/qcos/postgres/
+fi
+if [ ! -f /etc/qcos/postgres/pg_hba.conf ]; then
+  cp -f ${QCOS_LOCAL_SRC_DIR}/etc/postgres/pg_hba.conf /etc/qcos/postgres/
 fi
 # copy the first-boot initdb scripts (pgvector extension) that
 # docker-compose-postgres.yaml mounts into /docker-entrypoint-initdb.d.
