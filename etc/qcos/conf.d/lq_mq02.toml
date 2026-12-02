@@ -11,11 +11,11 @@ description = "逻辑比特 MQ02"
 debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/device_lq_mq02.log
-device_log_file = "/var/log/qcos/device_lq_mq02.log"
+# device_log_file = /var/log/qcos/devices/lq_mq02/lq_mq02.log
+device_log_file = "/var/log/qcos/devices/lq_mq02/lq_mq02.log"
 
 # [Optional] device manager log file path
-# mgr_log_file = /var/log/qcos/device_mgr_lq_mq02.log
+# mgr_log_file = /var/log/qcos/devices/lq_mq02/mgr-lq_mq02.log
 
 # [Optional] log format string
 # log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
@@ -23,8 +23,8 @@ device_log_file = "/var/log/qcos/device_lq_mq02.log"
 # [Optional] log rotate, max_size (MB). default: 10MB
 # log_rotate_max_size_mb = 10
 
-# [Optional] log rotate, backup count. default: 10
-# log_rotate_backup_count = 10
+# [Optional] log rotate, backup count. default: -1 (-1 means unlimited)
+# log_rotate_backup_count = -1
 
 # [Optional] log rotate, compression. default: true
 # log_rotate_compression = true
@@ -47,7 +47,7 @@ url = "https://cloud.logicalqubit.com"
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/device_monitor_lq_mq02.log"
+monitor_log_file = "/var/log/qcos/devices/lq_mq02/monitor-lq_mq02.log"
 
 # [Optional] monitor polling interval (secs)
 polling_interval = 60

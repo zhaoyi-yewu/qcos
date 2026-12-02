@@ -1,18 +1,18 @@
 [cetc_baihua]
-alias_name = "国基量子 百花 超导驱动"
+alias_name = "国基量子 百花"
 driver = "DriverCetcBaihua"
-description = "国基量子 百花 超导驱动"
+description = "国基量子 百花"
 
 # [Optional] debug
 # debug = false
 debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/device_cetc_baihua.log
-device_log_file = "/var/log/qcos/device_cetc_baihua.log"
+# device_log_file = /var/log/qcos/devices/cetc_baihua/cetc_baihua.log
+device_log_file = "/var/log/qcos/devices/cetc_baihua/cetc_baihua.log"
 
 # [Optional] device manager log file path
-# mgr_log_file = /var/log/qcos/device_mgr_cetc_baihua.log
+# mgr_log_file = /var/log/qcos/devices/cetc_baihua/mgr-cetc_baihua.log
 
 # [Optional] log format string
 # log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
@@ -20,8 +20,8 @@ device_log_file = "/var/log/qcos/device_cetc_baihua.log"
 # [Optional] log rotate, max_size (MB). default: 10MB
 # log_rotate_max_size_mb = 10
 
-# [Optional] log rotate, backup count. default: 10
-# log_rotate_backup_count = 10
+# [Optional] log rotate, backup count. default: -1 (-1 means unlimited)
+# log_rotate_backup_count = -1
 
 # [Optional] log rotate, compression. default: true
 # log_rotate_compression = true
@@ -50,7 +50,7 @@ url = "https://www.tiangongqs.com/guoji/v1/quantumplatform"
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/device_monitor_cetc_baihua.log"
+monitor_log_file = "/var/log/qcos/devices/cetc_baihua/monitor-cetc_baihua.log"
 
 # [Optional] monitor polling interval (secs)
 polling_interval = 60

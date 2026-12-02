@@ -1,7 +1,7 @@
 [hanyuan1]
-alias_name = "中科酷原-汉原1"
+alias_name = "中科酷原 汉原1"
 driver = "DriverHanyuan1"
-description = "中科酷原-汉原1(hanyuan1)"
+description = "中科酷原 汉原1(hanyuan1)"
 
 # [Optional] enable or disable the device
 # enable = true
@@ -14,12 +14,12 @@ description = "中科酷原-汉原1(hanyuan1)"
 debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/device_hanyuan1.log
-device_log_file = "/var/log/qcos/device_hanyuan1.log"
+# device_log_file = /var/log/qcos/devices/hanyuan1/hanyuan1.log
+device_log_file = "/var/log/qcos/devices/hanyuan1/hanyuan1.log"
 
 # [Optional] device manager log file path
-# mgr_log_file = /var/log/qcos/device_mgr_hanyuan1.log
-mgr_log_file = "/var/log/qcos/device_mgr_hanyuan1.log"
+# mgr_log_file = /var/log/qcos/devices/hanyuan1/mgr-hanyuan1.log
+mgr_log_file = "/var/log/qcos/devices/hanyuan1/mgr-hanyuan1.log"
 
 # [Optional] log format string
 # log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
@@ -27,8 +27,8 @@ mgr_log_file = "/var/log/qcos/device_mgr_hanyuan1.log"
 # [Optional] log rotate, max_size (MB). default: 10MB
 # log_rotate_max_size_mb = 10
 
-# [Optional] log rotate, backup count. default: 10
-# log_rotate_backup_count = 10
+# [Optional] log rotate, backup count. default: -1 (-1 means unlimited)
+# log_rotate_backup_count = -1
 
 # [Optional] log rotate, compression. default: true
 # log_rotate_compression = true
@@ -55,7 +55,7 @@ zmq_pool_size = 60
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/device_monitor_hanyuan1.log"
+monitor_log_file = "/var/log/qcos/devices/hanyuan1/monitor-hanyuan1.log"
 
 # [Optional] monitor polling interval (secs)
 polling_interval = 60
