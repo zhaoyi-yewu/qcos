@@ -250,14 +250,15 @@ Prometheus / Alertmanager 请求体（静默定义、告警 POST 等）通常远
 --------------------
 
 为了让 WebUI 在不直接访问上游的情况下也能感知每个代理后端是否可用，
-QCOS 在 JSON-RPC 入口暴露 ``get_proxy_health`` 方法。
+QCOS 在 JSON-RPC 入口暴露 ``list_proxies`` 和 ``get_proxy`` 方法。
+``list_proxies`` 探测全部注册目标，``get_proxy`` 按名称只探测一个目标。
 
 **端点**
 
 .. code-block:: text
 
    POST /v1/metrics
-   {"jsonrpc":"2.0","method":"get_proxy_health","params":{},"id":1}
+   {"jsonrpc":"2.0","method":"list_proxies","params":{},"id":1}
 
 **权限**：admin only（与 ``get_system_health`` 一致）。
 
@@ -293,6 +294,18 @@ QCOS 在 JSON-RPC 入口暴露 ``get_proxy_health`` 方法。
        ]
      }
    }
+
+**单目标查询**
+
+.. code-block:: text
+
+   POST /v1/metrics
+   {"jsonrpc":"2.0","method":"get_proxy","params":{"body":{"name":"prometheus"}},"id":1}
+
+``get_proxy`` 的 ``result`` 直接返回一个代理对象，字段与
+``list_proxies`` 的 ``targets`` 数组元素相同，不额外包裹 ``targets``。
+未注册的代理名返回 JSON-RPC ``-404``；上游离线或未配置仍正常返回
+``offline`` / ``disabled`` 状态。
 
 **字段语义**
 
@@ -385,7 +398,7 @@ QCOS 在 JSON-RPC 入口暴露 ``get_proxy_health`` 方法。
        getter 在调用期解析，便于单元测试 monkeypatch ``Config.PROXY``
        属性而无需重新 import 模块
    * - ``health_path``
-     - 上游轻量探测路径，供 ``get_proxy_health`` RPC 探活
+     - 上游轻量探测路径，供 ``list_proxies`` 和 ``get_proxy`` RPC 探活
 
 .. code-block:: python
 

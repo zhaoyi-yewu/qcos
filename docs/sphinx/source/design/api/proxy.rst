@@ -86,11 +86,12 @@ VictoriaLogs 等）统一暴露在同一 API 入口之下，避免向外部直�
 健康检查接口
 ------------
 
-``get_proxy_health``（JSON-RPC，挂载于 ``/v1/metrics`` 端点，
-仅管理员角色可用）逐个探测所有已注册代理目标的健康状态，
-供 WebUI 监控中心展示各组件在线情况。
+``list_proxies`` 和 ``get_proxy`` 均为挂载于 ``/v1/metrics`` 端点的
+JSON-RPC 方法，仅管理员角色可用。前者逐个探测所有已注册代理目标，
+后者按 ``name`` 查询并只探测一个目标，供 WebUI 监控中心和 qcos-cli
+展示组件配置及在线情况。
 
-.. list-table:: get_proxy_health 返回项（ProxyHealthItem）
+.. list-table:: list_proxies/get_proxy 返回项（ProxyHealthItem）
    :widths: 25 75
    :header-rows: 1
    :align: left
@@ -109,32 +110,47 @@ VictoriaLogs 等）统一暴露在同一 API 入口之下，避免向外部直�
    * - ``healthy``
      - 探测结果（上游 2xx 视为健康）
    * - ``status``
-     - ``healthy`` / ``unhealthy`` / ``disabled``
+     - ``online`` / ``offline`` / ``disabled``
    * - ``latency_ms``
      - 探测耗时（毫秒），失败时为 ``null``
    * - ``detail``
      - 失败原因简述（超时、连接错误、非 2xx 状态码等）
 
-扩展示例：
+``list_proxies`` 的 ``result`` 包含 ``targets`` 数组：
 
 .. container:: table-code-small-font
 
    .. code-block:: json
 
       {
-        "items": [
+        "targets": [
           {
             "name": "prometheus",
             "path": "/v1/proxy/prometheus",
             "base_url": "http://127.0.0.1:9090",
             "enabled": true,
             "healthy": true,
-            "status": "healthy",
+            "status": "online",
             "latency_ms": 3,
             "detail": ""
           }
         ]
       }
+
+``get_proxy`` 请求示例：
+
+.. code-block:: json
+
+   {
+     "jsonrpc": "2.0",
+     "method": "get_proxy",
+     "params": {"body": {"name": "prometheus"}},
+     "id": 1
+   }
+
+其 ``result`` 直接返回上述单个代理对象，不再包含 ``targets`` 数组。
+代理名未注册时返回 JSON-RPC ``-404``；上游 ``offline`` 或 ``disabled``
+属于正常查询结果，不作为 RPC 错误返回。
 
 扩展新代理目标
 --------------

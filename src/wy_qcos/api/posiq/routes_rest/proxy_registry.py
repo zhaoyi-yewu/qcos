@@ -24,8 +24,8 @@ Each entry is a :class:`ProxyTarget` dataclass:
 * ``config_getter`` — a zero-arg callable returning the configured
   upstream base URL. Returning an empty string disables the mount.
 * ``health_path`` — a lightweight upstream path used by the
-  ``get_proxy_health`` RPC to probe liveness (e.g. ``/-/healthy``
-  for Prometheus and Alertmanager).
+  ``list_proxies`` and ``get_proxy`` RPCs to probe liveness (e.g.
+  ``/-/healthy`` for Prometheus and Alertmanager).
 
 Adding a new proxied service requires only two changes:
 
