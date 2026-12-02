@@ -125,6 +125,158 @@ class TestBaseRepositoryExtended:
         )
         assert success is True  # Should log warning but not fail
 
+    def test_get_all_string_filter_case_insensitive(
+        self, base_repository, in_memory_db
+    ):
+        """String filter values should match regardless of case."""
+        user = User(
+            id=str(uuid.uuid4()),
+            user_name="CaseUser",
+            hashed_password=_s("hash"),
+            is_enabled=True,
+        )
+        in_memory_db.add(user)
+        in_memory_db.commit()
+
+        for value in ("caseuser", "CASEUSER", "CaSeUsEr", "CaseUser"):
+            success, error, users = base_repository.get_all(
+                User, filters={"user_name": value}
+            )
+            assert success is True
+            assert len(users) == 1
+            assert users[0].user_name == "CaseUser"
+
+    def test_get_all_string_list_filter_case_insensitive(
+        self, base_repository, in_memory_db
+    ):
+        """String list filter values should match regardless of case."""
+        for name in ("Alpha", "Beta", "Gamma"):
+            in_memory_db.add(
+                User(
+                    id=str(uuid.uuid4()),
+                    user_name=name,
+                    hashed_password=_s("hash"),
+                    is_enabled=True,
+                )
+            )
+        in_memory_db.commit()
+
+        success, error, users = base_repository.get_all(
+            User, filters={"user_name": ["alpha", "BETA"]}
+        )
+        assert success is True
+        assert sorted(u.user_name for u in users) == ["Alpha", "Beta"]
+
+    def test_get_all_non_string_filter_stays_exact(
+        self, base_repository, in_memory_db
+    ):
+        """Non-String columns must keep exact-match semantics."""
+        in_memory_db.add(
+            User(
+                id=str(uuid.uuid4()),
+                user_name="flaguser",
+                hashed_password=_s("hash"),
+                is_enabled=True,
+            )
+        )
+        in_memory_db.commit()
+
+        success, error, users = base_repository.get_all(
+            User, filters={"is_enabled": True}
+        )
+        assert success is True
+        assert any(u.user_name == "flaguser" for u in users)
+
+        success, error, users = base_repository.get_all(
+            User, filters={"is_enabled": "True"}
+        )
+        # Boolean column compared against a string yields no rows
+        assert success is True
+        assert all(u.user_name != "flaguser" for u in users)
+
+    def test_count_with_filters_string_case_insensitive(
+        self, base_repository, in_memory_db
+    ):
+        """count_with_filters should be case-insensitive on String cols."""
+        in_memory_db.add(
+            User(
+                id=str(uuid.uuid4()),
+                user_name="CountCase",
+                hashed_password=_s("hash"),
+                is_enabled=True,
+            )
+        )
+        in_memory_db.commit()
+
+        count = base_repository.count_with_filters(
+            User, filters={"user_name": "countcase"}
+        )
+        assert count == 1
+        count = base_repository.count_with_filters(
+            User, filters={"user_name": ["COUNTCASE", "other"]}
+        )
+        assert count == 1
+
+    def test_get_all_with_pagination_string_case_insensitive(
+        self, base_repository, in_memory_db
+    ):
+        """Pagination query and total count must both be case-insensitive."""
+        for name in ("PagerAlpha", "PagerBeta", "PagerGamma"):
+            in_memory_db.add(
+                User(
+                    id=str(uuid.uuid4()),
+                    user_name=name,
+                    hashed_password=_s("hash"),
+                    is_enabled=True,
+                )
+            )
+        in_memory_db.commit()
+
+        success, error, result = base_repository.get_all_with_pagination(
+            User,
+            filters={"user_name": "pageralpha"},
+            page=1,
+            page_size=10,
+        )
+        assert success is True
+        assert result["total"] == 1
+        assert len(result["items"]) == 1
+        assert result["items"][0].user_name == "PagerAlpha"
+
+        success, error, result = base_repository.get_all_with_pagination(
+            User,
+            filters={"user_name": ["PAGERALPHA", "pagerbeta"]},
+            page=1,
+            page_size=10,
+        )
+        assert success is True
+        assert result["total"] == 2
+        assert len(result["items"]) == 2
+
+    def test_get_all_with_pagination_bool_filter_stays_exact(
+        self, base_repository, in_memory_db
+    ):
+        """Boolean filters keep exact-match semantics under pagination."""
+        for i in range(3):
+            in_memory_db.add(
+                User(
+                    id=str(uuid.uuid4()),
+                    user_name=f"pagerflag{i}",
+                    hashed_password=_s("hash"),
+                    is_enabled=(i < 2),
+                )
+            )
+        in_memory_db.commit()
+
+        success, error, result = base_repository.get_all_with_pagination(
+            User,
+            filters={"is_enabled": True},
+            page=1,
+            page_size=10,
+        )
+        assert success is True
+        assert result["total"] == 2
+
     def test_get_all_error(self, mock_db_session):
         """Test get_all handles database error."""
         mock_db_session.execute.side_effect = Exception("DB error")
