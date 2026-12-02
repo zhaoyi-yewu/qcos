@@ -25,6 +25,7 @@ from unittest.mock import patch, MagicMock
 
 from wy_qcos.common.constant import Constant, HttpCode
 from wy_qcos.common.library import Library, _s
+from wy_qcos.device.device import Device
 from wy_qcos.driver.driver_wuyue_base import DriverWuyueBase
 
 
@@ -341,13 +342,18 @@ class TestDriverWuyueBase:
 
     @patch.object(DriverWuyueBase, "decrypt_by_private_key")
     @patch.object(Library, "call_http_api")
-    def test_check_task_status_failure(
+    def test_check_task_status_query_error(
         self, mock_call_http_api, mock_decrypt_by_private_key
     ):
-        """Test check_task_status with failed status check."""
+        """Test check_task_status when the query API returns an error code.
+
+        A query error (e.g. TIMEOUT_ERROR) means the task status is
+        unknown: success stays False so the driver keeps polling, and
+        the reported status is only for logging.
+        """
         mock_response = {
             "code": 0,
-            "msg": "Error",
+            "msg": "TIMEOUT_ERROR",
             "data": [{"taskStatus": driver_wuyue_base.task_status_queuing}],
         }
         mock_call_http_api.return_value = (
@@ -361,7 +367,7 @@ class TestDriverWuyueBase:
             "test_task_id", [driver_wuyue_base.task_status_completed]
         )
         assert success is False
-        assert err_msg is not None
+        assert "TIMEOUT_ERROR" in err_msg
         assert task_status == driver_wuyue_base.task_status_failed
 
     @patch.object(DriverWuyueBase, "decrypt_by_private_key")
@@ -662,6 +668,7 @@ class TestDriverWuyueBase:
         driver = DriverWuyueBase()
         mock_get_device_info.return_value = (False, "test error", None)
         result = driver.fetch_running_info()
+        assert result["status"] == Device.DEVICE_STATUS_OFFLINE
         assert result["details"] == {}
 
     @patch.object(DriverWuyueBase, "update_device_info")
