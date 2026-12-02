@@ -26,6 +26,7 @@ from wy_qcos.driver.driver_base import DriverBase
 from wy_qcos.driver.dummy.driver_dummy import DriverDummy
 from wy_qcos.engine.job_engine import (
     _prepare_wirecut_batch_data,
+    _resolve_driver_task_timeout,
     _run_code,
     attach_fidelity_benchmark,
     counts_to_probs,
@@ -1511,17 +1512,29 @@ class TestJobEngine:
         mock_task_monitor.return_value = None
         assert flow_task_monitor("") is None
 
-    @patch("wy_qcos.engine.job_engine.driver_run.submit")
+    @patch("wy_qcos.engine.job_engine.driver_run")
     def test_flow_run_driver(self, mock_driver_run):
-        mock_driver_run.return_value = Mock()
+        mock_task = Mock()
+        mock_driver_run.with_options.return_value.submit.return_value = (
+            mock_task
+        )
         result, _ = flow_run_driver({}, 6, DriverBase(), {})
         assert isinstance(result, Mock) is True
+        mock_driver_run.with_options.assert_called_once_with(
+            timeout_seconds=Constant.DEFAULT_JOB_WAIT_TIME + 60
+        )
 
-    @patch("wy_qcos.engine.job_engine.driver_run_batch.submit")
+    @patch("wy_qcos.engine.job_engine.driver_run_batch")
     def test_flow_run_driver_batch(self, mock_driver_run_batch):
-        mock_driver_run_batch.return_value = Mock()
+        mock_task = Mock()
+        mock_driver_run_batch.with_options.return_value.submit.return_value = (
+            mock_task
+        )
         result, _ = flow_run_driver_batch({}, DriverBase(), [])
         assert isinstance(result, Mock) is True
+        mock_driver_run_batch.with_options.assert_called_once_with(
+            timeout_seconds=Constant.DEFAULT_JOB_WAIT_TIME + 60
+        )
 
     @patch.object(DriverBase, "get_results")
     def test_format_run_results(self, mock_get_results):
@@ -2353,3 +2366,111 @@ class TestPostRun:
             call.args[0] for call in mock_driver.set_progress.call_args_list
         ]
         assert progress_values == [50, 100]
+
+
+class TestResolveDriverTaskTimeout:
+    """Tests for _resolve_driver_task_timeout."""
+
+    def test_returns_driver_value(self):
+        driver = MagicMock(max_job_wait_time=100)
+        assert _resolve_driver_task_timeout(driver) == 100
+
+    def test_fallback_when_missing(self):
+        assert (
+            _resolve_driver_task_timeout(object())
+            == Constant.DEFAULT_JOB_WAIT_TIME
+        )
+
+    def test_fallback_when_none_driver(self):
+        assert (
+            _resolve_driver_task_timeout(None)
+            == Constant.DEFAULT_JOB_WAIT_TIME
+        )
+
+    def test_fallback_when_zero_or_negative(self):
+        assert (
+            _resolve_driver_task_timeout(MagicMock(max_job_wait_time=0))
+            == Constant.DEFAULT_JOB_WAIT_TIME
+        )
+        assert (
+            _resolve_driver_task_timeout(MagicMock(max_job_wait_time=-5))
+            == Constant.DEFAULT_JOB_WAIT_TIME
+        )
+
+    def test_fallback_when_bool(self):
+        # bool is a subclass of int; must be rejected explicitly
+        assert (
+            _resolve_driver_task_timeout(MagicMock(max_job_wait_time=True))
+            == Constant.DEFAULT_JOB_WAIT_TIME
+        )
+
+    def test_float_truncated_to_int(self):
+        assert (
+            _resolve_driver_task_timeout(MagicMock(max_job_wait_time=10.9))
+            == 10
+        )
+
+
+class TestFlowRunDriverTimeout:
+    """Tests for timeout handling in flow_run_driver."""
+
+    @patch("wy_qcos.engine.job_engine.driver_run")
+    def test_timeout_returns_error_result(self, mock_driver_run):
+        mock_task = Mock()
+        timeout_exc = type("TaskRunTimeoutError", (Exception,), {})
+        mock_task.result.side_effect = timeout_exc("timed out")
+        mock_driver_run.with_options.return_value.submit.return_value = (
+            mock_task
+        )
+        driver = MagicMock(max_job_wait_time=60)
+        job_info = {"data": {"job_id": "test-job-1"}}
+        result, _ = flow_run_driver(job_info, 2, driver, {})
+        assert result["results"] is None
+        assert result["error"]["error"] == (
+            "Driver run exceeded max_job_wait_time=60s"
+        )
+        assert result["error"]["vendor_error_code"] is None
+        assert result["error"]["vendor_error_message"] is None
+
+    @patch("wy_qcos.engine.job_engine.driver_run")
+    def test_non_timeout_exception_propagates(self, mock_driver_run):
+        mock_task = Mock()
+        mock_task.result.side_effect = RuntimeError("some error")
+        mock_driver_run.with_options.return_value.submit.return_value = (
+            mock_task
+        )
+        driver = MagicMock(max_job_wait_time=60)
+        job_info = {"data": {"job_id": "test-job-2"}}
+        with pytest.raises(RuntimeError, match="some error"):
+            flow_run_driver(job_info, 2, driver, {})
+
+
+class TestFlowRunDriverBatchTimeout:
+    """Tests for timeout handling in flow_run_driver_batch."""
+
+    @patch("wy_qcos.engine.job_engine.driver_run_batch")
+    def test_timeout_returns_error_result(self, mock_driver_run_batch):
+        mock_task = Mock()
+        timeout_exc = type("TaskRunTimeoutError", (Exception,), {})
+        mock_task.result.side_effect = timeout_exc("timed out")
+        mock_driver_run_batch.with_options.return_value.submit.return_value = (
+            mock_task
+        )
+        driver = MagicMock(max_job_wait_time=120)
+        job_info = {"data": {"job_id": "test-job-3"}}
+        result, _ = flow_run_driver_batch(job_info, driver, [])
+        assert result["results"] is None
+        assert isinstance(result["error"], ValueError)
+        assert "max_job_wait_time=120s" in str(result["error"])
+
+    @patch("wy_qcos.engine.job_engine.driver_run_batch")
+    def test_non_timeout_exception_propagates(self, mock_driver_run_batch):
+        mock_task = Mock()
+        mock_task.result.side_effect = RuntimeError("batch error")
+        mock_driver_run_batch.with_options.return_value.submit.return_value = (
+            mock_task
+        )
+        driver = MagicMock(max_job_wait_time=120)
+        job_info = {"data": {"job_id": "test-job-4"}}
+        with pytest.raises(RuntimeError, match="batch error"):
+            flow_run_driver_batch(job_info, driver, [])
