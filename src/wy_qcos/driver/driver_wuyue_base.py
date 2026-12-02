@@ -473,15 +473,16 @@ class DriverWuyueBase(DriverGateBase):
         success, err_msg, realtime_result = self.get_task_realtime_result(
             task_id
         )
-        task_status = realtime_result.get(
+        task_status = (realtime_result or {}).get(
             "task_status", self.task_status_computing
         )
         if success and task_status in expect_task_status:
             return True, err_msg, task_status
+        detail = f", detail: {err_msg}" if err_msg else ""
         err_msg = (
             "Task status is not in "
             f"{', '.join(map(str, expect_task_status))}, "
-            f"and current status: {task_status}"
+            f"and current status: {task_status}{detail}"
         )
         return False, err_msg, task_status
 
@@ -590,10 +591,14 @@ class DriverWuyueBase(DriverGateBase):
                         f"Task failed, task status : {task_status}"
                     )
             else:
+                # Query failed (e.g. TIMEOUT_ERROR): the task status is
+                # unknown. success stays False so the caller keeps
+                # polling instead of finishing the job; the reported
+                # status is for logging only.
+                success = False
                 realtime_status = {
                     "task_status": self.task_status_failed,
                 }
-                success = True
                 err_msgs.append(err_msg)
         else:
             success = False
@@ -617,14 +622,14 @@ class DriverWuyueBase(DriverGateBase):
             raise ValueError(
                 f"Failed to get task results [{task_id}]: {err_msg}"
             )
-        raw_results = final_results.get("result", None)
+        raw_results = final_results.get("result", None) or {}
         format_results = {
             "lineResult": raw_results.get("lineResult", {}),
             "optimization": raw_results.get("optimization", ""),
             "grid": raw_results.get("grid", ""),
         }
         machine_profiling = final_results.get("machine_profiling", None)
-        return success, "\n".join(err_msg), format_results, machine_profiling
+        return success, err_msg, format_results, machine_profiling
 
     def update_device_info_schema(self) -> dict:
         """Update device info schema.
@@ -719,13 +724,15 @@ class DriverWuyueBase(DriverGateBase):
         Returns:
             remote device running info
         """
-        device_running_info = {"status": Device.DEVICE_STATUS_ONLINE}
         success, err_msg, device_info = self.get_device_info()
         if not success:
             logger.error(f"Failed to get device info: {err_msg}")
-            device_running_info["details"] = {}
-            return device_running_info
+            return {
+                "status": Device.DEVICE_STATUS_OFFLINE,
+                "details": {},
+            }
 
+        device_running_info = {"status": Device.DEVICE_STATUS_ONLINE}
         logger.debug(f"Device info: {device_info}")
         device_status = device_info.get("status", None)
         if device_status is not None:
