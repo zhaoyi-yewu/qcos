@@ -38,6 +38,7 @@ from wy_qcos.metrics.metrics_task import (
     require_sync_client,
     update_job_metrics,
     update_metrics_task_async,
+    update_resource_metrics,
     update_system_health_metrics,
 )
 
@@ -550,6 +551,200 @@ class TestUpdateSystemHealth:
                             assert not data.worker_healthy
 
 
+class TestUpdateResourceMetrics:
+    """Device and scheduling resource metrics task tests."""
+
+    def test_success(self):
+        device = MagicMock()
+        device.get_effective_status.return_value = ("online", False)
+        device.get_enable.return_value = True
+        device_manager = MagicMock()
+        device_manager.get_devices.return_value = {"d1": device}
+        task_manager = MagicMock()
+        pools = [{"work_pool_name": "dev|d1", "queues": []}]
+        workers = [
+            {
+                "worker_name": "w1",
+                "work_pool": "dev|d1",
+                "worker_status": "online",
+            }
+        ]
+
+        resource_metrics = metrics_collector.resource_metrics
+        with (
+            patch("wy_qcos.metrics.metrics_task.scheduler") as mock_scheduler,
+            patch.object(
+                metrics_task,
+                "call_sync_with_timeout",
+                new=AsyncMock(side_effect=[pools, workers]),
+            ),
+            patch.object(resource_metrics, "update_devices") as update_dev,
+            patch.object(resource_metrics, "update_work_pools") as update_pool,
+            patch.object(resource_metrics, "update_workers") as update_worker,
+            patch.object(
+                resource_metrics, "update_collection_status"
+            ) as update_status,
+        ):
+            mock_scheduler.get_device_manager.return_value = device_manager
+            mock_scheduler.get_task_manager.return_value = task_manager
+            run_async(update_resource_metrics())
+
+            update_dev.assert_called_once_with([
+                {
+                    "device": "d1",
+                    "status": "online",
+                    "enabled": True,
+                }
+            ])
+            update_pool.assert_called_once_with(pools)
+            update_worker.assert_called_once_with(
+                workers,
+                devices=[
+                    {
+                        "device": "d1",
+                        "status": "online",
+                        "enabled": True,
+                    }
+                ],
+                work_pools=pools,
+            )
+            assert update_status.call_count == 4
+            for call in update_status.call_args_list:
+                assert call.args[1] is True
+
+    def test_pool_query_failure_clears_pool_and_queue_samples(self):
+        device_manager = MagicMock()
+        device_manager.get_devices.return_value = {}
+        task_manager = MagicMock()
+        resource_metrics = metrics_collector.resource_metrics
+        with (
+            patch("wy_qcos.metrics.metrics_task.scheduler") as mock_scheduler,
+            patch.object(
+                metrics_task,
+                "call_sync_with_timeout",
+                new=AsyncMock(side_effect=[TimeoutError("timeout"), []]),
+            ),
+            patch.object(resource_metrics, "clear") as clear,
+            patch.object(resource_metrics, "update_workers"),
+            patch.object(
+                resource_metrics, "update_collection_status"
+            ) as update_status,
+        ):
+            mock_scheduler.get_device_manager.return_value = device_manager
+            mock_scheduler.get_task_manager.return_value = task_manager
+            run_async(update_resource_metrics())
+
+            assert clear.call_count == 3
+            assert {call.args[0] for call in clear.call_args_list} == {
+                "work_pool",
+                "work_queue",
+                "worker",
+            }
+            failed_resources = {
+                call.args[0]
+                for call in update_status.call_args_list
+                if call.args[1] is False
+            }
+            assert failed_resources == {
+                "work_pool",
+                "work_queue",
+                "worker",
+            }
+
+    @pytest.mark.parametrize(
+        "workers",
+        [
+            [],
+            [{"work_pool": "dev|d1", "worker_status": "online"}],
+        ],
+    )
+    def test_incomplete_workers_for_existing_pools_is_failure(self, workers):
+        device_manager = MagicMock()
+        device_manager.get_devices.return_value = {}
+        task_manager = MagicMock()
+        pools = [
+            {"work_pool_name": "dev|d1", "queues": []},
+            {"work_pool_name": "dev|d2", "queues": []},
+        ]
+        resource_metrics = metrics_collector.resource_metrics
+        with (
+            patch("wy_qcos.metrics.metrics_task.scheduler") as mock_scheduler,
+            patch.object(
+                metrics_task,
+                "call_sync_with_timeout",
+                new=AsyncMock(side_effect=[pools, workers]),
+            ),
+            patch.object(resource_metrics, "update_work_pools"),
+            patch.object(resource_metrics, "clear") as clear,
+            patch.object(
+                resource_metrics, "update_collection_status"
+            ) as update_status,
+        ):
+            mock_scheduler.get_device_manager.return_value = device_manager
+            mock_scheduler.get_task_manager.return_value = task_manager
+            run_async(update_resource_metrics())
+
+            clear.assert_called_once_with("worker")
+            assert (
+                "worker",
+                False,
+            ) in [call.args for call in update_status.call_args_list]
+
+    def test_device_failure_also_marks_worker_collection_failed(self):
+        device_manager = MagicMock()
+        device_manager.get_devices.side_effect = RuntimeError("device error")
+        task_manager = MagicMock()
+        pools = [{"work_pool_name": "dev|d1", "queues": []}]
+        workers = [{"work_pool": "dev|d1", "worker_status": "online"}]
+        resource_metrics = metrics_collector.resource_metrics
+        with (
+            patch("wy_qcos.metrics.metrics_task.scheduler") as mock_scheduler,
+            patch.object(
+                metrics_task,
+                "call_sync_with_timeout",
+                new=AsyncMock(side_effect=[pools, workers]),
+            ),
+            patch.object(resource_metrics, "update_work_pools"),
+            patch.object(resource_metrics, "update_workers") as update_workers,
+            patch.object(resource_metrics, "clear") as clear,
+            patch.object(
+                resource_metrics, "update_collection_status"
+            ) as update_status,
+        ):
+            mock_scheduler.get_device_manager.return_value = device_manager
+            mock_scheduler.get_task_manager.return_value = task_manager
+            run_async(update_resource_metrics())
+
+            update_workers.assert_not_called()
+            assert {call.args[0] for call in clear.call_args_list} == {
+                "device",
+                "worker",
+            }
+            failed_resources = {
+                call.args[0]
+                for call in update_status.call_args_list
+                if call.args[1] is False
+            }
+            assert failed_resources == {"device", "worker"}
+
+    def test_resource_query_lock_rejects_reentry(self):
+        lock = metrics_task._resource_worker_query_lock
+        query = MagicMock()
+        lock.acquire()
+        try:
+            with pytest.raises(TimeoutError, match="still running"):
+                metrics_task._call_resource_query(lock, query)
+        finally:
+            lock.release()
+        query.assert_not_called()
+
+        query.return_value = ["worker"]
+        assert metrics_task._call_resource_query(lock, query) == ["worker"]
+        query.assert_called_once_with()
+        assert lock.acquire(blocking=False)
+        lock.release()
+
+
 class TestUpdateMetricsTaskAsync:
     """Main metrics task tests."""
 
@@ -559,9 +754,13 @@ class TestUpdateMetricsTaskAsync:
             with patch(
                 "wy_qcos.metrics.metrics_task.update_system_health_metrics"
             ) as mh:
-                run_async(update_metrics_task_async())
-                mj.assert_called_once()
-                mh.assert_called_once()
+                with patch(
+                    "wy_qcos.metrics.metrics_task.update_resource_metrics"
+                ) as mr:
+                    run_async(update_metrics_task_async())
+                    mj.assert_called_once()
+                    mh.assert_called_once()
+                    mr.assert_called_once()
 
     def test_job_error(self):
         with patch(
