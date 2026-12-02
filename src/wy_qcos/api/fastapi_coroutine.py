@@ -29,6 +29,7 @@ from wy_qcos.metrics import init_metrics_collector
 from wy_qcos.metrics.metrics_server import MetricsServer
 from wy_qcos.metrics.metrics_scheduler import MetricsScheduler
 from wy_qcos.metrics.metrics_task import set_app, init_metrics
+from wy_qcos.metrics.victorialogs_audit import VictoriaLogsAuditScheduler
 from wy_qcos.metrics.device_availability_collector import (
     DeviceAvailabilityCollector,
 )
@@ -133,6 +134,10 @@ async def app_lifespan(app: jsonrpc.API):
     # Register metrics schedule
     metrics_schedule = MetricsScheduler()
     manager.add_service(metrics_schedule)
+
+    # Register the independent VictoriaLogs log audit schedule
+    victorialogs_audit = VictoriaLogsAuditScheduler()
+    manager.add_service(victorialogs_audit)
 
     # Register metrics server
     metrics_server = MetricsServer()
