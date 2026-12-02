@@ -16,6 +16,7 @@
 # ----------------------------------------------------------------------
 
 import logging
+import os
 import sys
 from functools import partial
 
@@ -172,9 +173,18 @@ def init_logger(
         log_format: Custom log format (defaults to Config.LOG.LOG_FORMAT)
                    Standard Python logging format string
         log_rotate_max_size_mb: Max size for log rotation in MB
-        log_rotate_backup_count: Number of backup log files to retain
+        log_rotate_backup_count: Number of backup log files to retain;
+                                 -1 means unlimited (translated to a
+                                 huge retention count for loguru)
         log_rotate_compression: Enable gzip compression for rotated logs
     """
+    # Device logs live in per-device subdirectories
+    # (/var/log/qcos/devices/<name>/...); loguru does create missing
+    # parent dirs on recent versions, but do it explicitly so the
+    # sink setup cannot fail on older versions or exotic paths.
+    log_dir = os.path.dirname(os.path.abspath(log_file_path))
+    os.makedirs(log_dir, exist_ok=True)
+
     # Use global Config as default if not provided
     if log_format is None:
         log_format = Config.LOG.LOG_FORMAT
@@ -184,6 +194,10 @@ def init_logger(
         log_rotate_backup_count = Config.LOG.LOG_ROTATE_BACKUP_COUNT
     if log_rotate_compression is None:
         log_rotate_compression = Config.LOG.LOG_ROTATE_COMPRESSION
+    # -1 (unlimited) is a QCOS convention; loguru needs a concrete
+    # large retention count, so translate the sentinel here.
+    if log_rotate_backup_count == -1:
+        log_rotate_backup_count = 1000000
 
     # Convert standard log format to loguru format
     loguru_format = convert_log_format_to_loguru(log_format)

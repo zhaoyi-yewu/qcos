@@ -166,7 +166,7 @@ def wirecut_flow(job_info: dict) -> None:
 
     # init logger
     debug = global_configs.get("DEBUG", False)
-    device_log_file = "/var/log/qcos/vdev_wirecut.log"
+    device_log_file = "/var/log/qcos/devices/vdev_wirecut/vdev_wirecut.log"
     init_logger(
         log_file_path=device_log_file,
         debug=debug,
