@@ -15,7 +15,7 @@
 
 <template>
   <div :class="classObj" class="app-wrapper" :style="sidebarWidthVarStyle">
-    <div v-if="device==='mobile'&&sidebar.opened" class="drawer-bg" @click="handleClickOutside" />
+    <div v-if="device==='mobile'&&sidebarState.opened" class="drawer-bg" @click="handleClickOutside" />
     <!--
       sidebar is in normal document flow (NOT position:fixed) so it sits
       side-by-side with .main-container instead of floating above it.

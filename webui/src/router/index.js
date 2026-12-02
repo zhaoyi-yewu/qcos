@@ -74,13 +74,33 @@ export const constantRoutes = [
   {
     path: '/',
     component: Layout,
-    redirect: '/dashboard',
-    children: [{
-      path: 'dashboard',
-      name: 'Dashboard',
-      component: () => import('@/views/dashboard/index'),
-      meta: { title: '首页', icon: 'el-icon-home-filled' }
-    }]
+    redirect: '/overview',
+    name: 'Home',
+    meta: { title: '首页', icon: 'el-icon-home-filled' },
+    children: [
+      {
+        path: 'overview',
+        name: 'Dashboard',
+        component: () => import('@/views/dashboard/index'),
+        meta: { title: '系统介绍', icon: 'el-icon-data-analysis' }
+      },
+      {
+        path: 'dashboard',
+        redirect: '/overview',
+        hidden: true
+      },
+      {
+        path: 'quantum-dashboard',
+        name: 'QuantumDeviceOverview',
+        component: () => import('@/views/dashboard/QuantumDeviceOverview.vue'),
+        meta: { title: '量子算力资源', icon: 'el-icon-cpu' }
+      },
+      {
+        path: 'quantum-devices',
+        redirect: '/quantum-dashboard',
+        hidden: true
+      }
+    ]
   },
 
   {
@@ -151,6 +171,12 @@ export const constantRoutes = [
         meta: { title: '资源规格列表', icon: 'el-icon-setting' }
       },
       {
+        path: 'work-pools',
+        name: 'workPoolTree',
+        component: () => import('@/views/device/WorkPoolList.vue'),
+        meta: { title: '工作池列表', icon: 'el-icon-coin', roles: ['admin'] }
+      },
+      {
         path: 'workers',
         name: 'workerTree',
         component: () => import('@/views/device/worker_list.vue'),
@@ -178,6 +204,12 @@ export const constantRoutes = [
         name: 'UserProfile',
         component: () => import('@/views/profile/index'),
         meta: { title: '用户信息', icon: 'el-icon-info-filled' }
+      },
+      {
+        path: 'ai-agent',
+        name: 'UserAiAgentSettings',
+        component: () => import('@/views/profile/AiAgentSettings.vue'),
+        meta: { title: 'AI智能体设置', icon: 'el-icon-chat-dot-round' }
       }
     ]
   },
@@ -308,6 +340,24 @@ export const constantRoutes = [
         name: 'WorkerDetails',
         component: () => import('@/views/device/worker_details.vue'),
         meta: { title: '工作器详情', activeMenu: '/device-mgmt/workers' }
+      }
+    ]
+  },
+
+  {
+    path: '/device-mgmt/work-pools/:workPoolName',
+    component: Layout,
+    hidden: true,
+    children: [
+      {
+        path: '',
+        name: 'WorkPoolDetails',
+        component: () => import('@/views/device/WorkPoolDetails.vue'),
+        meta: {
+          title: '工作池详情',
+          activeMenu: '/device-mgmt/work-pools',
+          roles: ['admin']
+        }
       }
     ]
   },
