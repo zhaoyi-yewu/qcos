@@ -124,7 +124,9 @@ pipeline {
                 echo "Sync commits to gitee"
 
                 # copy merge scripts
-                cp -rf ./cicd/sync-codes/ /tmp/
+                if [ -f ./cicd/sync-codes/sync-forked-repo.py ]; then
+                  cp -rf ./cicd/sync-codes/ /tmp/
+                fi
 
                 # sync forked repo        
                 /tmp/sync-codes/sync-forked-repo.py --origin-repo WUYUEQbit --origin-branch develop --forked-repo \${GITEE_SOURCE_OWNER} --forked-branch develop
@@ -154,11 +156,12 @@ pipeline {
                 start_date="2026-09-13"
                 # test if no conflicts with --dry-run
                 echo "Merge commits (dry-run) ..."
-                /tmp/sync-codes/merge-to-gitee.py --delete-local-branches --delete-remote-branches --dry-run -S -s "\${start_date}"
+                SKIP_COMMITS="036c20c92f9db3af9af352d8f669dd27a0bfdcb5 108cf292c2b5c659fa05eebd275e01fa60bb4642 91d2b7e3584a492306437e89251d1b98208235c2 67b39eb632b893cc6136f911aba5ad027d4c1dfb"
+                /tmp/sync-codes/merge-to-gitee.py --delete-local-branches --delete-remote-branches --dry-run -S -s "\${start_date}" --skip-commits \${SKIP_COMMITS}
                 # merge and push
                 echo "Merge commits (with push) ..."
-                /tmp/sync-codes/merge-to-gitee.py --delete-local-branches --delete-remote-branches -S -s "\${start_date}"
-                
+                /tmp/sync-codes/merge-to-gitee.py --delete-local-branches --delete-remote-branches -S -s "\${start_date}" --skip-commits \${SKIP_COMMITS}
+
                 # create pull-request
                 echo "Create Pull-Request: \${GITEE_SOURCE_OWNER} ..."
                 /tmp/sync-codes/create-pull-request.py --source-owner \${GITEE_SOURCE_OWNER}

@@ -56,7 +56,7 @@ gitee_forked_branch = "develop"
 gitee_repo_name = "qcos"
 
 # Prefix for a private temporary working directory
-local_work_dir_prefix = "sync-forked-repo-"
+local_work_dir_prefix = "sync-forked-repo"
 
 
 def clone_forked_repo(forked_owner, repo_name, branch, work_dir):
@@ -221,7 +221,7 @@ def main(argv=None):
         print(f"Forked:  {forked_owner}/{gitee_repo_name}, branch: {forked_branch}")
 
         # 1. clone forked repo into a private temporary directory
-        work_root = tempfile.mkdtemp(prefix=local_work_dir_prefix)
+        work_root = "/tmp/{local_work_dir_prefix}"
         local_work_dir = os.path.join(work_root, gitee_repo_name)
         clone_forked_repo(forked_owner, gitee_repo_name,
                            forked_branch, local_work_dir)
