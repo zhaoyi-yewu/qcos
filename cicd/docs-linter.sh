@@ -54,6 +54,10 @@ done
 cd "${TOP_DIR}"
 echo "Docs linter start ..."
 
+echo "Checking driver compatibility documentation:"
+python3 "${BASE_DIR}/check-docs-driver-compatibility.py" \
+  -f "${TOP_DIR}/COMPATIBILITY.md"
+
 MD_FILES=$(find ${TOP_DIR} \
   -not -path "*/build-scripts/*" \
   -not -path "*/samples/*" \
