@@ -1688,6 +1688,30 @@ def run_code(
     return job_results, driver, transpiler, mapping_dict
 
 
+def resolve_job_option(job_data, key, default=False):
+    """Resolve a job option from driver_options with options fallback.
+
+    The API layer keeps driver_options as-is (idempotent input/output),
+    so feature flags carried in job options (e.g. enable_wirecut,
+    enable_subqubo) are resolved here instead.  Values explicitly set
+    in driver_options take precedence over the same-named key in job
+    options.
+
+    Args:
+        job_data: job data dict (job_info["data"])
+        key: option key to resolve
+        default: value when the key is absent in both dicts
+
+    Returns:
+        resolved option value
+    """
+    driver_options = job_data.get("driver_options") or {}
+    if key in driver_options:
+        return driver_options[key]
+    job_options = job_data.get("options") or {}
+    return job_options.get(key, default)
+
+
 def run_qubo_code(
     source_code_index,
     src_code_dict,
@@ -1711,8 +1735,9 @@ def run_qubo_code(
     mapping_dict = None
     job_id = job_info["data"]["job_id"]
     max_qubits = driver.get_max_qubits()
-    enable_subqubo = driver.get_enable_subqubo()
-    enable_prec_reduce = driver.get_enable_prec_reduce()
+    job_data = job_info["data"]
+    enable_subqubo = resolve_job_option(job_data, "enable_subqubo")
+    enable_prec_reduce = resolve_job_option(job_data, "enable_prec_reduce")
     qubo_matrix = src_code_dict[f"{job_id}-{source_code_index}"]
     max_precision_value = 2 ** (Constant.MAX_QUBO_BIT_WIDTH - 1) - 1
     # Check if the matrix is valid
@@ -1972,7 +1997,7 @@ def run_circuit_code(
     code_type = job_info["data"]["code_type"]
     # device's max support qubits
     max_qubits = driver.get_max_qubits()
-    enable_wirecut = driver.get_enable_wirecut()
+    enable_wirecut = resolve_job_option(job_info["data"], "enable_wirecut")
     # wirecut qubit width
     wirecut_qubit_width = driver.get_wirecut_qubit_width()
     driver_name = driver.get_name()

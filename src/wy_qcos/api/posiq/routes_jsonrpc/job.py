@@ -530,20 +530,6 @@ def submit_job(
             param_name="driver_options",
         )
 
-    # Merge qubo-related options from job options into driver_options
-    # so that --options '{"enable_subqubo": true}' takes effect on
-    # the driver (driver.get_enable_subqubo() reads driver_options).
-    # Values explicitly set in --driver-options take precedence.
-    # Write back to body so create_job / scheduler.submit persist the
-    # merged value (body.driver_options may be None when only
-    # --options is used).
-    if options:
-        driver_options = driver_options or {}
-        for _key in ("enable_subqubo", "enable_prec_reduce"):
-            if _key in options and _key not in driver_options:
-                driver_options[_key] = options[_key]
-        body.driver_options = driver_options
-
     # if transpiler is not specified, set the default transpiler from driver
     if not transpiler_name:
         if driver:

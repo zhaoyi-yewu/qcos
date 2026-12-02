@@ -596,12 +596,14 @@ class TestJobEngine:
                 "job_id": job_id,
                 "source_code": [simple_qubo_matrix.tolist()],
                 "code_type": Constant.CODE_TYPE_QUBO,
+                "options": {
+                    "enable_subqubo": True,
+                    "enable_prec_reduce": True,
+                },
             }
         }
         mock_driver = Mock()
         mock_driver.get_max_qubits.return_value = 2
-        mock_driver.get_enable_subqubo.return_value = True
-        mock_driver.get_enable_prec_reduce.return_value = True
         mock_driver.get_name.return_value = "TestDevice"
         mock_transpiler = Mock()
         mock_check_bit_width.return_value = (True, "")
