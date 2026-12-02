@@ -67,6 +67,18 @@
               <template #icon><MinusIcon /></template>
             </t-button>
           </t-tooltip>
+          <t-tooltip content="关闭" placement="bottom">
+            <t-button
+              size="small"
+              variant="text"
+              shape="square"
+              class="drawer-close-btn"
+              aria-label="关闭"
+              @click="onClose"
+            >
+              <template #icon><CloseIcon /></template>
+            </t-button>
+          </t-tooltip>
         </div>
       </div>
     </template>
@@ -734,6 +746,13 @@ onUnmounted(() => {
 .ai-agent-drawer .drawer-minimize-btn:hover,
 .ai-agent-drawer .drawer-minimize-btn:focus-visible {
   opacity: 1;
+}
+
+/* Match the floating window's close-button hover feedback. */
+.ai-agent-drawer .drawer-close-btn:hover,
+.ai-agent-drawer .drawer-close-btn:focus-visible {
+  color: var(--td-error-color);
+  background: var(--td-error-color-1);
 }
 </style>
 
