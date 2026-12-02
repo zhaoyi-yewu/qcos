@@ -626,8 +626,7 @@ class TestTranspilerCmdLine:
             f"{self.samples_dir}/qasm/2.0/benchmark/compiler_qasm/"
             "ising_model_10.qasm"
         )
-        if not Path(qasm_file).exists():
-            pytest.skip(f"QASM file not found: {qasm_file}")
+        assert Path(qasm_file).exists(), f"QASM file not found: {qasm_file}"
 
         config_file = f"{self.etc_dir}/topology/baihua_156.toml"
 

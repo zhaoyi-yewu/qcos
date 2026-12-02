@@ -164,6 +164,20 @@ class TestDGSwap:
         ag.add_edges_from([(0, 1), (1, 2), (2, 3)])
         return ag
 
+    @staticmethod
+    def _make_combined_dg():
+        """Build a mock combined DG with two multi-qubit gate nodes."""
+        dg_combine = Mock()
+        dg_combine.root = 0
+        dg_combine.nodes = [0, 1, 2]
+        dg_combine.get_node_num_q.side_effect = (
+            lambda node: 1 if node == 0 else 2
+        )
+        dg_combine.get_node_depth.side_effect = (
+            lambda node: 0 if node == 0 else 4
+        )
+        return dg_combine
+
     def test_init(self):
         """Test DGSwap initialization."""
         ag = self.create_test_ag()
@@ -228,14 +242,10 @@ class TestDGSwap:
         dg_swap = DGSwap(ag, cost_func="depth_tie_break")
         dg_swap.add_gate(("cx", (0, 1), []))
         dg_swap.add_depth_to_all_edges()
-        # Skip if combine_2_q_gates is not available
-        if not hasattr(dg_swap, "combine_2_q_gates"):
-            pytest.skip("combine_2_q_gates method not available")
-        try:
-            cost = dg_swap.cost
-            assert cost is not None
-        except (AttributeError, ZeroDivisionError):
-            pass
+        dg_swap.combine_2_q_gates = Mock(return_value=self._make_combined_dg())
+        cost = dg_swap.cost
+        assert cost is not None
+        assert isinstance(cost, (int, float))
 
     def test_cost_property_none(self):
         """Test cost property with invalid cost_func."""
@@ -257,15 +267,9 @@ class TestDGSwap:
         dg_swap = DGSwap(ag)
         dg_swap.add_gate(("cx", (0, 1), []))
         dg_swap.add_depth_to_all_edges()
-        # Skip if combine_2_q_gates is not available
-        if not hasattr(dg_swap, "combine_2_q_gates"):
-            pytest.skip("combine_2_q_gates method not available")
-        try:
-            cost = dg_swap.cost_depth_tie_break
-            assert isinstance(cost, (int, float))
-        except (AttributeError, ZeroDivisionError, ValueError):
-            # If depths is empty or method not available
-            pass
+        dg_swap.combine_2_q_gates = Mock(return_value=self._make_combined_dg())
+        cost = dg_swap.cost_depth_tie_break
+        assert isinstance(cost, (int, float))
 
     def test_depths_property(self):
         """Test depths property."""
@@ -273,14 +277,10 @@ class TestDGSwap:
         dg_swap = DGSwap(ag)
         dg_swap.add_gate(("cx", (0, 1), []))
         dg_swap.add_depth_to_all_edges()
-        # Skip if combine_2_q_gates is not available
-        if not hasattr(dg_swap, "combine_2_q_gates"):
-            pytest.skip("combine_2_q_gates method not available")
-        try:
-            depths = dg_swap.depths
-            assert isinstance(depths, list)
-        except AttributeError:
-            pass
+        dg_swap.combine_2_q_gates = Mock(return_value=self._make_combined_dg())
+        depths = dg_swap.depths
+        assert isinstance(depths, list)
+        assert depths == [4, 4]
 
     def test_get_score(self):
         """Test get_score method."""
@@ -288,14 +288,9 @@ class TestDGSwap:
         dg_swap = DGSwap(ag)
         dg_swap.add_gate(("cx", (0, 1), []))
         dg_swap.add_depth_to_all_edges()
-        # Skip if combine_2_q_gates is not available
-        if not hasattr(dg_swap, "combine_2_q_gates"):
-            pytest.skip("combine_2_q_gates method not available")
-        try:
-            score = dg_swap.get_score()
-            assert isinstance(score, (int, float))
-        except AttributeError:
-            pass
+        dg_swap.combine_2_q_gates = Mock(return_value=self._make_combined_dg())
+        score = dg_swap.get_score()
+        assert isinstance(float(score), (int, float))
 
     def test_add_to_exchange_log(self):
         """Test add_to_exchange_log method."""

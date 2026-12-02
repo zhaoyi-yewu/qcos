@@ -210,8 +210,6 @@ class TestCutWire(unittest.TestCase):
                 max_cuts=self.max_cuts,
             )
         )
-        if result_json is None:
-            self.skipTest("Function returned None, skipping test")
         assert result_json is not None
         assert result_dill is not None
         assert isinstance(result_json, list)
@@ -471,15 +469,10 @@ class TestCutWire(unittest.TestCase):
             mock_dd_instance.dd_bins = [{"prob": 0.5, "state": "0"}]
             mock_dd.return_value = mock_dd_instance
             mock_reconstruct.return_value = (np.array([0.7, 0.3]), [])
-            try:
-                prob, sparse_prob = (
-                    reconstruct_probability_distribution_wire_cut(
-                        mock_wirecut,
-                        results_for_execute,
-                        is_complete_reconstruction=False,
-                    )
-                )
-                assert isinstance(prob, np.ndarray)
-                assert isinstance(sparse_prob, list)
-            except Exception as e:
-                self.skipTest(f"Edge case test failed: {e}")
+            prob, sparse_prob = reconstruct_probability_distribution_wire_cut(
+                mock_wirecut,
+                results_for_execute,
+                is_complete_reconstruction=False,
+            )
+            assert isinstance(prob, np.ndarray)
+            assert isinstance(sparse_prob, list)

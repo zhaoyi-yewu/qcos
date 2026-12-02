@@ -185,7 +185,13 @@ class TestPrepareData(unittest.TestCase):
         circuit.append(CX([0, 1]))
         circuit.append(CX([1, 2]))
         circuit.append(CX([2, 3]))
-        subcircuits = [circuit._operations[:2], circuit._operations[2:]]
+        subcircuit_0 = QuantumCircuit(2)
+        subcircuit_0.append(H([0]))
+        subcircuit_0.append(CX([0, 1]))
+        subcircuit_1 = QuantumCircuit(3)
+        subcircuit_1.append(CX([0, 1]))
+        subcircuit_1.append(CX([1, 2]))
+        subcircuits = [subcircuit_0, subcircuit_1]
         qubit_allocation_map = {
             0: [
                 {"subcircuit_idx": 0, "subcircuit_qubit": 0},
@@ -196,15 +202,9 @@ class TestPrepareData(unittest.TestCase):
             3: [{"subcircuit_idx": 1, "subcircuit_qubit": 2}],
         }
 
-        try:
-            prepare_data = Prepare_data(
-                circuit, subcircuits, qubit_allocation_map
-            )
-            assert isinstance(prepare_data.connection_pairs, list)
-            assert len(prepare_data.connection_pairs) > 0
-
-        except Exception as e:
-            self.skipTest(f"Multi-path connections test failed: {e}")
+        prepare_data = Prepare_data(circuit, subcircuits, qubit_allocation_map)
+        assert isinstance(prepare_data.connection_pairs, list)
+        assert len(prepare_data.connection_pairs) > 0
 
     def test_prepare_data_compute_subcircuit_metadata(self):
         """Test calculation subcircuit metadata."""
@@ -212,23 +212,23 @@ class TestPrepareData(unittest.TestCase):
         circuit.append(H([0]))
         circuit.append(CX([0, 1]))
         circuit.append(CX([1, 2]))
-        subcircuits = [circuit._operations[:2], circuit._operations[1:]]
+        subcircuit_0 = QuantumCircuit(2)
+        subcircuit_0.append(H([0]))
+        subcircuit_0.append(CX([0, 1]))
+        subcircuit_1 = QuantumCircuit(1)
+        subcircuit_1.append(H([0]))
+        subcircuits = [subcircuit_0, subcircuit_1]
         qubit_allocation_map = {
             0: [{"subcircuit_idx": 0, "subcircuit_qubit": 0}],
             1: [{"subcircuit_idx": 0, "subcircuit_qubit": 1}],
             2: [{"subcircuit_idx": 1, "subcircuit_qubit": 0}],
         }
 
-        try:
-            prepare_data = Prepare_data(
-                circuit, subcircuits, qubit_allocation_map
-            )
-            assert isinstance(prepare_data.subcircuit_metadata, dict)
-            assert prepare_data.topo_subcircuits is not None
-            assert isinstance(prepare_data.measure_config, dict)
-            assert isinstance(prepare_data.measure_config_value, dict)
-        except Exception as e:
-            self.skipTest(f"Subcircuit metadata test failed: {e}")
+        prepare_data = Prepare_data(circuit, subcircuits, qubit_allocation_map)
+        assert isinstance(prepare_data.subcircuit_metadata, dict)
+        assert prepare_data.topo_subcircuits is not None
+        assert isinstance(prepare_data.measure_config, dict)
+        assert isinstance(prepare_data.measure_config_value, dict)
 
 
 class PrepareDataTester(unittest.TestCase):
@@ -245,21 +245,20 @@ class PrepareDataTester(unittest.TestCase):
         """Test processing subcircuit optimized."""
         subcircuit_idx = 0
         subcircuit = QuantumCircuit(2)
-        config_measures = {0: ["X", "Z"]}
-        measure_config_value = {0: {"X": 0, "Z": 1}}
+        config_measures = {0: {}}
+        measure_config_value = {0: []}
         qubit_index_map = {0: 0, 1: 1}
-        related_edges = [(0, 1)]
-        try:
-            process_subcircuit_optimized(
-                subcircuit_idx,
-                subcircuit,
-                config_measures,
-                measure_config_value,
-                qubit_index_map,
-                related_edges,
-            )
-        except Exception as e:
-            self.skipTest(f"process_subcircuit_optimized test failed: {e}")
+        related_edges = [(0, 1, {"output_qubit": 1, "input_qubit": 0})]
+        process_subcircuit_optimized(
+            subcircuit_idx,
+            subcircuit,
+            config_measures,
+            measure_config_value,
+            qubit_index_map,
+            related_edges,
+        )
+        assert len(config_measures[0]) == 4
+        assert len(measure_config_value[0]) == 4
 
     def test_get_related_edges(self):
         """Test getting related edges."""
@@ -275,73 +274,76 @@ class PrepareDataTester(unittest.TestCase):
         subcircuit = QuantumCircuit(2)
         subcircuit_idx = 0
         edge_bases = ["X", "Z"]
-        related_edges = [(0, 1)]
+        related_edges = [
+            (0, 1, {"output_qubit": 1, "input_qubit": 0}),
+            (0, 2, {"output_qubit": 0, "input_qubit": 1}),
+        ]
         qubit_index_map = {0: 0, 1: 1}
-        try:
-            result = create_entry_config_optimized(
-                subcircuit,
-                subcircuit_idx,
-                edge_bases,
-                related_edges,
-                qubit_index_map,
-            )
-            assert isinstance(result, dict)
-        except Exception as e:
-            self.skipTest(f"create_entry_config_optimized test failed: {e}")
+        result = create_entry_config_optimized(
+            subcircuit,
+            subcircuit_idx,
+            edge_bases,
+            related_edges,
+            qubit_index_map,
+        )
+        assert isinstance(result, tuple)
+        entry_init, entry_meas = result
+        assert entry_init == ["0", "0"]
+        assert entry_meas == ["Z", "X"]
 
     def test_process_subcircuit_entry_optimized(self):
         """Testing process_subcircuit_entry_optimized."""
         subcircuit_idx = 0
-        entry_init = ("0", "1")
+        entry_init = ("0", "0")
         entry_meas = ("X", "Z")
-        config_measures = {0: ["X", "Z"]}
-        measure_config_value = {0: {"X": 0, "Z": 1}}
-        existing_instances = {}
-        try:
-            process_subcircuit_entry_optimized(
-                subcircuit_idx,
-                entry_init,
-                entry_meas,
-                config_measures,
-                measure_config_value,
-                existing_instances,
-            )
-        except Exception as e:
-            self.skipTest(
-                f"process_subcircuit_entry_optimized test failed: {e}"
-            )
+        config_measures = {0: {}}
+        measure_config_value = {0: []}
+        existing_instances = set()
+        process_subcircuit_entry_optimized(
+            subcircuit_idx,
+            entry_init,
+            entry_meas,
+            config_measures,
+            measure_config_value,
+            existing_instances,
+        )
+        assert len(config_measures[0]) == 1
+        assert len(measure_config_value[0]) == 1
 
     def test_process_subcircuit(self):
         """Test processing subcircuit."""
         topo_subcircuits = MagicMock()
+        topo_subcircuits.get_connection.return_value = []
         subcircuit_idx = 0
         subcircuit = QuantumCircuit(2)
-        config_measures = {0: ["X", "Z"]}
-        measure_config_value = {0: {"X": 0, "Z": 1}}
-        try:
-            process_subcircuit(
-                topo_subcircuits,
-                subcircuit_idx,
-                subcircuit,
-                config_measures,
-                measure_config_value,
-            )
-        except Exception as e:
-            self.skipTest(f"process_subcircuit test failed: {e}")
+        config_measures = {0: {}}
+        measure_config_value = {0: []}
+        process_subcircuit(
+            topo_subcircuits,
+            subcircuit_idx,
+            subcircuit,
+            config_measures,
+            measure_config_value,
+        )
+        assert len(config_measures[0]) == 1
+        assert len(measure_config_value[0]) == 1
 
     def test_create_entry_config(self):
         """Test creating entry config."""
         subcircuit = QuantumCircuit(2)
         subcircuit_idx = 0
         edge_bases = ["X", "Z"]
-        related_edges = [(0, 1)]
-        try:
-            result = create_entry_config(
-                subcircuit, subcircuit_idx, edge_bases, related_edges
-            )
-            assert isinstance(result, dict)
-        except Exception as e:
-            self.skipTest(f"create_entry_config test failed: {e}")
+        related_edges = [
+            (0, 1, {"output_qubit": 1, "input_qubit": 0}),
+            (0, 2, {"output_qubit": 0, "input_qubit": 1}),
+        ]
+        result = create_entry_config(
+            subcircuit, subcircuit_idx, edge_bases, related_edges
+        )
+        assert isinstance(result, tuple)
+        entry_init, entry_meas = result
+        assert entry_init == ["0", "0"]
+        assert entry_meas == ["Z", "X"]
 
     def test_process_subcircuit_entry(self):
         """Test processing subcircuit entry."""

@@ -18,7 +18,6 @@
 import copy
 import random
 from pathlib import Path
-import pytest
 
 from networkx import Graph
 
@@ -612,8 +611,9 @@ class TestSabreQasmBench:
             / "benchpress"
             / "qasmbench-small"
         )
-        if not qasm_dir.exists():
-            pytest.skip("qasmbench-small directory not found")
+        assert qasm_dir.exists(), (
+            f"qasmbench-small directory not found: {qasm_dir}"
+        )
 
         reader = QasmFileReader(qasm_dir)
         grid = self._grid_graph(4, 5)

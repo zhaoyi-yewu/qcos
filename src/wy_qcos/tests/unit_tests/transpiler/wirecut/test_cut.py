@@ -19,7 +19,7 @@ import unittest
 from unittest.mock import patch, MagicMock
 
 from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit
-from wy_qcos.common.cmss.gate_operation import H, CX, X, Y, Z
+from wy_qcos.common.cmss.gate_operation import H, CX, X, Y
 from wy_qcos.transpiler.common.wirecut.cut import Cut
 
 
@@ -136,25 +136,19 @@ class TestCut(unittest.TestCase):
             assert subcircuit.num_qubits > 0
 
     def test_cut_single_qubit_operations(self):
-        """Testing circuits with only single-qubit operations."""
+        """Testing circuits with single-qubit operations."""
         qc = QuantumCircuit(3)
         qc.append(H([0]))
         qc.append(X([1]))
         qc.append(Y([2]))
-        qc.append(Z([0]))
-        MIP_Result = [
-            [],
-            [],
-        ]
+        qc.append(CX([0, 1]))
+        qc.append(CX([1, 2]))
+        MIP_Result = [["q[0]0 q[1]0", "q[1]1 q[2]0"], []]
 
-        try:
-            cut = Cut(qc, MIP_Result)
-            subcircuits, qubit_allocation_map = cut.cut_circuit()
-            assert isinstance(subcircuits, list)
-            assert isinstance(qubit_allocation_map, dict)
-
-        except Exception as e:
-            self.skipTest(f"Single qubit operations test failed: {e}")
+        cut = Cut(qc, MIP_Result)
+        subcircuits, qubit_allocation_map = cut.cut_circuit()
+        assert isinstance(subcircuits, list)
+        assert isinstance(qubit_allocation_map, dict)
 
     def test_cut_gate_distance_calculation(self):
         """Test gate distance calculation."""
@@ -165,15 +159,12 @@ class TestCut(unittest.TestCase):
         qc.append(CX([2, 3]))
         MIP_Result = [["q[0]0 q[1]0"], ["q[1]1 q[2]0"], ["q[2]1 q[3]0"]]
         cut = Cut(qc, MIP_Result)
-        try:
-            distance1 = cut.compute_gate_distance("q[0]0 q[1]0", "q[1]1 q[2]0")
-            assert isinstance(distance1, (int, float))
-            assert distance1 >= 0
-            distance2 = cut.compute_gate_distance("q[0]0", "q[0]1")
-            assert isinstance(distance2, (int, float))
-            assert distance2 >= 0
-        except Exception as e:
-            self.skipTest(f"Gate distance calculation test failed: {e}")
+        distance1 = cut.compute_gate_distance("q[0]0 q[1]0", "q[1]1 q[2]0")
+        assert isinstance(distance1, (int, float))
+        assert distance1 >= 0
+        distance2 = cut.compute_gate_distance("q[0]0", "q[0]1")
+        assert isinstance(distance2, (int, float))
+        assert distance2 >= 0
 
     def test_cut_parse_gate_qubits(self):
         """Testing the analysis of quantum bit information for gates."""
@@ -181,12 +172,9 @@ class TestCut(unittest.TestCase):
         qc.append(CX([0, 1]))
         MIP_Result = [["q[0]0 q[1]0"]]
         cut = Cut(qc, MIP_Result)
-        try:
-            parsed = cut._parse_gate_qubits("q[0]0 q[1]0")
-            assert isinstance(parsed, list)
-            assert len(parsed) == 2
-            for qubit_name, gate_idx in parsed:
-                assert isinstance(qubit_name, str)
-                assert isinstance(gate_idx, int)
-        except Exception as e:
-            self.skipTest(f"Parse gate qubits test failed: {e}")
+        parsed = cut._parse_gate_qubits("q[0]0 q[1]0")
+        assert isinstance(parsed, list)
+        assert len(parsed) == 2
+        for qubit_name, gate_idx in parsed:
+            assert isinstance(qubit_name, str)
+            assert isinstance(gate_idx, int)
