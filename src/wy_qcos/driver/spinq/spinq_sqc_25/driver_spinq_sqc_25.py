@@ -32,6 +32,8 @@ class DriverSpinqSqc25(DriverSpinqBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "量旋科技"
+        self.deprecated = False
         self._platform = "sqc_25_vp"
         self.max_qubits = 25
         self.alias_name = "量旋科技 SQC-25 云平台超导驱动"

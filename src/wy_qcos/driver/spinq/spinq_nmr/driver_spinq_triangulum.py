@@ -32,6 +32,8 @@ class DriverSpinQTriangulum(DriverSpinqBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "量旋科技"
+        self.deprecated = False
         self._platform = "triangulum_vp"
         self.max_qubits = 3
         self.alias_name = "量旋科技 三角座 核磁量子计算机驱动"

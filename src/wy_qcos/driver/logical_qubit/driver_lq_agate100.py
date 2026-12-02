@@ -29,6 +29,8 @@ class DriverLqAGate100(DriverLogicalQubitBase):
 
     def __init__(self) -> None:
         super().__init__()
+        self.vendor_name = "逻辑比特"
+        self.deprecated = False
         self.version = "0.0.1"
         self.alias_name = "逻辑比特 AGate-100 超导驱动"
         self.description = "逻辑比特 AGate-100 超导驱动"

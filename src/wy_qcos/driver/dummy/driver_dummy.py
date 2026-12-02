@@ -34,6 +34,8 @@ class DriverDummy(DriverGateBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "QCOS"
+        self.deprecated = False
         self.version = "0.0.1"
         self.alias_name = "空载测试驱动(中性原子)"
         self.description = "空载测试驱动(中性原子)"

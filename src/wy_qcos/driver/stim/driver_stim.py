@@ -37,6 +37,8 @@ class DriverStim(DriverGateBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "Stim"
+        self.deprecated = False
         self.version = "0.0.1"
         self.alias_name = "Stim驱动"
         self.description = "Stim驱动"

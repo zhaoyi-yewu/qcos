@@ -36,6 +36,8 @@ class DriverHanyuan1Pulse(DriverPulseBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "中科酷原"
+        self.deprecated = False
         self.version = "0.0.1"
         self.alias_name = "中科酷原-汉原1-Pulse 中性原子驱动"
         self.description = "中科酷原-汉原1-Pulse 中性原子驱动"

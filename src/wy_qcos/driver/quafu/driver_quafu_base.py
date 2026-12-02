@@ -50,13 +50,6 @@ class DriverQuafuBase(DriverGateBase):
         self.version = "0.0.1"
         self.alias_name = "北京量子院-夸父 超导驱动"
         self.description = "北京量子院-夸父 超导驱动"
-        self.backend_name = [
-            "Baihua",
-            "Dongling",
-            "Honglu",
-            "Ling",
-            "Shenglian",
-        ]
         self.chip_name = None
         self.transpiler = Constant.TRANSPILER_CMSS
         self.tech_type = Constant.TECH_TYPE_SUPERCONDUCTING

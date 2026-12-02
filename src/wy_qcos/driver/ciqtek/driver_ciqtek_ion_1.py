@@ -35,6 +35,8 @@ class DriverCiqtekIon1(DriverGateBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "国仪量子"
+        self.deprecated = True
         self.access_token = None
         self.host = None
         self.port = None

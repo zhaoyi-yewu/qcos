@@ -42,6 +42,8 @@ class DriverUQCMatrix2(DriverGateBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "幺正量子"
+        self.deprecated = True
         self.token = None
         self.uqc_host = None
         self.uqc_port = None

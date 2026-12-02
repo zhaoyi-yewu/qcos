@@ -32,6 +32,8 @@ class DriverSpinQGemini(DriverSpinqBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "量旋科技"
+        self.deprecated = False
         self._platform = "gemini_vp"
         self.max_qubits = 2
         self.alias_name = "量旋科技 双子座 核磁驱动"

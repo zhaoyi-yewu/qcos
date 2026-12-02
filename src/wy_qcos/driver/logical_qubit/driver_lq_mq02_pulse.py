@@ -44,6 +44,8 @@ class DriverLqMQ02Pulse(DriverPulseBase):
 
     def __init__(self) -> None:
         super().__init__()
+        self.vendor_name = "逻辑比特"
+        self.deprecated = False
         self.backend = None
         self.provider = None
         self.qpu_name = None
