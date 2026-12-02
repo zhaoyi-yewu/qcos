@@ -30,6 +30,9 @@ auth_api_v1 = jsonrpc.Entrypoint(f"{BASE_ENDPOINT}/auth")
 system_api_v1 = jsonrpc.Entrypoint(
     f"{BASE_ENDPOINT}/system", common_dependencies=[Depends(auth)]
 )
+workflows_api_v1 = jsonrpc.Entrypoint(
+    f"{BASE_ENDPOINT}/workflows", common_dependencies=[Depends(auth)]
+)
 job_api_v1 = jsonrpc.Entrypoint(
     f"{BASE_ENDPOINT}/job", common_dependencies=[Depends(auth)]
 )
@@ -70,6 +73,7 @@ all_api_v1 = [
     user_api_v1,
     project_api_v1,
     system_api_v1,
+    workflows_api_v1,
     metrics_api_v1,
 ]
 all_api = all_api_v1

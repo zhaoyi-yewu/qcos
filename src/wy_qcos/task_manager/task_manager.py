@@ -297,7 +297,7 @@ class TaskFlowManager:
 
             if device_pool_names:
                 self.loop.run_until_complete(
-                    self.create_queues(queue_names=device_pool_names)
+                    self.create_queues(pool_names=device_pool_names)
                 )
 
             # delete old monitor flow
@@ -440,15 +440,16 @@ class TaskFlowManager:
         logger.info(f"Deleted work pools: {', '.join(deleted)}")
         return deleted
 
-    async def create_queues(self, queue_names):
+    async def create_queues(self, pool_names):
         """Create all work queues under work pool.
 
-        each priority has own work queue.
+        Each priority has its own work queue. After creation, the default
+        queue is reused as the minimum-priority queue.
 
         Args:
-            queue_names: queue names
+            pool_names: pool names
         """
-        logger.info(f"create_queues: {', '.join(queue_names)}")
+        logger.info(f"create_queues: {', '.join(pool_names)}")
         # Prefect read_work_queues limits limit to 100 and is bounded by
         # PREFECT_API_DEFAULT_LIMIT. Use pagination to fetch all queues so
         # the existence check does not miss entries beyond the first page,
@@ -456,7 +457,7 @@ class TaskFlowManager:
         # creation.
         queues = await self._read_all_work_queues()
         existing_names = {queue.name for queue in queues}
-        for pool_name in queue_names:
+        for pool_name in pool_names:
             for priority in range(1, Constant.MAX_JOB_PRIORITY + 1):
                 queue_name = f"{pool_name}_{priority}"
                 if queue_name in existing_names:
@@ -473,6 +474,47 @@ class TaskFlowManager:
                         f"Work queue '{queue_name}' already exists "
                         f"in pool '{pool_name}', skipping"
                     )
+
+            await self._replace_default_work_queue(pool_name)
+
+    async def _replace_default_work_queue(self, pool_name):
+        """Reuse the default queue as the minimum-priority queue.
+
+        Prefect does not expose default_queue_id through its update API and
+        restricts deletion of the referenced default queue. Reuse that queue
+        record instead: remove the original minimum-priority queue, then apply
+        its name and configuration to the default queue. The default queue ID
+        remains valid and no queue named "default" is left in the pool.
+
+        Args:
+            pool_name: work pool name
+        """
+        queues = await self._read_all_work_queues(pool_name)
+        default_queue = next(
+            (queue for queue in queues if queue.name == "default"), None
+        )
+        candidate_queues = [
+            queue for queue in queues if queue.name != "default"
+        ]
+        if default_queue is None or not candidate_queues:
+            return
+
+        min_queue = min(
+            candidate_queues, key=lambda queue: (queue.priority, queue.name)
+        )
+        await self._client.delete_work_queue_by_id(min_queue.id)
+        await self._client.update_work_queue(
+            default_queue.id,
+            name=min_queue.name,
+            priority=min_queue.priority,
+            concurrency_limit=min_queue.concurrency_limit,
+            is_paused=min_queue.is_paused,
+        )
+        logger.info(
+            f"Replaced default queue in pool '{pool_name}' with "
+            f"minimum-priority queue '{min_queue.name}' "
+            f"(priority={min_queue.priority})"
+        )
 
     async def create_deployments(self, deployment_configs):
         """Create deployment by prefect client.
@@ -774,6 +816,152 @@ class TaskFlowManager:
         # sort by work_pool name for stable output
         results.sort(key=lambda item: item["work_pool"])
         return results
+
+    def get_worker(self, worker_name):
+        """Get a Prefect worker by name.
+
+        Args:
+            worker_name: worker name
+
+        Returns:
+            worker information dict, or None if the worker does not exist
+        """
+        for worker in self.list_workers():
+            if worker.get("worker_name") == worker_name:
+                return worker
+        return None
+
+    @staticmethod
+    def _get_prefect_status_value(status):
+        """Convert a Prefect status enum to a lowercase string."""
+        if status is None:
+            return None
+        status_value = status.value if hasattr(status, "value") else status
+        return str(status_value).lower()
+
+    @staticmethod
+    def _get_work_pool_type(pool_name):
+        """Get the QCOS work pool type from its name prefix."""
+        pool_type = pool_name.partition("|")[0]
+        if pool_type in Constant.WORK_POOL_TYPES:
+            return pool_type
+        return "unknown"
+
+    async def _get_work_pool_info(self, pool):
+        """Build work pool information including queue health details.
+
+        Args:
+            pool: Prefect work pool object
+
+        Returns:
+            work pool information dict
+        """
+        queues = await self._read_all_work_queues(pool.name)
+        queue_statuses = await asyncio.gather(
+            *(
+                self._client.read_work_queue_status(queue.id)
+                for queue in queues
+            ),
+            return_exceptions=True,
+        )
+
+        queue_infos = []
+        for queue, queue_status in zip(queues, queue_statuses):
+            if isinstance(queue_status, Exception):
+                logger.warning(
+                    f"Failed to read status for work queue "
+                    f"'{queue.name}' in pool '{pool.name}': {queue_status}"
+                )
+                healthy = None
+                late_runs_count = None
+            else:
+                healthy = queue_status.healthy
+                late_runs_count = queue_status.late_runs_count
+
+            queue_infos.append({
+                "queue_name": queue.name,
+                "concurrency_limit": queue.concurrency_limit,
+                "priority": queue.priority,
+                "status": self._get_prefect_status_value(queue.status),
+                "enable": not queue.is_paused,
+                "healthy": healthy,
+                "late_runs_count": late_runs_count,
+            })
+
+        queue_infos.sort(
+            key=lambda item: (item["priority"], item["queue_name"])
+        )
+        pool_status = self._get_prefect_status_value(pool.status)
+        return {
+            "work_pool_name": pool.name,
+            "work_pool_type": self._get_work_pool_type(pool.name),
+            "work_pool_infra_type": pool.type,
+            "concurrency_limit": pool.concurrency_limit,
+            "status": pool_status,
+            "healthy": (
+                pool_status == "ready" if pool_status is not None else None
+            ),
+            "enable": not pool.is_paused,
+            "queue_names": [item["queue_name"] for item in queue_infos],
+            "queues": queue_infos,
+        }
+
+    def _run_work_pool_query(self, query):
+        """Run a work pool query on the Prefect client event loop."""
+        if self.loop.is_running():
+            return asyncio.run_coroutine_threadsafe(query, self.loop).result()
+        return self.loop.run_until_complete(query)
+
+    def list_work_pools(self):
+        """List all Prefect work pools with queue details.
+
+        Returns:
+            list of work pool information dicts
+        """
+        if not self._client:
+            logger.warning("Prefect client is not initialized")
+            return []
+        return self._run_work_pool_query(self._list_work_pools())
+
+    async def _list_work_pools(self):
+        """Read all work pools using the async Prefect client."""
+        pools = await self._client.read_work_pools()
+        pool_infos = await asyncio.gather(
+            *(self._get_work_pool_info(pool) for pool in pools)
+        )
+        pool_infos.sort(key=lambda item: item["work_pool_name"])
+        return pool_infos
+
+    def get_work_pools(self, work_pool_names):
+        """Get selected Prefect work pools with queue details.
+
+        Args:
+            work_pool_names: work pool names
+
+        Returns:
+            list of work pool information dicts
+
+        Raises:
+            ObjectNotFound: if any requested work pool does not exist
+        """
+        if not self._client:
+            logger.warning("Prefect client is not initialized")
+            return []
+        if not work_pool_names:
+            return []
+        return self._run_work_pool_query(self._get_work_pools(work_pool_names))
+
+    async def _get_work_pools(self, work_pool_names):
+        """Read selected work pools using the async Prefect client."""
+        pools = await asyncio.gather(
+            *(
+                self._client.read_work_pool(work_pool_name)
+                for work_pool_name in work_pool_names
+            )
+        )
+        return await asyncio.gather(
+            *(self._get_work_pool_info(pool) for pool in pools)
+        )
 
     @staticmethod
     def _worker_name_to_proctitle(worker_name):
@@ -1190,13 +1378,16 @@ class TaskFlowManager:
                     parameters=args,
                 )
 
-    async def _read_all_work_queues(self):
+    async def _read_all_work_queues(self, work_pool_name=None):
         """Fetch all work queues with pagination.
 
         Prefect read_work_queues limits limit to 200 and is bounded by
         PREFECT_API_DEFAULT_LIMIT. This helper loops over offset/page_size
         to fetch all work queues so the existence check in create_queues
         does not miss entries beyond the first page.
+
+        Args:
+            work_pool_name: optional work pool name to narrow results
 
         Returns:
             list of work queue objects
@@ -1205,9 +1396,10 @@ class TaskFlowManager:
         offset = 0
         page_size = 200
         while True:
-            page = await self._client.read_work_queues(
-                limit=page_size, offset=offset
-            )
+            query = {"limit": page_size, "offset": offset}
+            if work_pool_name is not None:
+                query["work_pool_name"] = work_pool_name
+            page = await self._client.read_work_queues(**query)
             all_queues.extend(page)
             if len(page) < page_size:
                 break

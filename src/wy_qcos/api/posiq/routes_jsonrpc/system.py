@@ -21,21 +21,13 @@ import os
 import tracemalloc
 
 import psutil
-from fastapi import Depends, Request
+from fastapi import Depends
 
 from wy_qcos.api import schemas
-from wy_qcos.api.posiq.routes_jsonrpc import errors as jsonrpc_errors
 from wy_qcos.api.posiq.routes_jsonrpc.routes import system_api_v1
 from wy_qcos.common.config import Config
 from wy_qcos.common.constant import Constant
 from wy_qcos.common.library import Library
-from wy_qcos.common.pagination import (
-    apply_memory_filters,
-    apply_memory_search,
-    apply_memory_sort,
-    paginate_list,
-    parse_query,
-)
 from wy_qcos.db.utils.db_utils import get_repository
 from wy_qcos.db.repositories.job import JobRepository
 from .dependencies.authentication import auth
@@ -289,106 +281,4 @@ def trace_mem(
         }
 
     response_info = schemas.TraceMemResponse.model_validate(_response_info)
-    return response_info
-
-
-@system_api_v1.method(
-    tags=[module_name.lower()],
-    openapi_extra={"allowed_roles": [Constant.ROLE_ADMIN]},
-    errors=[jsonrpc_errors.BadRequestError],
-)
-def list_workers(
-    request: Request,
-    body: schemas.ListWorkersRequest | None = None,
-    query: dict | None = None,
-    auth_data: dict | None = Depends(auth),
-) -> schemas.ListWorkersResponse | schemas.PaginatedResponse:
-    """List all prefect workers with name and status.
-
-    Args:
-        body(schemas.ListWorkersRequest): list workers request
-        query: dict containing optional filters, pagination, and sort
-        request: fastapi request
-        auth_data: auth data
-
-    Returns:
-        list workers response, or PaginatedResponse when pagination
-        is provided
-    """
-    func_name = "list_workers"
-    logger.info(f"Call {func_name}: body={body}, query={query}")
-
-    # Extract filters/pagination/sort/search from query dict
-    filters, pagination, sort, search = parse_query(query)
-
-    task_manager = getattr(request.app.state, "_task_manager", None)
-    if not task_manager:
-        err = jsonrpc_errors.BadRequestError(
-            data={"details": "task manager is not initialized"}
-        )
-        err.MESSAGE = f"[{module_name}] Failed to {func_name}"
-        raise err
-
-    workers = task_manager.list_workers()
-    if filters:
-        workers = apply_memory_filters(workers, filters)
-    if search:
-        workers = apply_memory_search(
-            workers, search, ["worker_name", "work_pool", "device_name"]
-        )
-    if sort:
-        workers = apply_memory_sort(workers, sort)
-    if pagination:
-        return paginate_list(workers, pagination.page, pagination.page_size)
-    response_info = schemas.ListWorkersResponse.model_validate({
-        "workers": workers
-    })
-    return response_info
-
-
-@system_api_v1.method(
-    tags=[module_name.lower()],
-    openapi_extra={"allowed_roles": [Constant.ROLE_ADMIN]},
-    errors=[jsonrpc_errors.BadRequestError, jsonrpc_errors.NotFoundError],
-)
-def restart_worker(
-    request: Request,
-    body: schemas.RestartWorkerRequest,
-    auth_data: dict | None = Depends(auth),
-) -> schemas.RestartWorkerResponse:
-    """Restart a single prefect worker by worker name.
-
-    Args:
-        body(schemas.RestartWorkerRequest): restart worker request
-        request: fastapi request
-        auth_data: auth data
-
-    Returns:
-        restart worker response
-    """
-    func_name = "restart_worker"
-    logger.info(f"Call {func_name}: {body}")
-
-    worker_name = body.worker_name
-    if not worker_name:
-        err = jsonrpc_errors.BadRequestError(
-            data={"details": "worker_name must not be empty"}
-        )
-        err.MESSAGE = f"[{module_name}] Failed to {func_name}"
-        raise err
-
-    task_manager = getattr(request.app.state, "_task_manager", None)
-    if not task_manager:
-        err = jsonrpc_errors.BadRequestError(
-            data={"details": "task manager is not initialized"}
-        )
-        err.MESSAGE = f"[{module_name}] Failed to {func_name}"
-        raise err
-
-    success, message = task_manager.restart_worker(worker_name)
-    response_info = schemas.RestartWorkerResponse.model_validate({
-        "success": success,
-        "message": message,
-        "worker_name": worker_name,
-    })
     return response_info

@@ -100,6 +100,49 @@ class TestTaskFlowManager(unittest.TestCase):
         results = asyncio.run(self.task_manager.create_queues(["queue"]))
         assert results is None
 
+    def test_create_queues_replaces_default_with_min_priority(self):
+        """Reuse default with the minimum-priority queue configuration."""
+        mock_client = AsyncMock()
+        default_queue = Mock()
+        default_queue.id = "default-id"
+        default_queue.name = "default"
+        default_queue.priority = 1
+        default_queue.concurrency_limit = None
+        default_queue.is_paused = False
+
+        min_queue = Mock()
+        min_queue.id = "min-id"
+        min_queue.name = "queue_1"
+        min_queue.priority = 1
+        min_queue.concurrency_limit = 5
+        min_queue.is_paused = True
+
+        other_queue = Mock()
+        other_queue.id = "other-id"
+        other_queue.name = "queue_2"
+        other_queue.priority = 2
+        other_queue.concurrency_limit = 10
+        other_queue.is_paused = False
+
+        mock_client.read_work_queues.side_effect = [
+            [],
+            [default_queue, other_queue, min_queue],
+        ]
+        self.task_manager._client = mock_client
+
+        asyncio.run(self.task_manager.create_queues(["queue"]))
+
+        mock_client.delete_work_queue_by_id.assert_awaited_once_with(
+            min_queue.id
+        )
+        mock_client.update_work_queue.assert_awaited_once_with(
+            default_queue.id,
+            name=min_queue.name,
+            priority=min_queue.priority,
+            concurrency_limit=min_queue.concurrency_limit,
+            is_paused=min_queue.is_paused,
+        )
+
     @patch("wy_qcos.task_manager.task_manager.job_flow")
     def test_create_deployments(self, mock_job_flow):
         mock_client = AsyncMock()
@@ -1250,7 +1293,7 @@ class TestTaskFlowManager(unittest.TestCase):
         mock_create_pools.assert_any_call(pool_names=["mgr|test_device"])
         # Verify create_queues called
         mock_create_queues.assert_called_once_with(
-            queue_names=["dev|test_device"]
+            pool_names=["dev|test_device"]
         )
         # Verify delete_task_flow_by_name called
         mock_delete_flow.assert_called_once_with("device-monitor-flow")
@@ -1467,7 +1510,7 @@ class TestTaskFlowManager(unittest.TestCase):
         mock_create_pools.assert_any_call(pool_names=["vdev|wirecut"])
         self.assertEqual(mock_create_pools.call_count, 2)
         mock_create_queues.assert_called_once_with(
-            queue_names=["dev|test_device"]
+            pool_names=["dev|test_device"]
         )
         mock_gen_deploy.assert_called_once()
         mock_create_deploy.assert_called_once()
@@ -1614,7 +1657,7 @@ class TestTaskFlowManager(unittest.TestCase):
         mock_create_pools.assert_any_call(pool_names=["mgr|device_a"])
 
         mock_create_queues.assert_called_once_with(
-            queue_names=[
+            pool_names=[
                 "dev|device_a",
                 "dev|device_b",
                 "dev|device_c",
