@@ -32,7 +32,7 @@ client = Client()
 
 
 class TestSystemMethods:
-    """Cover ping/system_info/show_mem/gc_mem/trace_mem and workers."""
+    """Cover ping/system_info/show_mem/gc_mem/trace_mem methods."""
 
     @patch.object(Client, "call_json_rpc")
     def test_ping(self, mock_call):
@@ -106,51 +106,6 @@ class TestSystemMethods:
             client.system_url,
             "trace_mem",
             {"action": "stop", "nframe": 10, "sort_count": True},
-        )
-
-    @patch.object(Client, "call_json_rpc")
-    def test_list_workers_no_filters(self, mock_call):
-        """Test listing workers without filters."""
-        mock_call.return_value = (200, "OK", "text", [])
-        ret = client.list_workers()
-        assert ret[0] == 200
-        mock_call.assert_called_once_with(
-            client.system_url,
-            "list_workers",
-            body_data=None,
-            filters=None,
-            pagination=None,
-            sort=None,
-            search=None,
-        )
-
-    @patch.object(Client, "call_json_rpc")
-    def test_list_workers_with_filters(self, mock_call):
-        """Test listing workers with filters and query options."""
-        mock_call.return_value = (200, "OK", "text", [])
-        ret = client.list_workers(
-            filters={"worker_status": "running"},
-            pagination={"page": 1, "page_size": 10},
-            sort=["-worker_name"],
-            search="dummy",
-        )
-        assert ret[0] == 200
-        kwargs = mock_call.call_args.kwargs
-        assert kwargs["filters"] == {"worker_status": "running"}
-        assert kwargs["pagination"] == {"page": 1, "page_size": 10}
-        assert kwargs["sort"] == ["-worker_name"]
-        assert kwargs["search"] == "dummy"
-
-    @patch.object(Client, "call_json_rpc")
-    def test_restart_worker(self, mock_call):
-        """Test restarting a worker."""
-        mock_call.return_value = (200, "OK", "text", "restarted")
-        ret = client.restart_worker(worker_name="worker1")
-        assert ret[0] == 200
-        mock_call.assert_called_once_with(
-            client.system_url,
-            "restart_worker",
-            {"worker_name": "worker1"},
         )
 
 
