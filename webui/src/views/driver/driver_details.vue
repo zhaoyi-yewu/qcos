@@ -14,46 +14,60 @@
 -->
 
 <template>
-  <div v-if="loaded" class="driver-detail-container">
+  <div v-loading="loading" class="driver-detail-container">
     <div class="header">
       <h2>驱动详情</h2>
     </div>
-    <div class="detail-container">
-      <el-card class="driver-card">
-        <div class="driver-header">
-          <h2>{{ driverDetails.name || '未命名' }} ({{ driverDetails.alias_name || '无别名' }})</h2>
-        </div>
 
-        <div class="two-column-layout">
-          <div class="left-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in leftItems"
-                :key="'left-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-          <div class="right-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in rightItems"
-                :key="'right-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-        </div>
-      </el-card>
-    </div>
+    <el-card class="detail-card">
+      <div class="detail-header">
+        <h2>
+          {{ driverDetails.name || '未命名驱动' }}
+          ({{ driverDetails.alias_name || '无别名' }})
+        </h2>
+      </div>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="驱动名称">
+          {{ driverDetails.name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="别名">
+          {{ driverDetails.alias_name || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="驱动版本">
+          {{ driverDetails.version || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="技术路线">
+          {{ getTechTypeDisplay() }}
+        </el-descriptions-item>
+        <el-descriptions-item label="量子比特数">
+          {{ driverDetails.max_qubits ?? '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="结果获取模式">
+          {{ getResultsFetchMode(driverDetails.results_fetch_mode) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="默认转译器">
+          {{ getDefaultTranspiler() }}
+        </el-descriptions-item>
+        <el-descriptions-item label="转译器开关">
+          {{ getEnable(driverDetails.enable_transpiler) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="线路聚合开关">
+          {{ getEnable(driverDetails.enable_circuit_aggregation) }}
+        </el-descriptions-item>
+        <el-descriptions-item label="支持的代码类型">
+          {{ driverDetails.supported_code_types || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="支持的转译器" :span="2">
+          {{ driverDetails.supported_transpilers || '无' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="支持的基础量子门" :span="2">
+          {{ driverDetails.supported_basis_gates || '无' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="驱动描述" :span="2">
+          {{ driverDetails.description || '未填写' }}
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-card>
   </div>
 </template>
 
@@ -70,7 +84,7 @@ export default {
   name: 'DriverDetails',
   data() {
     return {
-      loaded: false,
+      loading: false,
       versionData: {
         version: '',
         api_version: '',
@@ -81,6 +95,7 @@ export default {
       driverName: this.$route.params.driverName,
       driverDetails: {
         name: '',
+        alias_name: '',
         version: '',
         description: '',
         tech_type: '',
@@ -92,29 +107,32 @@ export default {
         supported_code_types: '',
         supported_basis_gates: '',
         results_fetch_mode: ''
-      },
-      leftItems: [],
-      rightItems: []
+      }
     }
   },
   watch: {
     '$route.params.driverName'(newVal) {
       if (newVal !== this.driverName) {
         this.driverName = newVal
-        this.fetchDriverDetails()
+        this.queryData()
       }
     }
   },
   created() {
     this.queryData()
   },
-
   methods: {
+    getEnable,
+    getResultsFetchMode,
+
     async queryData() {
-      await this.fetchVersion()
-      await this.fetchDriverDetails()
-      this.formatDriverItems()
-      this.loaded = true
+      this.loading = true
+      try {
+        await this.fetchVersion()
+        await this.fetchDriverDetails()
+      } finally {
+        this.loading = false
+      }
     },
 
     async fetchVersion() {
@@ -132,11 +150,10 @@ export default {
     },
 
     async fetchDriverDetails() {
-      // 调用API获取驱动详情
       try {
         const response = await getDriver(this.driverName)
         if (!response.error) {
-          this.driverDetails = response.result
+          this.driverDetails = response.result || {}
         } else {
           this.$message.error(`获取驱动详情失败：${response.message || '未知错误'}`)
         }
@@ -146,40 +163,18 @@ export default {
       }
     },
 
-    formatDriverItems() {
-      // 左列信息
-      this.leftItems = [
-        { label: '驱动名称', value: this.driverDetails.name, color: '#409EFF' },
-        { label: '驱动版本', value: this.driverDetails.version, color: '#409EFF' },
-        { label: '技术路线', value: getTechTypeName(this.versionData, this.driverDetails.tech_type), color: '#409EFF' },
-        { label: '量子比特数', value: this.driverDetails.max_qubits, color: '#409EFF' },
-        { label: '支持的代码类型', value: this.driverDetails.supported_code_types, color: '#409EFF' },
-        {
-          label: '驱动描述',
-          value: this.driverDetails.description || '未填写',
-          color: '#409EFF'
-        }
-      ]
+    getTechTypeDisplay() {
+      return getTechTypeName(this.versionData, this.driverDetails.tech_type)
+    },
 
-      // 右列信息
-      let transpiler = '-'
-      if (this.driverDetails.transpiler) {
-        const caps = this.versionData && this.versionData.capabilities
-        const transpilers = caps && caps.transpilers
-        if (transpilers && transpilers[this.driverDetails.transpiler]) {
-          transpiler = transpilers[this.driverDetails.transpiler].alias_name || this.driverDetails.transpiler
-        } else {
-          transpiler = this.driverDetails.transpiler
-        }
+    getDefaultTranspiler() {
+      if (!this.driverDetails.transpiler) {
+        return '-'
       }
-      this.rightItems = [
-        { label: '默认转译器', value: transpiler, color: '#67C23A' },
-        { label: '转译器开关', value: getEnable(this.driverDetails.enable_transpiler), color: '#67C23A' },
-        { label: '支持的转译器', value: this.driverDetails.supported_transpilers || '无', color: '#67C23A' },
-        { label: '线路聚合开关', value: getEnable(this.driverDetails.enable_circuit_aggregation), color: '#67C23A' },
-        { label: '支持的基础量子门', value: this.driverDetails.supported_basis_gates || '无', color: '#67C23A' },
-        { label: '结果获取模式', value: getResultsFetchMode(this.driverDetails.results_fetch_mode), color: '#67C23A' }
-      ]
+      const capabilities = this.versionData?.capabilities || {}
+      const transpilers = capabilities.transpilers || {}
+      const transpiler = transpilers[this.driverDetails.transpiler]
+      return transpiler?.alias_name || this.driverDetails.transpiler
     }
   }
 }
@@ -187,85 +182,32 @@ export default {
 
 <style scoped>
 .driver-detail-container {
-  padding: 10px;
+  padding: 20px;
 }
 
-.header { margin: 0; }
-
-.detail-container {
-  background: var(--el-bg-color);
-}
-
-.driver-card {
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.driver-header {
+.header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid #f0f0f0;
+  margin-bottom: 16px;
 }
 
-.status-tag {
-  font-size: 14px;
-  font-weight: bold;
+.detail-card {
+  margin-bottom: 20px;
 }
 
-.two-column-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 0 20px 20px;
+.detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
 }
 
-.timeline-item {
-  padding: 10px 0;
-}
-
-.timeline-label {
-  font-weight: bold;
-  margin-bottom: 5px;
-  color: var(--el-text-color-primary);
-}
-
-.timeline-content {
-  white-space: pre-wrap;
-  color: var(--el-text-color-regular);
-  word-break: break-all;
-}
-
-.driver-content h3 {
-  margin-bottom: 15px;
-  font-size: 16px;
-}
-
-:deep(.driver-content pre ) {
-  background-color: var(--el-fill-color-light);
-  padding: 15px;
-  border-radius: 5px;
-  font-family: 'Courier New', Courier, monospace;
-  color: #666a71;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-}
-
-:deep(.scrollable-content ) {
-  width: 100%;
-  max-height: 600px;
-  overflow: auto;
-  background-color: var(--el-fill-color-light);
-  padding: 15px;
-  border-radius: 5px;
-  font-family: 'Courier New', Courier, monospace;
-  color: #65676a;
-  white-space: pre-wrap;
-}
-:deep(pre ) {
-  margin: 0;
-  white-space: pre-wrap;
+@media (max-width: 768px) {
+  .header,
+  .detail-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
 }
 </style>

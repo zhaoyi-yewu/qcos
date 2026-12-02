@@ -18,120 +18,99 @@
     <div class="header">
       <h2>作业详情</h2>
     </div>
-    <div class="detail-container">
-      <el-card class="job-card">
-        <div class="job-header">
-          <h2>{{ taskDetail.job_name || '未命名' }}</h2>
-          <el-tag
-            :type="getJobStatusTag(taskDetail.job_status)"
-            class="status-tag"
-          >
-            {{ getJobStatus(taskDetail.job_status) }}
-          </el-tag>
-        </div>
 
-        <div class="two-column-layout">
-          <div class="left-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in leftItems"
-                :key="'left-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-              <el-timeline-item color="#409EFF" class="timeline-item">
-                <div class="timeline-label">
-                  作业内容 (代码类型: {{ taskDetail.code_type }})
-                </div>
-                <template
-                  v-for="(item, index) in sourceCodeList"
-                  :key="'source-' + index"
-                >
-                  <el-card class="source-code-card" shadow="hover">
-                    <template #header>
-                      <div class="card-collapse-header" @click="toggleSource(index)">
-                        <span class="source-code-card-header">{{ item.name }}</span>
-                        <el-icon class="collapse-icon">
-                          <ArrowDown v-if="isSourceCollapsed(index)" />
-                          <ArrowUp v-else />
-                        </el-icon>
-                      </div>
-                    </template>
-                    <div v-show="!isSourceCollapsed(index)" class="source-code-body">
-                      <!-- Read-only Monaco viewer, the same MonacoEditor
-                           component used by qasm.vue / qubo.vue. Monaco renders
-                           tokenized code itself, so this page uses no v-html. -->
-                      <monaco-editor
-                        :value="item.code"
-                        :language="item.language"
-                        :theme="item.language === 'json' ? 'vs' : 'qasm-light'"
-                        :options="sourceEditorOptions"
-                        :model-path="'job-' + jobId + '-source-' + index"
-                        :show-status-bar="false"
-                      />
-                    </div>
-                  </el-card>
-                  <br>
-                </template>
-              </el-timeline-item>
-            </el-timeline>
+    <el-card class="detail-card">
+      <div class="detail-header">
+        <h2>{{ taskDetail.job_name || '未命名' }}</h2>
+        <el-tag
+          :type="getJobStatusTag(taskDetail.job_status)"
+          class="status-tag"
+        >
+          {{ getJobStatus(taskDetail.job_status) }}
+        </el-tag>
+      </div>
+      <el-descriptions :column="2" border>
+        <el-descriptions-item
+          v-for="item in [...leftItems, ...rightItems]"
+          :key="item.label"
+          :label="item.label"
+        >
+          <pre class="detail-pre">{{ item.value }}</pre>
+        </el-descriptions-item>
+      </el-descriptions>
+    </el-card>
+
+    <el-card class="source-section-card">
+      <template #header>
+        <span>作业内容 (代码类型: {{ taskDetail.code_type }})</span>
+      </template>
+      <template
+        v-for="(item, index) in sourceCodeList"
+        :key="'source-' + index"
+      >
+        <el-card class="source-code-card" shadow="hover">
+          <template #header>
+            <div class="card-collapse-header" @click="toggleSource(index)">
+              <span class="source-code-card-header">{{ item.name }}</span>
+              <el-icon class="collapse-icon">
+                <ArrowDown v-if="isSourceCollapsed(index)" />
+                <ArrowUp v-else />
+              </el-icon>
+            </div>
+          </template>
+          <div v-show="!isSourceCollapsed(index)" class="source-code-body">
+            <!-- Read-only Monaco viewer, the same MonacoEditor
+                 component used by qasm.vue / qubo.vue. Monaco renders
+                 tokenized code itself, so this page uses no v-html. -->
+            <monaco-editor
+              :value="item.code"
+              :language="item.language"
+              :theme="item.language === 'json' ? 'vs' : 'qasm-light'"
+              :options="sourceEditorOptions"
+              :model-path="'job-' + jobId + '-source-' + index"
+              :show-status-bar="false"
+            />
           </div>
-          <div class="right-column">
-            <el-timeline>
-              <el-timeline-item
-                v-for="(item, index) in rightItems"
-                :key="'right-' + index"
-                :color="item.color"
-                class="timeline-item"
-              >
-                <div class="timeline-label">{{ item.label }}</div>
-                <div class="timeline-content">{{ item.value }}</div>
-              </el-timeline-item>
-              <el-timeline-item
-                color="#67C23A"
-              >
-                <div class="timeline-label">作业结果</div>
-                <template
-                  v-for="(item, index) in getJobResultsContent(taskDetail.results, taskDetail.code_type)"
-                  :key="'results-' + index"
-                >
-                  <el-card class="result-card" shadow="hover">
-                    <template #header>
-                      <div class="card-collapse-header" @click="toggleResult(index)">
-                        <span class="source-code-card-header">结果[{{ index }}]</span>
-                        <el-icon class="collapse-icon">
-                          <ArrowDown v-if="isResultCollapsed(index)" />
-                          <ArrowUp v-else />
-                        </el-icon>
-                      </div>
-                    </template>
-                    <div v-show="!isResultCollapsed(index)" class="result-body">
-                      <template v-if="'error' in item">
-                        错误码: {{ item['error']['code'] }}
-                        <br>
-                        错误信息: {{ item['error']['message'] }}
-                      </template>
-                      <template v-else>
-                        量子比特数: {{ item['num_qubits'] || 'N/A' }} <br>
-                        性能分析(profiling): <br>
-                        <pre>{{ item['profiling'] }}</pre>
-                        <br>
-                        结果: <br>
-                        <pre>{{ item['result'] }}</pre>
-                      </template>
-                    </div>
-                  </el-card>
-                  <br>
-                </template>
-              </el-timeline-item>
-            </el-timeline>
+        </el-card>
+      </template>
+    </el-card>
+
+    <el-card class="result-section-card">
+      <template #header>
+        <span>作业结果</span>
+      </template>
+      <template
+        v-for="(item, index) in getJobResultsContent(taskDetail.results, taskDetail.code_type)"
+        :key="'results-' + index"
+      >
+        <el-card class="result-card" shadow="hover">
+          <template #header>
+            <div class="card-collapse-header" @click="toggleResult(index)">
+              <span class="source-code-card-header">结果[{{ index }}]</span>
+              <el-icon class="collapse-icon">
+                <ArrowDown v-if="isResultCollapsed(index)" />
+                <ArrowUp v-else />
+              </el-icon>
+            </div>
+          </template>
+          <div v-show="!isResultCollapsed(index)" class="result-body">
+            <template v-if="'error' in item">
+              错误码: {{ item['error']['code'] }}
+              <br>
+              错误信息: {{ item['error']['message'] }}
+            </template>
+            <template v-else>
+              量子比特数: {{ item['num_qubits'] || 'N/A' }} <br>
+              性能分析(profiling): <br>
+              <pre>{{ item['profiling'] }}</pre>
+              <br>
+              结果: <br>
+              <pre>{{ item['result'] }}</pre>
+            </template>
           </div>
-        </div>
-      </el-card>
-    </div>
+        </el-card>
+      </template>
+    </el-card>
   </div>
 </template>
 
@@ -260,7 +239,7 @@ export default {
     getJobResultsContent,
 
     fetchTaskDetails() {
-      // 调用API获取任务详情
+      // Fetch task details from the API
       queryJobDetails(this.jobId)
         .then(response => {
           if (!response.error) {
@@ -274,7 +253,7 @@ export default {
         })
     },
     formatTaskItems() {
-      // 左列信息
+      // Primary job details
       this.leftItems = [
         { label: '作业ID', value: this.taskDetail.job_id, color: '#409EFF' },
         {
@@ -342,7 +321,7 @@ export default {
         }
       ]
 
-      // 右列信息
+      // Runtime job details
       this.rightItems = [
         {
           label: '作业状态',
@@ -413,27 +392,27 @@ export default {
 
 <style scoped>
 .job-detail-container {
-  padding: 10px;
+  padding: 20px;
 }
 
-.header { margin: 0; }
-
-.detail-container {
-  background: var(--el-bg-color);
-}
-
-.job-card {
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.job-header {
+.header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px;
-  border-bottom: 1px solid #f0f0f0;
+  margin-bottom: 16px;
+}
+
+.detail-card,
+.source-section-card,
+.result-section-card {
+  margin-bottom: 20px;
+}
+
+.detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
 }
 
 .status-tag {
@@ -441,58 +420,12 @@ export default {
   font-weight: bold;
 }
 
-.two-column-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
-  padding: 0 20px 20px;
-}
-
-.timeline-item {
-  padding: 10px 0;
-}
-
-.timeline-label {
-  font-weight: bold;
-  margin-bottom: 5px;
-  color: var(--el-text-color-primary);
-}
-
-.timeline-content {
-  white-space: pre-wrap;
-  color: var(--el-text-color-regular);
-  word-break: break-all;
-}
-
-.job-content h3 {
-  margin-bottom: 15px;
-  font-size: 16px;
-}
-
-:deep(.job-content pre ) {
-  background-color: var(--el-fill-color-light);
-  padding: 15px;
-  border-radius: 5px;
-  font-family: 'Courier New', Courier, monospace;
-  color: #666a71;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-}
-
-:deep(.scrollable-content ) {
-  width: 100%;
-  max-height: 600px;
-  overflow: auto;
-  background-color: var(--el-fill-color-light);
-  padding: 15px;
-  border-radius: 5px;
-  font-family: 'Courier New', Courier, monospace;
-  color: #65676a;
-  white-space: pre-wrap;
-}
-:deep(pre ) {
+.detail-pre {
   margin: 0;
   white-space: pre-wrap;
+  word-break: break-all;
+  font-family: inherit;
+  color: var(--el-text-color-regular);
 }
 
 :deep(.el-tag--red ) {
@@ -533,7 +466,10 @@ export default {
 
 /* source code card */
 .source-code-card {
-  margin-bottom: 8px;
+  margin-bottom: 20px;
+}
+.source-code-card:last-child {
+  margin-bottom: 0;
 }
 .card-collapse-header {
   display: flex;
@@ -567,7 +503,10 @@ export default {
 
 /* result card */
 .result-card {
-  margin-bottom: 8px;
+  margin-bottom: 20px;
+}
+.result-card:last-child {
+  margin-bottom: 0;
 }
 :deep(.result-card .el-card__header) {
   padding: 8px 15px;
@@ -575,5 +514,17 @@ export default {
 .result-body {
   padding: 12px 15px;
 }
+.result-body pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
 
+@media (max-width: 768px) {
+  .header,
+  .detail-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
+}
 </style>
