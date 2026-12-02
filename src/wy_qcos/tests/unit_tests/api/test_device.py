@@ -112,6 +112,7 @@ class TestDevice:
 
         response_info = get_device(mock_client, None)
         assert response_info.status == Device.DEVICE_STATUS_ONLINE
+        assert response_info.vendor_name == "QCOS"
         assert response_info.details["double_qubit_prop"] is None
         assert response_info.details["topo_configs"] is None
         assert response_info.details["single_qubit_prop"] is not None
