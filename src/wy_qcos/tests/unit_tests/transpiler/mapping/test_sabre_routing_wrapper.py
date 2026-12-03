@@ -24,6 +24,7 @@ from wy_qcos.transpiler.common.errors import MappingException
 from wy_qcos.transpiler.cmss.mapping.routing.sabre_routing_wrapper import (
     SABRERouting,
 )
+from wy_qcos.common.cmss.measure import Measure
 
 
 class TestSABRERoutingWrapper:
@@ -84,16 +85,14 @@ class TestSABRERoutingWrapper:
     @patch(
         "wy_qcos.transpiler.cmss.mapping.routing.sabre_routing_wrapper.SABRE"
     )
-    def test_execute_routing_updates_measure_ops(self, mock_sabre):
-        """Test updating measurement targets after routing."""
+    def test_execute_routing_passes_measure_ops_to_sabre(self, mock_sabre):
         routing = SABRERouting()
         ag = nx.Graph()
         ag.add_edges_from([(0, 1), (1, 2)])
         dg = Mock()
         dg.to_ir.return_value = ["g1", "g2"]
 
-        measure_op = Mock()
-        measure_op.targets = [0, 1]
+        measure_op = Measure([0, 1])
 
         sabre_instance = Mock()
         sabre_instance.phy_exe_gates = ["mapped"]
@@ -109,9 +108,11 @@ class TestSABRERoutingWrapper:
             dg=dg,
         )
 
-        sabre_instance.execute.assert_called_once()
-        assert mapped_ir[-1] is measure_op
-        assert measure_op.targets == [2, 1]
+        execute_args = sabre_instance.execute.call_args[0][0]
+        assert execute_args[-1] is not measure_op
+        assert execute_args[-1].targets == [0, 1]
+        assert mapped_ir == ["mapped"]
+        assert measure_op.targets == [0, 1]
         assert mapping == {0: 2, 1: 1}
 
     @patch(

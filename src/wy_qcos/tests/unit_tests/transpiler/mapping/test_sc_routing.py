@@ -111,6 +111,7 @@ class TestMCTSRouting:
         mapped_ir, final_layout = result
         assert isinstance(mapped_ir, list)
         assert isinstance(final_layout, dict)
+        mock_dg.to_ir.assert_called_once_with(decompose_swap=False)
 
     def test_execute_routing_with_swaps(self):
         """Test execute_routing with swaps."""
