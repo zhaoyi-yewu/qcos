@@ -248,6 +248,62 @@ class TestTranspilerCmss:
         )
         assert len(basis_gate_list) == 2
 
+    def test_enable_transpiler_defaults_to_true(self):
+        """enable_transpiler 默认开启, 并暴露在 options/schema/metadata 中."""
+        transpiler = TranspilerCmss()
+        assert transpiler.transpiler_options["enable_transpiler"] is True
+        schema_keys = {
+            getattr(key, "schema", key)
+            for key in transpiler.transpiler_options_schema
+        }
+        assert "enable_transpiler" in schema_keys
+        metadata = transpiler.get_transpiler_options_metadata()
+        assert "enable_transpiler" in metadata
+
+    def test_transpile_skips_core_logic_when_transpiler_disabled(self):
+        """enable_transpiler=False 时跳过核心逻辑并透传 parse 结果."""
+        transpiler = TranspilerCmss(enable_transpiler=False)
+        parse_result = transpiler.parse({"000": self.simple_data})
+        basis_gate_list, mapping_dict, final_layout_dict = (
+            transpiler.transpile(parse_result, [])
+        )
+        parse_ops = list(parse_result.values())[0][1]
+        assert basis_gate_list == parse_ops
+        assert mapping_dict is None
+        assert final_layout_dict is None
+
+    def test_transpile_skips_core_logic_via_update_transpiler_options(self):
+        """运行时通过 update_transpiler_options 关闭转译器同样生效."""
+        transpiler = TranspilerCmss()
+        transpiler.update_transpiler_options({"enable_transpiler": False})
+        parse_result = transpiler.parse({"000": self.simple_data})
+        basis_gate_list, mapping_dict, final_layout_dict = (
+            transpiler.transpile(parse_result, [])
+        )
+        assert basis_gate_list == list(parse_result.values())[0][1]
+        assert mapping_dict is None
+        assert final_layout_dict is None
+
+    def test_transpile_skip_keeps_multi_circuit_order(self):
+        """关闭转译器时多电路解析结果按原始顺序拼接透传."""
+        transpiler = TranspilerCmss(enable_transpiler=False)
+        src_code_info = {
+            "000": self.simple_data,
+            "111": self.simple_data,
+        }
+        parse_result = transpiler.parse(src_code_info)
+        basis_gate_list, mapping_dict, final_layout_dict = (
+            transpiler.transpile(parse_result, [])
+        )
+        expected_ops = [
+            operation
+            for _, value in parse_result.items()
+            for operation in value[1]
+        ]
+        assert basis_gate_list == expected_ops
+        assert mapping_dict is None
+        assert final_layout_dict is None
+
     @patch(
         "wy_qcos.transpiler.cmss.transpiler_cmss."
         "MappingFactory.get_mapper_by_type"

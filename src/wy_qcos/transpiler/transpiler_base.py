@@ -27,7 +27,10 @@ class TranspilerBase:
     """
 
     # Display-only common options; concrete validation stays in subclasses.
-    base_transpiler_options_schema = {Optional("optimization_level"): int}
+    base_transpiler_options_schema = {
+        Optional("optimization_level"): int,
+        Optional("enable_transpiler"): bool,
+    }
 
     def __init__(self):
         # name

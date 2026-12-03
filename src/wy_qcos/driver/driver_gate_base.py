@@ -54,6 +54,10 @@ class DriverGateBase(DriverBase):
                 ),
                 int,
             ),
+            "enable_transpiler": (
+                Optional("enable_transpiler", default=True),
+                bool,
+            ),
             "enable_na_move": (
                 Optional("enable_na_move", default=False),
                 bool,

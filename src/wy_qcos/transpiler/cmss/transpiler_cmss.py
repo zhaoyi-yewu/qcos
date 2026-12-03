@@ -68,6 +68,7 @@ class TranspilerCmss(TranspilerBase):
     def __init__(
         self,
         optimization_level: int = Constant.DEFAULT_OPTIMIZATION_LEVEL,
+        enable_transpiler: bool = True,
         enable_na_move: bool = False,
         na_mapping_type: str = "default",
         enable_mapping: bool = True,
@@ -98,6 +99,7 @@ class TranspilerCmss(TranspilerBase):
         self.transpiler_options = {
             # default optimization level
             "optimization_level": optimization_level,
+            "enable_transpiler": enable_transpiler,
             "enable_na_move": enable_na_move,
             "na_mapping_type": na_mapping_type,
             "enable_mapping": enable_mapping,
@@ -107,6 +109,7 @@ class TranspilerCmss(TranspilerBase):
         # transpiler_options schema used in submit-job from user
         self.transpiler_options_schema = {
             Optional("optimization_level"): int,
+            Optional("enable_transpiler"): bool,
             Optional("enable_na_move"): bool,
             Optional("na_mapping_type"): str,
             Optional("enable_mapping"): bool,
@@ -120,6 +123,13 @@ class TranspilerCmss(TranspilerBase):
                     "级别越高优化开销越大。"
                 ),
                 "field_constraints": {"runtime": {"minimum": 0, "maximum": 3}},
+            },
+            "enable_transpiler": {
+                "alias_name": "启用转译器",
+                "description": (
+                    "是否执行转译核心流程；设为 False 时跳过优化、映射与"
+                    "门分解，直接透传解析结果且不产生映射信息。"
+                ),
             },
             "enable_na_move": {
                 "alias_name": "启用中性原子移动",
@@ -338,6 +348,21 @@ class TranspilerCmss(TranspilerBase):
             mapping_dict(dict): mapping dict by cmss mapping.
             only for neutral atom now
         """
+        # when the transpiler is disabled, skip the core transpile
+        # pipeline (optimize/mapping/decompose) and pass through the
+        # parse result as the basis gate list directly.
+        enable_transpiler = self.transpiler_options.get(
+            "enable_transpiler", True
+        )
+        if not enable_transpiler:
+            basis_gate_list = [
+                operation
+                for _, value in parse_result.items()
+                for operation in value[1]
+            ]
+            logger.debug(f"final basis_gate_list: {basis_gate_list}")
+            return basis_gate_list, None, None
+
         enable_na_move = self.transpiler_options.get("enable_na_move", False)
         # support cz gate for NARoute
         if enable_na_move:
