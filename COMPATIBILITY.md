@@ -40,6 +40,7 @@
 | 北京量子院-夸父-Baihua 超导驱动 | 北京量子院 | DriverQuafuBaihua | 0.0.1 | 超导 | 156 | cmss | √ | 北京量子院-夸父-Baihua 超导驱动 |
 | 北京量子院-夸父-Dongling 超导驱动 | 北京量子院 | DriverQuafuDongling | 0.0.1 | 超导 | 84 | cmss | √ | 北京量子院-夸父-Dongling 超导驱动 |
 | 北京量子院-夸父-Hongluo 超导驱动 | 北京量子院 | DriverQuafuHongluo | 0.0.1 | 超导 | 84 | cmss | √ | 北京量子院-夸父-Hongluo 超导驱动 |
+| 北京量子院-夸父-Haituo 超导驱动 | 北京量子院 | DriverQuafuHaituo | 0.0.1 | 超导 | 84 | cmss | √ | 北京量子院-夸父-Haituo 超导驱动 |
 | 北京量子院-夸父-Ling 超导驱动 | 北京量子院 | DriverQuafuLing | 0.0.1 | 超导 | 112 | cmss | √ | 北京量子院-夸父-Ling 超导驱动 |
 | 北京量子院-夸父-Shenglian 超导驱动 | 北京量子院 | DriverQuafuShenglian | 0.0.1 | 超导 | 84 | cmss | √ | 北京量子院-夸父-Shenglian 超导驱动 |
 | 启科量子 AbaQu100 离子阱驱动 | 启科量子 | DriverQudoorAbaQu100 | 0.0.1 | 离子阱 | 20 | cmss | √ | 启科量子 AbaQu100 离子阱驱动 |

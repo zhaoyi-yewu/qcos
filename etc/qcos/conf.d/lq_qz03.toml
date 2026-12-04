@@ -53,7 +53,7 @@ monitor_log_file = "/var/log/qcos/devices/lq_qz03/monitor-lq_qz03.log"
 polling_interval = 60
 
 [lq_qz03.transpiler.qpu_configs]
-qubits = 34
+qubits = 35
 
 coupler_map.CZ0_1 = ["Q0", "Q1"]
 coupler_map.CZ0_6 = ["Q0", "Q6"]

@@ -34,4 +34,4 @@ class DriverLqQZ03(DriverLogicalQubitBase):
         self.version = "0.0.1"
         self.alias_name = "逻辑比特 QZ03 超导驱动"
         self.description = "逻辑比特 QZ03 超导驱动"
-        self.max_qubits = 34
+        self.max_qubits = 35
