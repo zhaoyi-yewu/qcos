@@ -12,7 +12,7 @@
   ``input_constrains``、``transpiler_options_schema`` 等属性
 - ``DriverGateBase(DriverBase)`` - 量子门级驱动基类，声明
   ``transpiler_options_schema`` 通用 schema（optimization_level、
-  enable_na_move、na_mapping_type、enable_mapping、
+  enable_transpiler、enable_na_move、na_mapping_type、enable_mapping、
   sc_mapping_options、enable_wirecut 等）
 - ``DriverWuyueBase(DriverGateBase)`` - 吾越驱动基类
 - ``DriverLogicalQubitBase(DriverGateBase)`` - 逻辑比特驱动基类

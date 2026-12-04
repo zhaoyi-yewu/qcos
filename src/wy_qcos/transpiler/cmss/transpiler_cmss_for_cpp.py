@@ -71,6 +71,7 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
     def __init__(
         self,
         optimization_level: int = Constant.DEFAULT_OPTIMIZATION_LEVEL,
+        enable_transpiler: bool = True,
         enable_na_move: bool = False,
         na_mapping_type: str = "default",
         enable_mapping: bool = True,
@@ -101,6 +102,7 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
         self.transpiler_options = {
             # default optimization level
             "optimization_level": optimization_level,
+            "enable_transpiler": enable_transpiler,
             "enable_na_move": enable_na_move,
             "na_mapping_type": na_mapping_type,
             "enable_mapping": enable_mapping,
@@ -111,6 +113,7 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
         # transpiler_options schema used in submit-job from user
         self.transpiler_options_schema = {
             Optional("optimization_level"): int,
+            Optional("enable_transpiler"): bool,
             Optional("enable_na_move"): bool,
             Optional("na_mapping_type"): str,
             Optional("enable_mapping"): bool,
@@ -125,6 +128,13 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
                     "级别越高优化开销越大。"
                 ),
                 "field_constraints": {"runtime": {"minimum": 0, "maximum": 3}},
+            },
+            "enable_transpiler": {
+                "alias_name": "启用转译器",
+                "description": (
+                    "是否执行转译核心流程；设为 False 时跳过优化、映射与"
+                    "门分解，直接透传解析结果且不产生映射信息。"
+                ),
             },
             "enable_na_move": {
                 "alias_name": "启用中性原子移动",
@@ -506,7 +516,26 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
             basis gate list(list): basis gate list by cmss transpiler
             mapping_dict(dict): mapping dict by cmss mapping.
             only for neutral atom now
+            final_layout_dict(dict): final layout dict keyed by job_id;
+            each value maps the logical qubit index to its final physical
+            qubit id after routing (entries with negative physical ids
+            are filtered out). None when enable_transpiler is False.
         """
+        # when the transpiler is disabled, skip the core transpile
+        # pipeline (optimize/mapping/decompose) and pass through the
+        # parse result as the basis gate list directly.
+        enable_transpiler = self.transpiler_options.get(
+            "enable_transpiler", True
+        )
+        if not enable_transpiler:
+            basis_gate_list = [
+                operation
+                for _, (_, ir_ops) in parse_result.items()
+                for operation in ir_ops
+            ]
+            logger.debug(f"final basis_gate_list: {basis_gate_list}")
+            return basis_gate_list, None, None
+
         enable_na_move = self.transpiler_options.get("enable_na_move", False)
         # support cz gate for NARoute
         if enable_na_move:

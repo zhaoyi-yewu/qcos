@@ -1797,7 +1797,14 @@ class TestValidateQasmFile:
 
         perf = CMSSTranspilerPerf()
         input_file = f"{self.samples_dir}/qasm/2.0/simple-qasm.qasm"
-        with caplog.at_level(PERF_LEVEL):
+        # Target the module logger explicitly: setting the root level
+        # alone (the default) is void when an ancestor logger (e.g.
+        # "wy_qcos.transpiler") carries an explicit INFO+ level left by
+        # an earlier test, which would filter out PERF records.
+        with caplog.at_level(
+            PERF_LEVEL,
+            logger="wy_qcos.transpiler.cmss.transpiler_cmd_line",
+        ):
             perf.validate_qasm_file(input_file)
         assert "simple-qasm.qasm" in caplog.text
         assert "量子比特数" in caplog.text

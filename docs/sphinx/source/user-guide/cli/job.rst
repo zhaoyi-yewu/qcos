@@ -63,7 +63,12 @@
      --transpiler TRANSPILER
                            Set transpiler name.
      --transpiler-options TRANSPILER_OPTIONS
-                           Set transpiler options
+                           Set transpiler options. Supported options:
+                           cmss/high_performance_cmss:
+                           optimization_level, enable_transpiler, enable_na_move, na_mapping_type, enable_mapping,
+                           sc_mapping_options (high_performance_cmss also: target_bits);
+                           qiskit: optimization_level;
+                           dummy/cmss_qubo: none
      --profiling [{all,code,queuing,scheduling,driver:parse,driver:transpile,driver:run,machine} ...]
                            Profiling types: all,code,queuing,scheduling,driver:parse,driver:transpile,driver:run,machine
      --qec-options QEC_OPTIONS
@@ -306,6 +311,18 @@ Qiskit Aer 独立环境进行理想态矢模拟，直接从 OpenQASM 2.0 源码�
 
    # 逻辑比特 超导量子计算机 真实运行
    qcos-cli submit-job --code-type qasm --shots 100 --backend lq_qz01_surface -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # 逻辑比特 QZ01-repetition 超导量子计算机 真实运行
+   qcos-cli submit-job --code-type qasm --shots 100 --backend lq_qz01_repetition -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # 逻辑比特 MQ02 超导量子计算机 真实运行
+   qcos-cli submit-job --code-type qasm --shots 100 --backend lq_mq02 -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # 逻辑比特 QZ03 超导量子计算机 真实运行
+   qcos-cli submit-job --code-type qasm --shots 100 --backend lq_qz03 -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # 适用于线路已完成转译、仅需透传给后端执行的场景
+   qcos-cli submit-job --code-type qasm --shots 100 --backend lq_qz03 --transpiler-options '{"enable_transpiler": false}' -f ./samples/qasm/2.0/simple-qasm.qasm
 
 - stim 驱动 (量子纠错用)
 
