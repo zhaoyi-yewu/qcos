@@ -15,7 +15,7 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
-"""Exact, Qiskit-free reconstruction for a circuit containing one wire cut.
+"""Exact reconstruction for a native circuit containing one wire cut.
 
 Only :mod:`numpy` is required.  ``Circuit`` deliberately supports a compact
 gate set (H, Rx, Rzz and arbitrary unitary matrices), which is sufficient for
@@ -33,12 +33,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import cos, sin
 from collections.abc import Iterable, Mapping, Sequence
+from typing import TypeAlias
 
 import numpy as np
 
 
-ComplexArray = np.ndarray
-PauliWord = Mapping[int, str]
+ComplexArray: TypeAlias = np.ndarray
+PauliWord: TypeAlias = Mapping[int, str]
 
 
 @dataclass(frozen=True)
