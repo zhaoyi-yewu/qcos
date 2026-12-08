@@ -557,9 +557,9 @@ class DriverWuyueBase(DriverGateBase):
                 exec_start_time = data[0].get("execStartTime", None)
                 exec_end_time = data[0].get("execEndTime", None)
                 machine_profiling = {
-                    "machine_started_at": exec_start_time / 1000
-                    if exec_start_time
-                    else None,
+                    "machine_started_at": (
+                        exec_start_time / 1000 if exec_start_time else None
+                    ),
                     "machine_ended_at": exec_end_time / 1000
                     if exec_end_time
                     else None,

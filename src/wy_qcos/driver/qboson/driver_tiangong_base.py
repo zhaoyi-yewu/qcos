@@ -49,7 +49,13 @@ class DriverTiangongBase(DriverQuboBase):
     def __init__(self):
         super().__init__()
         self.transpiler = Constant.TRANSPILER_DUMMY
-        self.supported_transpilers = [Constant.TRANSPILER_DUMMY]
+        # Both transpilers pass the QUBO matrix through unchanged;
+        # keep dummy as the default for backward compatibility and
+        # accept cmss_qubo when clients specify it explicitly.
+        self.supported_transpilers = [
+            Constant.TRANSPILER_DUMMY,
+            Constant.TRANSPILER_CMSS_QUBO,
+        ]
         self.domain_url_task = None
         self.domain_url_auth = None
         self.version = "0.0.1"
