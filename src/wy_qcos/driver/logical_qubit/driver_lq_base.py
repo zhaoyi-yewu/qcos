@@ -803,7 +803,7 @@ class DriverLogicalQubitBase(DriverGateBase):
             if http_code in errors_code_mapping:
                 message = errors_code_mapping[http_code]
             return http_code, message
-        if hasattr(err, 'error_type'):
+        if hasattr(err, "error_type"):
             if err.error_type in errors_mapping:
                 message = errors_mapping[err.error_type]
         return http_code, message

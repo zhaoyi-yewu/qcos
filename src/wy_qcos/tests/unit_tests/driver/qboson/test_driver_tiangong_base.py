@@ -23,6 +23,7 @@ from unittest.mock import patch
 
 import pytest
 
+from wy_qcos.common.constant import Constant
 from wy_qcos.common.library import Library, _s
 from wy_qcos.driver.qboson.driver_tiangong_base import DriverTiangongBase
 
@@ -44,6 +45,26 @@ class TestDriverTiangongBase:
     def test_init_driver(self):
         """Test driver initialization."""
         assert driver_tiangong_base.init_driver() is None
+
+    def test_supported_transpilers(self):
+        """Test transpiler declaration matches QUBO device requirements.
+
+        The device group routes qubo jobs here, so the driver must
+        accept the QUBO transpiler (cmss_qubo) in addition to the
+        legacy passthrough dummy transpiler, which stays the default.
+        """
+        assert (
+            Constant.TRANSPILER_DUMMY
+            in driver_tiangong_base.supported_transpilers
+        )
+        assert (
+            Constant.TRANSPILER_CMSS_QUBO
+            in driver_tiangong_base.supported_transpilers
+        )
+        assert driver_tiangong_base.transpiler == Constant.TRANSPILER_DUMMY
+        assert driver_tiangong_base.supported_code_types == [
+            Constant.CODE_TYPE_QUBO
+        ]
 
     def test_validate_driver_configs(self):
         """Test driver configuration validation."""
