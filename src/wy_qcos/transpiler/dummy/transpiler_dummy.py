@@ -46,6 +46,16 @@ class TranspilerDummy(TranspilerBase):
         self.transpiler_options_schema = {
             Optional("target_bits"): [int],
         }
+        self.transpiler_options_metadata = {
+            "target_bits": {
+                "alias_name": "目标物理比特",
+                "description": (
+                    "空载转译不执行转译流程，该列表按逻辑比特顺序"
+                    "指定直通布局使用的物理比特索引；为空时不产生"
+                    "布局信息。"
+                ),
+            },
+        }
 
     def init_transpiler(self):
         """Init transpiler."""

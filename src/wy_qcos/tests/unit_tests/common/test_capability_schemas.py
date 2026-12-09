@@ -158,9 +158,13 @@ def test_qec_and_transpiler_none_semantics(capabilities):
     assert set(error_inject["required"]) == {"error_type", "noise_prob"}
     assert "minimum" not in error_inject["properties"]["noise_prob"]
 
-    empty_transpiler = capabilities["transpiler_options"]["dummy"]
-    assert empty_transpiler["properties"] == {}
-    assert empty_transpiler["additionalProperties"] is False
+    passthrough_transpiler = capabilities["transpiler_options"]["dummy"]
+    assert set(passthrough_transpiler["properties"]) == {"target_bits"}
+    target_bits = passthrough_transpiler["properties"]["target_bits"]
+    assert target_bits["type"] == "array"
+    assert target_bits["items"]["type"] == "integer"
+    assert target_bits["x-qcos-parameter-scope"] == "specific"
+    assert passthrough_transpiler["additionalProperties"] is False
 
 
 def test_qem_root_allows_unknown_strategies(capabilities):
