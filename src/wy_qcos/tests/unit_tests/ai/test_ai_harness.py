@@ -24,11 +24,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-# The harness tests need the optional AI dependencies; skip the whole
-# module in minimal environments instead of failing collection.
-pytest.importorskip("pydantic_ai")
-pytest.importorskip("pydantic_ai_harness")
-
+# pydantic-ai and pydantic-ai-harness are pinned requirements
+# (requirements/req.txt); importing them unconditionally keeps this
+# suite from silently skipping in broken environments - a green CI
+# run must always mean the harness integration was actually tested.
 from pydantic_ai import ToolDefinition
 from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.models.test import TestModel
@@ -71,6 +70,58 @@ def test_custom_prompt_cannot_override_chinese_reasoning_instructions():
     assert instructions == client._REASONING_LANGUAGE_INSTRUCTIONS
     assert "简体中文" in instructions
     assert "thinking/reasoning" in instructions
+
+
+def test_openai_reasoning_effort_does_not_enable_sampling():
+    """Reasoning effort is independent from optional sampling settings."""
+    section = AIAgentSection(
+        MODELS=[
+            {"ID": "main", "MODEL": "test-model", "REASONING_EFFORT": "high"}
+        ]
+    )
+
+    kwargs = client._build_agent_kwargs(section.resolve_model("main"))
+
+    settings = kwargs["model_settings"]
+    assert settings["extra_body"] == {"reasoning_effort": "high"}
+    assert "temperature" not in settings
+    assert "max_tokens" not in settings
+
+    override = client._build_agent_kwargs(
+        section.resolve_model("main"), reasoning_effort="low"
+    )
+    assert override["model_settings"]["extra_body"] == {
+        "reasoning_effort": "low"
+    }
+
+
+def test_invalid_reasoning_effort_override_rejected():
+    section = AIAgentSection(MODELS=[{"ID": "main", "MODEL": "test-model"}])
+    with pytest.raises(ValueError, match="unsupported reasoning effort"):
+        client._build_agent_kwargs(
+            section.resolve_model("main"), reasoning_effort="extreme"
+        )
+    """Anthropic high effort leaves enough tokens for the visible answer."""
+    section = AIAgentSection(
+        LLM_MODEL_SETTINGS_ENABLED=True,
+        MODELS=[
+            {
+                "ID": "main",
+                "MODEL": "claude-test",
+                "PROVIDER": "anthropic",
+                "REASONING_EFFORT": "high",
+            }
+        ],
+    )
+
+    kwargs = client._build_agent_kwargs(section.resolve_model("main"))
+
+    settings = kwargs["model_settings"]
+    assert settings["extra_body"] == {
+        "thinking": {"type": "enabled", "budget_tokens": 4096}
+    }
+    assert settings["max_tokens"] == 5120
+    assert "temperature" not in settings
 
 
 def test_text_and_vision_agents_mount_harness(monkeypatch):
@@ -179,3 +230,212 @@ async def test_device_list_supports_detailed_and_summary_responses(
     expected_details = True if details is None else details
     assert result == response
     mock_list.assert_awaited_once_with(details=expected_details)
+
+
+@pytest.mark.asyncio
+async def test_ai_agent_registers_every_mcp_tool():
+    """Every MCP tool is registered, including explicit admin operations."""
+
+    class ToolRegistry:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self, func):
+            self.tools[func.__name__] = func
+            return func
+
+    registry = ToolRegistry()
+    mcp_tools.register_mcp_tools(registry)
+    mcp_tools_list = await mcp_tools.mcp_server.mcp.list_tools()
+    expected_mcp = {tool.name for tool in mcp_tools_list}
+    assert expected_mcp <= registry.tools.keys()
+    assert registry.tools.keys() - expected_mcp == {"qcos_read_file"}
+    assert len(registry.tools) == 74
+    assert {
+        "qcos_login",
+        "qcos_delete_jobs",
+        "qcos_update_job",
+        "qcos_set_device",
+        "qcos_create_user",
+        "qcos_change_password",
+        "qcos_set_user_mgmt",
+        "qcos_restart_worker",
+        "qcos_gc_mem",
+    } <= registry.tools.keys()
+
+
+@pytest.mark.asyncio
+async def test_ai_tools_forward_expanded_job_and_workflow_parameters(
+    monkeypatch,
+):
+    """AI wrappers forward all supported parameters to real MCP tools."""
+
+    class ToolRegistry:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self, func):
+            self.tools[func.__name__] = func
+            return func
+
+    registry = ToolRegistry()
+    mcp_tools.register_mcp_tools(registry)
+    mock_submit = AsyncMock(return_value='{"job_id": "real-job"}')
+    mock_pools = AsyncMock(return_value='{"work_pools": []}')
+    mock_delete = AsyncMock(return_value='{"deleted": ["job-1"]}')
+    mock_update = AsyncMock(return_value='{"job_id": "job-1"}')
+    monkeypatch.setattr(mcp_tools.mcp_server, "qcos_submit_job", mock_submit)
+    monkeypatch.setattr(
+        mcp_tools.mcp_server, "qcos_get_work_pools", mock_pools
+    )
+    monkeypatch.setattr(mcp_tools.mcp_server, "qcos_delete_jobs", mock_delete)
+    monkeypatch.setattr(mcp_tools.mcp_server, "qcos_update_job", mock_update)
+    ctx = types.SimpleNamespace(
+        deps=types.SimpleNamespace(auth_context=nullcontext)
+    )
+
+    await registry.tools["qcos_submit_job"](
+        ctx,
+        source_code=["OPENQASM 2.0;"],
+        code_type="qasm2",
+        backend="",
+        flavor_id="flavor-1",
+        extra_specs={"min_qubits": 2},
+        shots=1024,
+        job_name="image-job",
+        description="from image",
+        transpiler="cmss",
+        dry_run=False,
+        job_priority=3,
+    )
+    await registry.tools["qcos_get_work_pools"](
+        ctx, work_pool_names=["dev", "mon"]
+    )
+    await registry.tools["qcos_delete_jobs"](ctx, job_ids=["job-1"])
+    await registry.tools["qcos_update_job"](
+        ctx,
+        job_id="job-1",
+        job_name="renamed",
+        description="updated",
+        job_priority=2,
+    )
+
+    mock_submit.assert_awaited_once_with(
+        source_code=["OPENQASM 2.0;"],
+        code_type="qasm2",
+        backend="",
+        flavor_id="flavor-1",
+        extra_specs={"min_qubits": 2},
+        shots=1024,
+        job_name="image-job",
+        description="from image",
+        transpiler="cmss",
+        dry_run=False,
+        job_priority=3,
+    )
+    mock_pools.assert_awaited_once_with(work_pool_names=["dev", "mon"])
+    mock_delete.assert_awaited_once_with(job_ids=["job-1"])
+    mock_update.assert_awaited_once_with(
+        job_id="job-1",
+        job_name="renamed",
+        description="updated",
+        job_priority=2,
+    )
+
+
+@pytest.mark.asyncio
+async def test_submit_job_recovers_explicit_backend_from_user_message(
+    monkeypatch,
+):
+    """A missing backend is recovered only from an explicit user request."""
+
+    class ToolRegistry:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self, func):
+            self.tools[func.__name__] = func
+            return func
+
+    registry = ToolRegistry()
+    mcp_tools.register_mcp_tools(registry)
+    mock_submit = AsyncMock(return_value='{"job_id": "real-job"}')
+    monkeypatch.setattr(mcp_tools.mcp_server, "qcos_submit_job", mock_submit)
+    ctx = types.SimpleNamespace(
+        deps=types.SimpleNamespace(
+            auth_context=nullcontext,
+            user_message="提交到qutip_sim模拟器, 真实提交",
+        )
+    )
+
+    await registry.tools["qcos_submit_job"](
+        ctx,
+        source_code=["OPENQASM 2.0;"],
+        code_type="qasm2",
+        backend="",
+        flavor_id="",
+    )
+    assert mock_submit.await_args.kwargs["backend"] == "qutip_sim"
+
+    # An explicit flavor_id must not be overridden by backend recovery.
+    mock_submit.reset_mock()
+    await registry.tools["qcos_submit_job"](
+        ctx,
+        source_code=["OPENQASM 2.0;"],
+        backend="",
+        flavor_id="flavor-1",
+    )
+    assert mock_submit.await_args.kwargs["flavor_id"] == "flavor-1"
+    assert mock_submit.await_args.kwargs["backend"] == ""
+
+    # No device in the request: leave backend empty and let the backend
+    # return its own validation error instead of inventing a device.
+    mock_submit.reset_mock()
+    ctx.deps.user_message = "随便提交一个作业"
+    await registry.tools["qcos_submit_job"](
+        ctx,
+        source_code=["OPENQASM 2.0;"],
+        backend="",
+        flavor_id="",
+    )
+    assert mock_submit.await_args.kwargs["backend"] == ""
+
+
+@pytest.mark.asyncio
+async def test_submit_job_recovers_backend_and_shots_from_long_request(
+    monkeypatch,
+):
+    """Object phrases and whitespace do not hide explicit job settings."""
+
+    class ToolRegistry:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self, func):
+            self.tools[func.__name__] = func
+            return func
+
+    registry = ToolRegistry()
+    mcp_tools.register_mcp_tools(registry)
+    mock_submit = AsyncMock(return_value='{"job_id": "real-job"}')
+    monkeypatch.setattr(mcp_tools.mcp_server, "qcos_submit_job", mock_submit)
+    ctx = types.SimpleNamespace(
+        deps=types.SimpleNamespace(
+            auth_context=nullcontext,
+            user_message=(
+                "真实 提交下列量子线路到 qutip_sim , shots=4096\n"
+                "制备一个5量子比特的GHZ态，然后对前3个量子比特应用QFT"
+            ),
+        )
+    )
+
+    await registry.tools["qcos_submit_job"](
+        ctx,
+        source_code=["OPENQASM 2.0;"],
+        code_type="qasm2",
+        backend="",
+        flavor_id="",
+        shots=1024,
+    )
+    assert mock_submit.await_args.kwargs["backend"] == "qutip_sim"
+    assert mock_submit.await_args.kwargs["shots"] == 4096

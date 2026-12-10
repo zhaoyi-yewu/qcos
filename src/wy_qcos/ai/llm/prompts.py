@@ -19,9 +19,15 @@
 
 from wy_qcos.common.config import Config
 from wy_qcos.common.constant import (
+    AI_JOB_DATA_INTEGRITY_PROMPT,
     DEFAULT_AI_SYSTEM_PROMPT,
     DEFAULT_AI_VISION_SYSTEM_PROMPT,
 )
+
+
+def _with_job_data_integrity(prompt: str) -> str:
+    """Append mandatory job integrity rules to every system prompt."""
+    return f"{prompt.rstrip()}\n\n{AI_JOB_DATA_INTEGRITY_PROMPT}"
 
 
 def _with_identity(
@@ -70,6 +76,7 @@ def build_system_prompt(
         prompt = override or DEFAULT_AI_SYSTEM_PROMPT
     else:
         prompt = Config.AI_AGENT.SYSTEM_PROMPT or DEFAULT_AI_SYSTEM_PROMPT
+    prompt = _with_job_data_integrity(prompt)
     return _with_identity(prompt, display_name, upstream_model)
 
 
@@ -97,4 +104,5 @@ def build_vision_system_prompt(
             Config.AI_AGENT.VISION_SYSTEM_PROMPT
             or DEFAULT_AI_VISION_SYSTEM_PROMPT
         )
+    prompt = _with_job_data_integrity(prompt)
     return _with_identity(prompt, display_name, upstream_model)

@@ -1,4 +1,4 @@
-MCP 服务使用手册
+MCP服务使用指导
 ==================
 
 本章节介绍如何使用 QCOS 的 MCP（Model Context Protocol）服务，

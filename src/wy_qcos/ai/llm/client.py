@@ -144,18 +144,50 @@ def get_ai_config():
     return Config.AI_AGENT
 
 
-def _build_agent_kwargs(cfg) -> dict[str, Any]:
+_ANTHROPIC_REASONING_BUDGETS = {
+    "low": 1024,
+    "medium": 2048,
+    "high": 4096,
+}
+
+
+def _build_agent_kwargs(
+    cfg, provider: str | None = None, reasoning_effort: str | None = None
+) -> dict[str, Any]:
     """Build Agent options from a resolved per-model config."""
     kwargs: dict[str, Any] = (
         {"instrument": True} if _AGENT_SUPPORTS_INSTRUMENT else {}
     )
     if _AGENT_SUPPORTS_INSTRUCTIONS:
         kwargs["instructions"] = _REASONING_LANGUAGE_INSTRUCTIONS
-    if _AGENT_SUPPORTS_MODEL_SETTINGS and cfg.model_settings_enabled:
-        kwargs["model_settings"] = ModelSettings(
+
+    settings: dict[str, Any] = {}
+    if cfg.model_settings_enabled:
+        settings.update(
             temperature=cfg.temperature,
             max_tokens=cfg.max_tokens,
         )
+    effort = (
+        cfg.reasoning_effort if reasoning_effort is None else reasoning_effort
+    )
+    if effort not in ("", "low", "medium", "high"):
+        raise ValueError(f"unsupported reasoning effort: {effort}")
+    if effort:
+        if (provider or cfg.provider).lower() == "anthropic":
+            budget = _ANTHROPIC_REASONING_BUDGETS[effort]
+            # Anthropic requires max_tokens to exceed the thinking budget.
+            settings["max_tokens"] = max(
+                settings.get("max_tokens", cfg.max_tokens), budget + 1024
+            )
+            # Anthropic does not accept temperature with extended thinking.
+            settings.pop("temperature", None)
+            settings["extra_body"] = {
+                "thinking": {"type": "enabled", "budget_tokens": budget}
+            }
+        else:
+            settings["extra_body"] = {"reasoning_effort": effort}
+    if settings and _AGENT_SUPPORTS_MODEL_SETTINGS:
+        kwargs["model_settings"] = ModelSettings(**settings)
     return kwargs
 
 
@@ -182,7 +214,13 @@ def _build_harness_capabilities() -> list[ToolOutputLimits]:
     ]
 
 
-def _assemble_agent(model, system_prompt: str, cfg) -> Agent:
+def _assemble_agent(
+    model,
+    system_prompt: str,
+    cfg,
+    provider: str | None = None,
+    reasoning_effort: str | None = None,
+) -> Agent:
     """Assemble an Agent with the shared MCP toolset and limits.
 
     Text and vision agents share the exact same tool registration and
@@ -200,7 +238,7 @@ def _assemble_agent(model, system_prompt: str, cfg) -> Agent:
         model,
         system_prompt=system_prompt,
         capabilities=_build_harness_capabilities(),
-        **_build_agent_kwargs(cfg),
+        **_build_agent_kwargs(cfg, provider, reasoning_effort),
     )
     register_mcp_tools(agent)
     return agent
@@ -257,20 +295,19 @@ def _build_model(
     raise ValueError(f"unsupported provider: {provider}")
 
 
-def build_text_agent(model_id: str | None = None) -> Agent:
-    """Build (or reuse) the text Agent for one configured model.
-
-    ``None`` selects the default model; an explicit default ID hits
-    the same cache entry because the cache is keyed by the resolved
-    model ID, never by the raw argument.
-    """
+def build_text_agent(
+    model_id: str | None = None, reasoning_effort: str | None = None
+) -> Agent:
+    """Build or reuse a text Agent with an optional per-request override."""
     resolved = get_ai_config().resolve_model(model_id)
-    return _build_text_agent_cached(resolved.id)
+    return _build_text_agent_cached(resolved.id, reasoning_effort)
 
 
-@lru_cache(maxsize=32)
-def _build_text_agent_cached(model_id: str) -> Agent:
-    """Build the text-only Agent (tool calling + RAG) for one model."""
+@lru_cache(maxsize=128)
+def _build_text_agent_cached(
+    model_id: str, reasoning_effort: str | None = None
+) -> Agent:
+    """Build the text Agent for one model and reasoning-effort value."""
     cfg = get_ai_config().resolve_model(model_id)
     model = _build_model(
         cfg.provider.lower(),
@@ -283,21 +320,26 @@ def _build_text_agent_cached(model_id: str) -> Agent:
         model,
         build_system_prompt(cfg.system_prompt, cfg.display_name, cfg.model),
         cfg,
+        reasoning_effort=reasoning_effort,
     )
 
 
-def build_vision_agent(model_id: str | None = None) -> Agent:
-    """Build (or reuse) the vision Agent for one configured model.
+def build_vision_agent(
+    model_id: str | None = None, reasoning_effort: str | None = None
+) -> Agent:
+    """Build a vision Agent with an optional per-request override.
 
     Raises ``ValueError`` when the model has VISION_ENABLED=false so
     callers can reject image attachments before streaming starts.
     """
     resolved = get_ai_config().resolve_model(model_id)
-    return _build_vision_agent_cached(resolved.id)
+    return _build_vision_agent_cached(resolved.id, reasoning_effort)
 
 
-@lru_cache(maxsize=32)
-def _build_vision_agent_cached(model_id: str) -> Agent:
+@lru_cache(maxsize=128)
+def _build_vision_agent_cached(
+    model_id: str, reasoning_effort: str | None = None
+) -> Agent:
     """Build the vision Agent for image understanding.
 
     VISION_* overrides fall back to the model's own connection, so
@@ -329,6 +371,8 @@ def _build_vision_agent_cached(model_id: str) -> Agent:
             cfg.vision_system_prompt, cfg.display_name, vision.model
         ),
         cfg,
+        provider=vision.provider,
+        reasoning_effort=reasoning_effort,
     )
 
 

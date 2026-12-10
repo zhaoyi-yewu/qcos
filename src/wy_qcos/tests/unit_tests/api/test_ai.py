@@ -17,6 +17,10 @@
 
 """Unit tests for AI session history management routes."""
 
+import json
+import sys
+import types
+
 from fastapi import HTTPException
 import pytest
 
@@ -133,6 +137,8 @@ def multi_model_config():
                 "BASE_URL": "http://a/v1",
                 "API_KEY": "sk-secret-a",
                 "VISION_ENABLED": True,
+                "CONTEXT_WINDOW": 131072,
+                "REASONING_EFFORT": "medium",
             },
             {"ID": "b", "MODEL": "m-b", "API_KEY": "sk-secret-b"},
         ]
@@ -164,12 +170,16 @@ async def test_list_models_exposes_only_public_fields(multi_model_config):
             "display_name": "m-a",
             "model": "m-a",
             "supports_vision": True,
+            "context_window": 131072,
+            "reasoning_effort": "medium",
         },
         {
             "id": "b",
             "display_name": "m-b",
             "model": "m-b",
             "supports_vision": False,
+            "context_window": 0,
+            "reasoning_effort": "",
         },
     ]
     dumped = str(result)
@@ -182,8 +192,48 @@ def test_chat_request_model_id_defaults_to_none():
     """Legacy clients send no model_id; the server decides."""
     request = ai_routes.ChatRequest(message="hi")
     assert request.model_id is None
-    selected = ai_routes.ChatRequest(message="hi", model_id="b")
+    assert request.reasoning_effort is None
+    selected = ai_routes.ChatRequest(
+        message="hi", model_id="b", reasoning_effort="high"
+    )
     assert selected.model_id == "b"
+    assert selected.reasoning_effort == "high"
+    with pytest.raises(ValueError, match="reasoning_effort"):
+        ai_routes.ChatRequest(message="hi", reasoning_effort="extreme")
+
+
+def test_build_ai_agent_forwards_reasoning_effort(monkeypatch):
+    """The per-request override reaches the orchestrator constructor."""
+    captured = {}
+
+    class FakeAiAgent:
+        def __init__(self, user_id, session_id, model_id, reasoning_effort):
+            captured.update(
+                user_id=user_id,
+                session_id=session_id,
+                model_id=model_id,
+                reasoning_effort=reasoning_effort,
+            )
+
+    module = types.ModuleType("wy_qcos.ai.agent")
+    module.AiAgent = FakeAiAgent
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    request = ai_routes.ChatRequest(
+        message="hi",
+        session_id="session-1",
+        model_id="b",
+        reasoning_effort="low",
+    )
+    agent = ai_routes._build_ai_agent("user-1", request)
+
+    assert isinstance(agent, FakeAiAgent)
+    assert captured == {
+        "user_id": "user-1",
+        "session_id": "session-1",
+        "model_id": "b",
+        "reasoning_effort": "low",
+    }
 
 
 def test_message_response_carries_model_metadata():
@@ -212,3 +262,39 @@ def test_session_info_response_carries_model_id():
         model_id="b",
     )
     assert info.model_id == "b"
+
+
+def test_tool_call_agui_event_preserves_id_name_and_args():
+    event = ai_routes._to_agui_event(
+        {
+            "type": "tool_call",
+            "tool": "qcos_submit_job",
+            "tool_call_id": "call-1",
+            "args": {"backend": "qutip_sim", "shots": 1024},
+        },
+        "message-1",
+    )
+    payload = json.loads(event.split("data: ", 1)[1])
+    assert payload["type"] == "TOOL_CALL_START"
+    assert payload["toolCallId"] == "call-1"
+    assert payload["toolCallName"] == "qcos_submit_job"
+    assert payload["parentMessageId"] == "message-1"
+    assert payload["args"] == {"backend": "qutip_sim", "shots": 1024}
+
+
+def test_tool_result_agui_event_preserves_call_identity_and_content():
+    event = ai_routes._to_agui_event(
+        {
+            "type": "tool_result",
+            "tool": "qcos_submit_job",
+            "tool_call_id": "call-1",
+            "result": '{"job_id": "real-job", "job_status": "QUEUED"}',
+        },
+        "message-1",
+    )
+    payload = json.loads(event.split("data: ", 1)[1])
+    assert payload["type"] == "TOOL_CALL_RESULT"
+    assert payload["toolCallId"] == "call-1"
+    assert payload["toolCallName"] == "qcos_submit_job"
+    content = json.loads(payload["content"])
+    assert json.loads(content)["job_id"] == "real-job"

@@ -41,6 +41,53 @@ def test_prompts_forbid_fabricated_job_data():
     assert "严禁" in vision
 
 
+def test_vision_prompt_covers_qasm2_image_submission_chain():
+    """Circuit-image requests must execute the requested real job chain."""
+    prompt = build_vision_system_prompt()
+    section = prompt.split("【线路图转 QASM2 并真实提交分析】", 1)[1]
+    assert "不得只展示 QASM" in section
+    assert "图片不清晰或无法可靠辨认时" in section
+    assert "严禁猜测线路后提交" in section
+    assert 'code_type="qasm2"' in section
+    assert "qutip_sim、shots=1024" in section
+    assert "禁止裸字符串及按行或字符拆分" in section
+    submit_pos = section.index("实际调用 qcos_submit_job")
+    status_pos = section.index("qcos_get_job_status", submit_pos)
+    result_pos = section.index("qcos_get_job_result", status_pos)
+    assert submit_pos < status_pos < result_pos
+    assert "真实 job_id、真实最终状态和真实结果来源" in section
+
+
+def test_default_prompt_lists_full_mcp_tool_set():
+    """The prompt exposes read-only and explicitly managed capabilities."""
+    prompt = build_system_prompt()
+    expected = {
+        "qcos_get_flavors",
+        "qcos_get_device_groups",
+        "qcos_get_drivers",
+        "qcos_get_transpilers",
+        "qcos_get_projects",
+        "qcos_get_system_stats",
+        "qcos_get_worker",
+        "qcos_list_work_pools",
+        "qcos_get_proxy",
+        "qcos_login",
+        "qcos_delete_jobs",
+        "qcos_update_job",
+        "qcos_set_device",
+        "qcos_create_user",
+        "qcos_update_role",
+        "qcos_clear_login_logs",
+        "qcos_restart_worker",
+    }
+    assert all(name in prompt for name in expected)
+    assert "flavor_id, extra_specs" in prompt
+    assert "dry_run, job_priority" in prompt
+    assert "source_code 必须是 list[str]" in prompt
+    assert "禁止猜测 ID 或扩大操作范围" in prompt
+    assert "不得尝试绕过权限" in prompt
+
+
 def test_model_identity_injected_into_prompts():
     """Resolved model identity is appended for self-introduction."""
     text = build_system_prompt(
@@ -92,14 +139,36 @@ def test_default_prompt_requires_mermaid_for_diagrams():
     assert "禁止输出 PlantUML" in prompt
 
 
+def test_default_prompt_guides_real_log_analysis():
+    """Log analysis requests must use the real observability tools."""
+    prompt = build_system_prompt()
+    assert "VictoriaLogs 日志" in prompt
+    assert "qcos_proxy_log_tail(lines)" in prompt
+    assert "qcos_proxy_query_logs" in prompt
+    assert "LogsQL 示例" in prompt
+    assert "日志、指标、告警" in prompt
+    assert "不得编造日志内容" in prompt
+
+
 def test_model_settings_are_opt_in_by_default():
     """Strict model gateways receive no optional sampling parameters."""
     assert AIAgentSection().LLM_MODEL_SETTINGS_ENABLED is False
 
 
-def test_custom_prompts_override_builtin_defaults():
-    """Configured multiline strings are returned unchanged."""
+def test_custom_prompts_keep_mandatory_job_integrity_rules():
+    """Custom prompts cannot disable real job submission and reporting."""
     Config.AI_AGENT.SYSTEM_PROMPT = "第一行\n第二行"
     Config.AI_AGENT.VISION_SYSTEM_PROMPT = "视觉提示词"
-    assert build_system_prompt() == "第一行\n第二行"
-    assert build_vision_system_prompt() == "视觉提示词"
+    text = build_system_prompt()
+    vision = build_vision_system_prompt()
+    assert text.startswith("第一行\n第二行")
+    assert vision.startswith("视觉提示词")
+    for prompt in (text, vision):
+        assert "作业真实性硬性约束" in prompt
+        assert "不可被自定义提示词覆盖" in prompt
+        assert "必须实际调用 qcos_submit_job" in prompt
+        assert "严禁自行生成、猜测、补全或" in prompt
+        assert "qcos_get_job_status" in prompt
+        assert "qcos_get_job_result" in prompt
+        assert "提交任务并分析结果" in prompt
+        assert "占比最高测量态" in prompt

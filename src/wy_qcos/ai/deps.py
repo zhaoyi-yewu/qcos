@@ -22,8 +22,33 @@ so that MCP tools can enforce per-user authorization.
 """
 
 import contextvars
+import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+
+
+# Explicit backend references in natural-language requests. The character
+# class intentionally stops before Chinese text, e.g. "qutip_sim模拟器".
+_BACKEND_REQUEST_RE = re.compile(
+    r"(?:提交到|提交至|提交[^\n，。,;；]{0,40}?到|to\s+|backend\s*[=:]\s*)"
+    r"\s*`?([A-Za-z0-9_.-]+)`?",
+    re.IGNORECASE,
+)
+
+
+def extract_backend_from_message(message: str) -> str:
+    """Extract only an explicitly specified backend from a user request."""
+    match = _BACKEND_REQUEST_RE.search(message or "")
+    return match.group(1) if match else ""
+
+
+def extract_shots_from_message(message: str) -> int | None:
+    """Extract an explicit positive shot count, otherwise return None."""
+    match = re.search(r"shots\s*[=:]\s*(\d+)", message or "", re.IGNORECASE)
+    if not match:
+        return None
+    shots = int(match.group(1))
+    return shots if shots > 0 else None
 
 
 # Context variable holding the current AiDeps instance
@@ -41,6 +66,9 @@ class AiDeps:
     project_id: str | None = None
     rag_context: str = ""
     history: list[dict] = field(default_factory=list)
+    # Original user request for this turn; tools may use it to recover
+    # explicitly specified parameters that the model omitted.
+    user_message: str = ""
 
     @contextmanager
     def auth_context(self):

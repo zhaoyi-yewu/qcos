@@ -41,6 +41,8 @@ class TestModelBasics:
         resolved = section.resolve_model()
         assert resolved.id == "only"
         assert resolved.model == "m-only"
+        assert resolved.reasoning_effort == ""
+        assert resolved.context_window == 0
 
     def test_first_entry_is_default(self):
         section = AIAgentSection(
@@ -85,12 +87,23 @@ class TestModelBasics:
         # ValueError subclass -> mappable to HTTP 400 by generic handlers.
         assert issubclass(UnknownAIModelError, ValueError)
 
+    def test_invalid_reasoning_effort_rejected(self):
+        with pytest.raises(ValueError, match="REASONING_EFFORT"):
+            AIModelConfig(ID="a", MODEL="m", REASONING_EFFORT="extreme")
+        with pytest.raises(ValueError, match="LLM_REASONING_EFFORT"):
+            AIAgentSection(LLM_REASONING_EFFORT="extreme")
+
+    def test_invalid_context_window_rejected(self):
+        with pytest.raises(ValueError, match="CONTEXT_WINDOW"):
+            AIModelConfig(ID="a", MODEL="m", CONTEXT_WINDOW=0)
+
 
 class TestSharedDefaultsAndOverrides:
     def test_inherit_shared_defaults(self):
         section = AIAgentSection(
             LLM_TEMPERATURE=0.5,
             LLM_MAX_TOKENS=1024,
+            LLM_REASONING_EFFORT="low",
             LLM_TIMEOUT=42.0,
             SYSTEM_PROMPT="shared",
             VISION_SYSTEM_PROMPT="shared-v",
@@ -99,6 +112,7 @@ class TestSharedDefaultsAndOverrides:
         resolved = section.resolve_model("a")
         assert resolved.temperature == 0.5
         assert resolved.max_tokens == 1024
+        assert resolved.reasoning_effort == "low"
         assert resolved.timeout == 42.0
         assert resolved.system_prompt == "shared"
         assert resolved.vision_system_prompt == "shared-v"
@@ -112,6 +126,8 @@ class TestSharedDefaultsAndOverrides:
                     "a",
                     TEMPERATURE=0.1,
                     MAX_TOKENS=128,
+                    REASONING_EFFORT="high",
+                    CONTEXT_WINDOW=131072,
                     TIMEOUT=5.0,
                     MODEL_SETTINGS_ENABLED=True,
                     SYSTEM_PROMPT="custom",
@@ -122,6 +138,8 @@ class TestSharedDefaultsAndOverrides:
         resolved = section.resolve_model("a")
         assert resolved.temperature == 0.1
         assert resolved.max_tokens == 128
+        assert resolved.reasoning_effort == "high"
+        assert resolved.context_window == 131072
         assert resolved.timeout == 5.0
         assert resolved.model_settings_enabled is True
         assert resolved.system_prompt == "custom"
@@ -208,6 +226,7 @@ class TestPublicModels:
                     BASE_URL="http://secret-host/v1",
                     API_KEY="sk-secret",
                     VISION_ENABLED=True,
+                    CONTEXT_WINDOW=131072,
                 )
             ]
         )
@@ -218,6 +237,8 @@ class TestPublicModels:
                 "display_name": "m-a",
                 "model": "m-a",
                 "supports_vision": True,
+                "context_window": 131072,
+                "reasoning_effort": "",
             }
         ]
         dumped = str(public)

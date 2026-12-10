@@ -6,8 +6,9 @@ AI智能体
 
 .. note::
 
-   本文档只覆盖 ``src/wy_qcos`` 后端代码设计；WebUI 聊天界面（Vue 组件、
-   SSE 消费逻辑）不在本文范围内。
+   本文重点介绍 ``src/wy_qcos`` 后端代码设计，并在“浏览器自定义模型与本地代理”
+   一节说明独立代理的边界；WebUI 聊天界面的具体 Vue 组件与 SSE 消费实现
+   不在本文范围内。
 
 概述
 --------------------
@@ -132,6 +133,54 @@ Provider 无关
 覆盖 OpenAI SDK 默认的 600s，防止挂起的 LLM 端点长期占用 API worker
 耗尽 worker 池。
 
+浏览器自定义模型与本地代理
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+账户设置中的自定义模型与服务端 ``[[AI.AGENT.MODELS]]`` 是两套独立配置：
+
+.. code-block:: text
+
+   内置模型：
+   WebUI -> QCOS /v1/ai/chat -> AiAgent -> Provider
+                                  |-> RAG / Redis / MCP tools
+
+   自定义模型（浏览器直连）：
+   WebUI customAiAgent.js
+      -> qcos-ai-proxy（可选）
+      -> CC Switch 本地路由（可选）
+      -> Provider
+
+- ``webui/src/store/modules/aiProvider.js`` 以“当前服务端实例 + 当前用户”为
+  owner key，将自定义配置保存到浏览器 localStorage；模型连接信息不会写入
+  QCOS 服务端配置。
+- ``webui/src/api/customAiAgent.js`` 在浏览器构造 OpenAI Chat Completions
+  或 Anthropic Messages 请求并消费 SSE。该链路不经过 ``AiAgent``，因此不
+  继承后端 RAG、Redis 会话和 MCP 工具权限上下文。
+- ``bin/qcos-ai-proxy.py`` 是独立、单上游的透明代理，默认监听
+  ``127.0.0.1:18721`` 并转发到 ``127.0.0.1:15721``。后者与 CC Switch
+  本地路由默认地址一致，也可通过 ``--target-base`` 改为直接模型端点。
+
+代理设计要点：
+
+- 使用 Python 标准库 ``ThreadingHTTPServer`` 和 ``http.client``，无第三方
+  运行时依赖；请求路径、查询参数、正文和认证头原样转发，过滤逐跳 Header。
+- 响应补充 ``Access-Control-Allow-Origin``、动态
+  ``Access-Control-Allow-Headers`` 和
+  ``Access-Control-Allow-Private-Network``；可配置 Origin 白名单。
+- 通过 ``HTTPResponse.read1()`` 读取并立即 flush，避免将 SSE 响应聚合为
+  完整正文后才返回。
+- 请求处理异常由 server 隔离并记录；上游异常返回 ``502``。主
+  ``serve_forever()`` 发生非退出异常时延迟一秒恢复，仅 ``Ctrl+C`` 或进程
+  终止结束服务。
+- 不提供协议转换、模型路由、QCOS JWT 鉴权或密钥托管。``allowed-origin``
+  是浏览器跨域控制而非访问控制，默认回环监听是主要网络边界。
+
+CC Switch 是独立的外部组件。其本地路由负责供应商选择、接口格式转换和真实
+密钥注入；QCOS 自定义模型可以经 ``qcos-ai-proxy`` 复用该路由，但 CC Switch
+不会同步或修改浏览器 localStorage 中的 QCOS 配置。Claude Code、Codex 等
+客户端继续使用 CC Switch 自身配置，无需叠加 ``qcos-ai-proxy``。
+具体部署与操作步骤见 :ref:`ai-custom-model-proxy`。
+
 按模型构建与缓存 Agent
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -171,12 +220,31 @@ Provider 无关
        捏造作业 ID 与结果；``VISION_ENABLED=false`` 的模型构建时直接
        报错，REST 层在流前拒绝附件（HTTP 400）
 
+pydantic-ai-harness 工具输出限长
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Agent 构建统一走 ``_assemble_agent()`` （``src/wy_qcos/ai/llm/client.py``），
+除注册 MCP 工具外，还通过 ``capabilities=`` 挂载 **pydantic-ai-harness**
+（``pydantic-ai-harness==0.66.0``）能力，text / vision agent 使用同一组
+capability：
+
+- **工具输出限长（ToolOutputLimits）**：``_QcosToolOutputLimits`` 在
+  ``after_tool_execute`` 钩子中检查每次工具返回，超过阈值时按
+  ``Band(over=N, action=Truncate(max_chars=N))`` 截断到 N 字符以内，
+  未超阈值的结果原样透传。日志查询、设备详情等大 payload 不会撑爆模型
+  上下文窗口
+- **不注册 read-back 工具**：``get_toolset()`` 覆写返回 ``None``，仅限制
+  输出，不向模型暴露额外的"读回被截断内容"工具，工具清单与系统提示词
+  保持一致
+- **默认关闭**：``_build_harness_capabilities()`` 在阈值为 0 时返回空
+  列表，Agent 不挂载任何 harness capability，行为与未引入 harness 一致
+
 Agent 图手动驱动（Agent.iter）
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 文本对话使用 ``Agent.iter()`` 而非 ``run_stream()``：``iter()`` 逐节点
 产出执行图（``ModelRequestNode`` → ``CallToolsNode`` → ... → ``End``），
-是**单条 SSE 流内同时呈现工具调用事件与工具后 LLM 总结文本**的唯一方式。
+是 **单条 SSE 流内同时呈现工具调用事件与工具后 LLM 总结文本** 的唯一方式。
 ``src/wy_qcos/ai/agent.py`` 对不同节点分类处理：
 
 - **ModelRequestNode**：流式产出文本增量、思考链（thinking）增量、
@@ -530,6 +598,25 @@ AI.AGENT 配置项
 附件校验（``_validate_attachments()``）：
 图片仅允许 png/jpeg/webp/gif，超数量/超大小直接 raise（HTTP 层转为 4xx）。
 
+Harness 环境变量
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+工具输出限长通过环境变量而非 ``qcos.toml`` 配置（模块导入时读取，修改后
+需重启 qcos-api 生效）：
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 15 50
+
+   * - 变量
+     - 默认值
+     - 说明
+   * - ``QCOS_AI_TOOL_OUTPUT_MAX_CHARS``
+     - ``0``
+     - 单次工具返回的最大字符数。``0`` 表示禁用限长（不挂载 harness
+       capability，工具输出原样返回）；大于 0 时启用，超过该值的工具
+       结果截断到此长度，防止超大工具响应耗尽模型上下文
+
 数据库访问
 --------------------
 
@@ -575,7 +662,8 @@ AI.AGENT 配置项
        而非无限占用 worker
    * - 大响应 / token 溢出
      - RAG chunk 2000 字符截断、文件读取 2000 行截断、
-       图片数量/大小上限
+       图片数量/大小上限；harness 工具输出限长
+       （``QCOS_AI_TOOL_OUTPUT_MAX_CHARS``，默认关闭）
    * - 配置中的敏感信息
      - 模型项 ``API_KEY`` / ``VISION_API_KEY``、``EMBEDDING_API_KEY``
        等字段标记 ``sensitive``，输出时递归脱敏；模型清单接口不
@@ -608,6 +696,7 @@ AI.AGENT 配置项
 依赖（``pyproject.toml`` AI 相关）：
 
 - ``pydantic-ai==2.66.0``：Agent 框架
+- ``pydantic-ai-harness==0.66.0``：Agent capability（工具输出限长）
 - ``openai==3.41.0`` / ``anthropic==2.3.0``：LLM SDK
 - ``pgvector==0.5.1``：向量列支持
 - ``docutils``：RST AST 切分
