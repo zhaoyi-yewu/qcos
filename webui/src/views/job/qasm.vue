@@ -154,7 +154,11 @@
                     theme="qasm-light"
                     :options="editorOptions"
                     class="qasm-monaco-editor"
+                    show-edit-actions
                     @change="onEditorChange"
+                    @save="saveQasmDraft"
+                    @save-as="saveQasmTabAs"
+                    @open="openQasmFile"
                   />
                 </div>
                 <div
@@ -425,7 +429,8 @@ import {
   filterDevices,
   getDeviceStatusDisplay,
   isEmptyStr,
-  qasmParser
+  qasmParser,
+  downloadQasmFile
 } from '@/common/library'
 import { getFlavors } from '@/api/flavor'
 import MonacoEditor from '@/components/MonacoEditor/index.vue'
@@ -433,6 +438,8 @@ import AdvancedParamsEditor from '@/components/AdvancedParamsEditor/index.vue'
 import { Document, FullScreen, Odometer } from '@element-plus/icons-vue'
 // Use monaco editor.api directly to manage models (dispose stale ones)
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api'
+
+const QASM_TABS_DRAFT_KEY = 'qcos-job-submit-qasm-tabs-draft'
 
 const ADVANCED_PARAM_FIELDS = {
   driver_options: 'driverOptions',
@@ -1197,25 +1204,27 @@ export default {
       if (file.raw) {
         const reader = new FileReader()
         reader.onload = (e) => {
-          const content = e.target.result
-          const fileName = file.name
-          const newTabIndex = this.taskData.qasmTabs.length
-          const newTabId = this.taskData.nextTabId++
-          // dispose any stale monaco model bound to the new tab's model
-          // path; otherwise getOrCreateModel returns the cached stale model
-          // and the editor shows old code instead of the new file content
-          this.disposeTabModel(newTabId)
-          this.taskData.qasmTabs.push({
-            id: newTabId,
-            name: fileName,
-            code: content,
-            fromFile: true
-          })
-          this.taskData.activeQasmTab = newTabIndex
-          this.syncLeftHeight()
+          this.openQasmFile({ code: e.target.result, fileName: file.name })
         }
         reader.readAsText(file.raw)
       }
+    },
+
+    // Open source from the editor toolbar or the file upload control in a
+    // fresh tab, reusing the same model cleanup to avoid stale Monaco text.
+    openQasmFile({ code, fileName }) {
+      const newTabIndex = this.taskData.qasmTabs.length
+      const newTabId = this.taskData.nextTabId++
+      this.disposeTabModel(newTabId)
+      this.taskData.qasmTabs.push({
+        id: newTabId,
+        name: fileName,
+        code,
+        fromFile: true
+      })
+      this.taskData.activeQasmTab = newTabIndex
+      this.syncLeftHeight()
+      this.$message.success(`已打开 ${fileName}`)
     },
 
     // handle profiling all checkbox
@@ -1320,6 +1329,36 @@ export default {
       }
     },
 
+    // Save all tabs to browser storage without restoring them on page entry.
+    saveQasmDraft(value) {
+      const activeTab = this.taskData.qasmTabs[this.taskData.activeQasmTab]
+      if (!activeTab) {
+        this.$message.warning('请先新建代码标签')
+        return
+      }
+      activeTab.code = value
+      try {
+        localStorage.setItem(QASM_TABS_DRAFT_KEY, JSON.stringify({
+          tabs: this.taskData.qasmTabs,
+          activeQasmTab: this.taskData.activeQasmTab,
+          nextTabId: this.taskData.nextTabId
+        }))
+        this.$message.success(`已保存 ${this.taskData.qasmTabs.length} 个代码标签的草稿`)
+      } catch {
+        this.$message.error('草稿保存失败，请检查浏览器存储空间')
+      }
+    },
+    saveQasmTabAs(value) {
+      const tab = this.taskData.qasmTabs[this.taskData.activeQasmTab]
+      if (!tab) {
+        this.$message.warning('请先新建代码标签')
+        return
+      }
+      const baseName = tab.name || `代码${this.taskData.activeQasmTab + 1}`
+      downloadQasmFile(value, baseName)
+      this.$message.success('当前代码已下载')
+    },
+
     // handle content change from monaco editor -- update active tab code
     onEditorChange(value) {
       const tab = this.taskData.qasmTabs[this.taskData.activeQasmTab]
@@ -1355,50 +1394,64 @@ export default {
       ].filter(Boolean)
     },
 
-    submitForm() {
-      const hasPendingChanges = this.getAdvancedParamEditors().some(
-        editor => editor.hasPendingChanges()
-      )
-      if (hasPendingChanges) {
-        this.$message.error('请先确认应用或重置尚未保存的高级参数修改！')
-        return
+    async submitForm() {
+      const requestData = await this.getSubmitRequestData()
+      if (requestData) {
+        this.doSubmit(requestData)
       }
-      this.$refs.taskForm.validate((valid) => {
-        if (!valid) {
-          this.$message.error('请完善作业提交信息！')
+    },
+
+    getSubmitRequestData() {
+      return new Promise((resolve) => {
+        const hasPendingChanges = this.getAdvancedParamEditors().some(
+          editor => editor.hasPendingChanges()
+        )
+        if (hasPendingChanges) {
+          this.$message.error('请先确认应用或重置尚未保存的高级参数修改！')
+          resolve(null)
           return
         }
-
-        // flavor mode requires a resource spec selection; otherwise the
-        // request would lack both backend and flavor_id
-        if (this.taskData.scheduleMode === 'flavor' && !this.taskData.taskFlavor) {
-          this.$message.error('请选择资源规格 (flavor)！')
-          return
-        }
-
-        // build source_codes from qasm tabs in order
-        const source_codes = []
-
-        if (this.taskData.qasmTabs.length === 0) {
-          this.$message.error('QASM源代码至少有1个！')
-          return
-        }
-
-        // add codes from qasm tabs only (in order)
-        this.taskData.qasmTabs.forEach((tab, index) => {
-          if (tab.code && tab.code.trim()) {
-            source_codes.push(qasmParser(tab.name || `tab_${index}.qasm`, tab.code))
+        this.$refs.taskForm.validate((valid) => {
+          if (!valid) {
+            this.$message.error('请完善作业提交信息！')
+            resolve(null)
+            return
           }
+
+          // flavor mode requires a resource spec selection; otherwise the
+          // request would lack both backend and flavor_id
+          if (this.taskData.scheduleMode === 'flavor' && !this.taskData.taskFlavor) {
+            this.$message.error('请选择资源规格 (flavor)！')
+            resolve(null)
+            return
+          }
+
+          // build source_codes from qasm tabs in order
+          const source_codes = []
+
+          if (this.taskData.qasmTabs.length === 0) {
+            this.$message.error('QASM源代码至少有1个！')
+            resolve(null)
+            return
+          }
+
+          // add codes from qasm tabs only (in order)
+          this.taskData.qasmTabs.forEach((tab, index) => {
+            if (tab.code && tab.code.trim()) {
+              source_codes.push(qasmParser(tab.name || `tab_${index}.qasm`, tab.code))
+            }
+          })
+          if (source_codes.length === 0) {
+            this.$message.error('QASM源代码至少有1个！')
+            resolve(null)
+            return
+          }
+          resolve(this.buildRequestData(source_codes))
         })
-        if (source_codes.length === 0) {
-          this.$message.error('QASM源代码至少有1个！')
-          return
-        }
-        this.doSubmit(source_codes)
       })
     },
 
-    doSubmit(source_codes) {
+    buildRequestData(source_codes) {
       const driverOptions = this.taskData.driverOptions || null
       const transpilerOptions = this.taskData.transpilerOptions || null
 
@@ -1488,6 +1541,10 @@ export default {
         requestData.backend = this.taskData.taskBackend
       }
 
+      return requestData
+    },
+
+    doSubmit(requestData) {
       submitJob(requestData)
         .then((response) => {
           if (!response.error) {

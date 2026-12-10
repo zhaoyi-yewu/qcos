@@ -55,7 +55,20 @@
               </el-select>
             </div>
             <div class="header-actions">
-              <el-button type="primary" @click="handleSubmit">提交作业</el-button>
+              <el-dropdown
+                split-button
+                type="primary"
+                :disabled="!currentComponent || previewLoading"
+                @click="handleSubmit"
+                @command="handleSubmitCommand"
+              >
+                提交作业
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="preview">提交预览</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
               <el-button @click="handleReset">重置</el-button>
             </div>
           </div>
@@ -73,6 +86,58 @@
         :flavor-options="sharedFlavorOptions"
       />
     </div>
+    <el-dialog
+      v-model="previewVisible"
+      title="提交预览"
+      width="80%"
+      class="job-submit-preview-dialog"
+      append-to-body
+      align-center
+      draggable
+      :close-on-click-modal="false"
+      @mousedown.capture="pinDialogForResize"
+    >
+      <el-descriptions :column="1" border>
+        <el-descriptions-item label="HTTP Method">
+          <el-tag type="primary">{{ previewRequest.method }}</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="URL">
+          <code class="preview-url">{{ previewRequest.url }}</code>
+        </el-descriptions-item>
+      </el-descriptions>
+      <div class="preview-section">
+        <div class="preview-section-title">Body (JSON)</div>
+        <div class="preview-code-box">
+          <el-button
+            class="preview-copy-button"
+            type="primary"
+            size="small"
+            plain
+            @click="copyPreviewContent(previewRequest.body)"
+          >复制内容</el-button>
+          <pre class="preview-code">{{ previewRequest.body }}</pre>
+        </div>
+      </div>
+      <div class="preview-section">
+        <div class="preview-section-title">curl命令</div>
+        <div class="preview-code-box">
+          <el-button
+            class="preview-copy-button"
+            type="primary"
+            size="small"
+            plain
+            @click="copyPreviewContent(previewRequest.curl)"
+          >复制内容</el-button>
+          <pre class="preview-code">{{ previewRequest.curl }}</pre>
+        </div>
+        <div v-if="previewRequest.hasAuthToken" class="preview-auth-tip">
+          认证令牌已隐藏；执行前请将命令中的 &lt;TOKEN&gt; 替换为当前登录令牌。
+        </div>
+      </div>
+      <template #footer>
+        <el-button type="primary" @click="previewVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -83,6 +148,10 @@ import QuboSubmit from './qubo.vue'
 import { queryVersion } from '@/api/version'
 import { getDevices } from '@/api/device'
 import { getFlavors } from '@/api/flavor'
+import { buildJsonrpcRequest } from '@/api/jsonrpc'
+import { useConfigStore } from '@/store/modules/config'
+import { getSession } from '@/utils/session'
+import { pinDialogForResize } from '@/common/library'
 
 // Code types that should use the QUBO matrix submit page
 const QUBO_CODE_TYPES = ['qubo']
@@ -119,13 +188,23 @@ export default {
       // per upstream endpoint regardless of catalog/code-type switches
       sharedVersionData: null,
       sharedDevicesDetails: null,
-      sharedFlavorOptions: null
+      sharedFlavorOptions: null,
+      previewVisible: false,
+      previewLoading: false,
+      previewRequest: {
+        method: '',
+        url: '',
+        body: '',
+        curl: '',
+        hasAuthToken: false
+      }
     }
   },
   created() {
     this.fetchAllData()
   },
   methods: {
+    pinDialogForResize,
     // Fetch all upstream data (version capabilities, device list, flavor
     // list) exactly once on page entry, in parallel; the results are
     // stored on shared* data fields and forwarded to the active child
@@ -253,6 +332,122 @@ export default {
       }
     },
 
+    handleSubmitCommand(command) {
+      if (command === 'preview') {
+        this.handlePreview()
+      }
+    },
+
+    // Build the exact JSON-RPC request used by submitJob without sending it
+    async handlePreview() {
+      const comp = this.$refs.submitComp
+      if (!comp || typeof comp.getSubmitRequestData !== 'function') {
+        this.$message.error('当前作业类型不支持提交预览')
+        return
+      }
+      this.previewLoading = true
+      try {
+        const requestData = await comp.getSubmitRequestData()
+        if (!requestData) return
+
+        const endpoint = '/v1/job/submit_job'
+        const requestConfig = buildJsonrpcRequest(
+          endpoint, 'submit_job', requestData
+        )
+        const cfg = useConfigStore()
+        const session = cfg.activeEndpointName
+          ? getSession(cfg.activeEndpointName)
+          : null
+        const hasAuthToken = Boolean(session && session.token)
+        const endpointConfig = cfg.activeEndpoint || {}
+        const backendBase = endpointConfig.backend_url || endpointConfig.url || ''
+        const backendUrl = `${backendBase.replace(/\/$/, '')}${endpoint}`
+        const url = new URL(backendUrl, window.location.origin).href
+        const absoluteConfig = { ...requestConfig, url: url }
+        this.previewRequest = {
+          method: requestConfig.method.toUpperCase(),
+          url: url,
+          body: JSON.stringify(requestConfig.data, null, 2),
+          curl: this.buildCurlCommand(absoluteConfig, hasAuthToken),
+          hasAuthToken: hasAuthToken
+        }
+        this.previewVisible = true
+      } catch (error) {
+        console.error('生成作业提交预览失败:', error)
+        this.$message.error('生成提交预览失败，请检查表单内容')
+      } finally {
+        this.previewLoading = false
+      }
+    },
+
+    buildCurlCommand(requestConfig, hasAuthToken) {
+      const lines = [
+        `curl --request ${requestConfig.method.toUpperCase()} \\`,
+        `  --url ${this.shellQuote(requestConfig.url)} \\`,
+        `  --header ${this.shellQuote('Content-Type: application/json')} \\`
+      ]
+      if (hasAuthToken) {
+        lines.push(`  --header ${this.shellQuote('Authorization: Bearer <TOKEN>')} \\`)
+      }
+      lines.push(`  --data ${this.shellQuote(JSON.stringify(requestConfig.data))}`)
+      return lines.join('\n')
+    },
+
+    // POSIX shell quoting keeps source code and user input intact in curl
+    shellQuote(value) {
+      return "'" + String(value).replace(/'/g, "'\"'\"'") + "'"
+    },
+
+    async copyPreviewContent(content) {
+      let copied = false
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(content)
+          copied = true
+        } catch {
+          copied = false
+        }
+      }
+      if (!copied) {
+        try {
+          copied = this.copyPreviewWithFallback(content)
+        } catch {
+          copied = false
+        }
+      }
+      if (copied) {
+        this.$message.success('复制成功')
+      } else {
+        this.$message.error('复制失败，请手动复制')
+      }
+    },
+
+    // execCommand fallback supports QCOS deployments served over plain HTTP
+    copyPreviewWithFallback(content) {
+      const activeElement = document.activeElement
+      const textarea = document.createElement('textarea')
+      textarea.value = content
+      textarea.setAttribute('readonly', 'readonly')
+      textarea.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;'
+      const container = document.querySelector(
+        '.job-submit-preview-dialog .el-dialog__body'
+      ) || document.body
+      container.appendChild(textarea)
+      let copied = false
+      try {
+        textarea.focus()
+        textarea.select()
+        textarea.setSelectionRange(0, textarea.value.length)
+        copied = document.execCommand('copy')
+      } finally {
+        textarea.remove()
+        if (activeElement && typeof activeElement.focus === 'function') {
+          activeElement.focus()
+        }
+      }
+      return copied
+    },
+
     handleReset() {
       const comp = this.$refs.submitComp
       if (comp && typeof comp.resetForm === 'function') {
@@ -337,5 +532,81 @@ export default {
 .submit-content :deep(.task-submit-container) {
   padding: 0;
   background: transparent;
+}
+
+.preview-url {
+  color: var(--el-text-color-primary);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.preview-section {
+  margin-top: 18px;
+}
+
+.preview-section-title {
+  margin-bottom: 8px;
+  color: var(--el-text-color-primary);
+  font-weight: 700;
+}
+
+.preview-code {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 36vh;
+  margin: 0;
+  padding: 12px 88px 12px 12px;
+  overflow: auto;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: text;
+}
+
+.preview-code-box {
+  position: relative;
+}
+
+.preview-copy-button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+}
+
+.preview-auth-tip {
+  margin-top: 8px;
+  color: var(--el-color-warning);
+  font-size: 12px;
+}
+
+:global(.job-submit-preview-dialog.el-dialog) {
+  display: flex;
+  flex-direction: column;
+  min-width: 480px;
+  min-height: 420px;
+  max-width: 95vw;
+  max-height: 90vh;
+  margin: auto;
+  overflow: hidden;
+  resize: both;
+}
+
+:global(.job-submit-preview-dialog .el-dialog__header),
+:global(.job-submit-preview-dialog .el-dialog__footer) {
+  flex-shrink: 0;
+}
+
+:global(.job-submit-preview-dialog .el-dialog__body) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 </style>
