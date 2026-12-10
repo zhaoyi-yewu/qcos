@@ -57,6 +57,11 @@ DISK_FULL_PATTERN = re.compile(
     r"no space left on device|disk full", re.IGNORECASE
 )
 QCOS_PROCESS_PATTERN = re.compile(r"qcos-api(?:\.py)?|wy_qcos\.server")
+SENSITIVE_KEY_PATTERN = re.compile(
+    r"token|password|passwd|secret|api[_-]?key|credential", re.IGNORECASE
+)
+WILDCARD_LISTEN_ADDRESSES = {"0.0.0.0", "::", "*"}
+MIN_SECRET_LENGTH = 8
 SEVERITY_LABELS = {
     "OK": "OK",
     "INFO": "Info",
@@ -126,6 +131,24 @@ class Diagnostics:
 def config_value(config, section, key, default=None):
     """Read a setting directly from the selected QCOS config file."""
     return config.get(section, {}).get(key, default)
+
+
+def iter_config_fields(config, prefix=""):
+    """Yield scalar TOML fields as (path, key, value) tuples."""
+    for key, value in config.items():
+        key = str(key)
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict):
+            yield from iter_config_fields(value, path)
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                item_path = f"{path}[{index}]"
+                if isinstance(item, dict):
+                    yield from iter_config_fields(item, item_path)
+                else:
+                    yield item_path, key, item
+        else:
+            yield path, key, value
 
 
 def as_bool(value):
@@ -356,6 +379,127 @@ def check_config(diagnostics, config, config_dir):
         )
 
 
+def secret_strength_problems(value):
+    """Return password-strength problems without exposing the value."""
+    problems = []
+    if len(value) < MIN_SECRET_LENGTH:
+        problems.append(f"fewer than {MIN_SECRET_LENGTH} characters")
+    character_classes = [
+        any(char.islower() for char in value),
+        any(char.isupper() for char in value),
+        any(char.isdigit() for char in value),
+        any(not char.isalnum() and not char.isspace() for char in value),
+    ]
+    if sum(character_classes) < 3:
+        problems.append("fewer than 3 character classes")
+    return problems
+
+
+def check_sensitive_value(diagnostics, location, value):
+    """Check one sensitive string and return its storage classification."""
+    if not value.strip():
+        return "empty"
+    if value.startswith("++"):
+        return "encrypted"
+    if ENV_PATTERN.fullmatch(value):
+        return "environment"
+    diagnostics.add(
+        "WARNING",
+        "Security",
+        f"{location} contains an unencrypted sensitive value.",
+        "Encrypt the value with QCOS encryption tooling so that the "
+        "stored value starts with '++'.",
+    )
+    problems = secret_strength_problems(value)
+    if problems:
+        diagnostics.add(
+            "WARNING",
+            "Security",
+            f"{location} has a weak plaintext sensitive value: "
+            + "; ".join(problems)
+            + ".",
+            f"Use at least {MIN_SECRET_LENGTH} characters and at least 3 "
+            "of these classes: uppercase, lowercase, digits, and symbols; "
+            "then encrypt the value.",
+        )
+    return "plaintext"
+
+
+def check_sensitive_fields(diagnostics, config, config_file, config_dir):
+    """Check sensitive fields in the main and device TOML files."""
+    configurations = []
+    if config:
+        configurations.append((config_file, config))
+    if config_dir.is_dir():
+        try:
+            paths = sorted(config_dir.rglob("*.toml"))
+        except OSError as exc:
+            diagnostics.add(
+                "WARNING",
+                "Security",
+                f"Sensitive field scan cannot read {config_dir}: "
+                f"{one_line(exc)}",
+                "Check directory permissions and rerun the scan.",
+            )
+            paths = []
+        for path in paths:
+            if path == config_file:
+                continue
+            try:
+                with path.open("rb") as stream:
+                    device_config = tomllib.load(stream)
+            except (OSError, tomllib.TOMLDecodeError) as exc:
+                diagnostics.add(
+                    "WARNING",
+                    "Security",
+                    f"Sensitive field scan failed for {path}: {one_line(exc)}",
+                    "Fix TOML syntax and file permissions before rerunning "
+                    "the security scan.",
+                )
+                continue
+            configurations.append((path, device_config))
+
+    counts = {"empty": 0, "encrypted": 0, "environment": 0, "plaintext": 0}
+    for path, file_config in configurations:
+        for field_path, key, value in iter_config_fields(file_config):
+            if not SENSITIVE_KEY_PATTERN.search(key):
+                continue
+            if not isinstance(value, str):
+                continue
+            location = f"{path}: {field_path}"
+            classification = check_sensitive_value(
+                diagnostics, location, value
+            )
+            counts[classification] += 1
+    checked = counts["encrypted"] + counts["environment"] + counts["plaintext"]
+    if not checked:
+        if configurations:
+            diagnostics.add(
+                "INFO",
+                "Security",
+                "No non-empty sensitive string fields found in "
+                f"{len(configurations)} configuration files.",
+            )
+        return
+    if not counts["plaintext"]:
+        diagnostics.add(
+            "OK",
+            "Security",
+            f"Checked {checked} non-empty sensitive fields: "
+            f"{counts['encrypted']} encrypted and "
+            f"{counts['environment']} environment references; no plaintext "
+            "values found.",
+        )
+    else:
+        diagnostics.add(
+            "INFO",
+            "Security",
+            f"Checked {checked} non-empty sensitive fields and found "
+            f"{counts['plaintext']} plaintext values; sensitive values were "
+            "not displayed.",
+        )
+
+
 def check_cpu_and_memory(diagnostics):
     """Check sustained load and currently available memory."""
     if hasattr(os, "getloadavg"):
@@ -480,6 +624,127 @@ def check_disks(diagnostics, warning, critical):
                 f"{len(filesystems)} mount points have {name} usage below "
                 f"{warning}%.",
             )
+
+
+def parse_listen_endpoint(endpoint):
+    """Split a numeric ss/netstat local endpoint into host and port."""
+    host, separator, port = endpoint.strip().rpartition(":")
+    if not separator or not port.isdigit():
+        return None
+    host = host.strip()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    host = host.split("%", 1)[0]
+    port_number = int(port)
+    if not 1 <= port_number <= 65535:
+        return None
+    return host, port_number
+
+
+def parse_listening_sockets(output, local_column):
+    """Parse listening TCP/UDP endpoints from ss or netstat output."""
+    listeners = set()
+    protocols = {"tcp", "tcp6", "udp", "udp6"}
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) <= local_column or fields[0].lower() not in protocols:
+            continue
+        endpoint = parse_listen_endpoint(fields[local_column])
+        if endpoint is None:
+            continue
+        host, port = endpoint
+        listeners.add((fields[0].lower(), host, port))
+    return sorted(listeners)
+
+
+def configured_listen_ports(config):
+    """Collect valid ports from main-config keys containing _PORT."""
+    ports = {}
+    for path, key, value in iter_config_fields(config):
+        if "_PORT" not in key.upper() or isinstance(value, bool):
+            continue
+        try:
+            port = int(value)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= port <= 65535:
+            ports.setdefault(port, []).append(path)
+    return ports
+
+
+def check_listening_ports(diagnostics, config):
+    """Check only configured _PORT values for wildcard listen addresses."""
+    port_fields = configured_listen_ports(config)
+    if not port_fields:
+        diagnostics.add(
+            "INFO",
+            "Network",
+            "No valid *_PORT settings found; skipping listen address check.",
+        )
+        return
+    commands = [
+        ("ss", ["ss", "-lntu"], 4),
+        ("netstat", ["netstat", "-lntu"], 3),
+    ]
+    errors = []
+    for name, arguments, local_column in commands:
+        result = diagnostics.command(arguments)
+        if result is None:
+            continue
+        if result.returncode != 0:
+            error = one_line(result.stderr) or "unknown command error"
+            errors.append(f"{name}: {error}")
+            continue
+        listeners = parse_listening_sockets(result.stdout, local_column)
+        matched_listeners = [
+            item for item in listeners if item[2] in port_fields
+        ]
+        if not matched_listeners:
+            diagnostics.add(
+                "INFO",
+                "Network",
+                f"None of the {len(port_fields)} configured *_PORT ports "
+                f"are listening according to {name}.",
+            )
+            return
+        wildcard_listeners = [
+            item
+            for item in matched_listeners
+            if item[1] in WILDCARD_LISTEN_ADDRESSES
+        ]
+        for protocol, address, port in wildcard_listeners:
+            fields = ", ".join(port_fields[port])
+            diagnostics.add(
+                "WARNING",
+                "Network",
+                f"{protocol} port {port} ({fields}) listens on wildcard "
+                f"address {address}.",
+                "Bind the service to a required interface, or use a "
+                "firewall or security group to restrict untrusted access.",
+            )
+        if not wildcard_listeners:
+            diagnostics.add(
+                "OK",
+                "Network",
+                f"Checked {len(matched_listeners)} listening sockets for "
+                f"{len(port_fields)} configured *_PORT ports; none use "
+                "wildcard addresses.",
+            )
+        return
+    if errors:
+        diagnostics.add(
+            "WARNING",
+            "Network",
+            "Listening port check failed: " + "; ".join(errors),
+            "Check ss/netstat availability and current user permissions.",
+        )
+    else:
+        diagnostics.add(
+            "INFO",
+            "Network",
+            "Neither ss nor netstat is available; skipping listening "
+            "port check.",
+        )
 
 
 def check_processes(diagnostics):
@@ -1173,14 +1438,18 @@ def main(argv=None):
         "Starting read-only diagnostics; services will not be restarted, "
         "files will not be cleaned up, and databases will not be modified."
     )
-    config = load_config(diagnostics, args.config_file.expanduser())
-    check_config(diagnostics, config, args.config_dir.expanduser())
+    config_file = args.config_file.expanduser()
+    config_dir = args.config_dir.expanduser()
+    config = load_config(diagnostics, config_file)
+    check_config(diagnostics, config, config_dir)
+    check_sensitive_fields(diagnostics, config, config_file, config_dir)
     check_cpu_and_memory(diagnostics)
     check_disks(diagnostics, args.disk_warning, args.disk_critical)
     qcos_process = check_processes(diagnostics)
     qcos_container = check_containers(diagnostics)
     check_failed_services(diagnostics)
     if config:
+        check_listening_ports(diagnostics, config)
         check_databases(
             diagnostics, config, args.network_timeout, args.skip_network
         )
