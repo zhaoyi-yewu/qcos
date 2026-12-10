@@ -1241,8 +1241,8 @@ class MCTSRouting(ABC):
         dg_qct = search_tree.to_dg()
         dg_qct.num_q = max(list(ag.nodes)) + 1
 
-        # 获取映射后的IR（分解SWAP门）
-        mapped_ir = dg_qct.to_ir(decompose_swap=True)
+        # 获取映射后的IR，保留SWAP门供后续基础门分解
+        mapped_ir = dg_qct.to_ir(decompose_swap=False)
 
         # 计算SWAP映射
         swaps = search_tree.get_swaps()
