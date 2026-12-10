@@ -42,10 +42,10 @@
         <el-descriptions-item label="最大量子比特数">
           {{ flavorDetails.max_qubits ?? '-' }}
         </el-descriptions-item>
-        <el-descriptions-item label="单比特门保真度">
+        <el-descriptions-item label="最小单比特门保真度">
           {{ flavorDetails.gate_fidelity_1q_min ?? '-' }}
         </el-descriptions-item>
-        <el-descriptions-item label="双比特门保真度">
+        <el-descriptions-item label="最小双比特门保真度">
           {{ flavorDetails.gate_fidelity_2q_min ?? '-' }}
         </el-descriptions-item>
         <el-descriptions-item label="创建时间">

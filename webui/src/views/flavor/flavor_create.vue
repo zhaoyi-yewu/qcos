@@ -70,7 +70,7 @@
             />
           </el-form-item>
 
-          <el-form-item label="单比特门保真度" prop="gate_fidelity_1q_min">
+          <el-form-item label="最小单比特门保真度" prop="gate_fidelity_1q_min">
             <el-input-number
               v-model="form.gate_fidelity_1q_min"
               :min="0"
@@ -82,7 +82,7 @@
             />
           </el-form-item>
 
-          <el-form-item label="双比特门保真度" prop="gate_fidelity_2q_min">
+          <el-form-item label="最小双比特门保真度" prop="gate_fidelity_2q_min">
             <el-input-number
               v-model="form.gate_fidelity_2q_min"
               :min="0"
