@@ -17,21 +17,22 @@ import request from '@/utils/request'
 import { useConfigStore } from '@/store/modules/config'
 
 /**
- * Send a JSON-RPC 2.0 request to the backend.
+ * Build a JSON-RPC 2.0 axios request config.
  *
  * @param {string} endpoint - API endpoint path (e.g. '/v1/device/get_device')
  * @param {string} method - JSON-RPC method name
  * @param {object} body - request body params
- * @returns {Promise} axios response promise
+ * @param {object} query - optional query params
+ * @returns {object} axios request config
  */
-export function jsonrpcRequest(endpoint, method, body = {}, query = null) {
+export function buildJsonrpcRequest(endpoint, method, body = {}, query = null) {
   const cfg = useConfigStore()
   const base = cfg.activeEndpoint ? cfg.activeEndpoint.url : ''
   const params = { body: body }
   if (query) {
     params.query = query
   }
-  return request({
+  return {
     url: `${base}${endpoint}`,
     method: 'post',
     headers: {
@@ -43,7 +44,11 @@ export function jsonrpcRequest(endpoint, method, body = {}, query = null) {
       method: method,
       params: params
     }
-  })
+  }
+}
+
+export function jsonrpcRequest(endpoint, method, body = {}, query = null) {
+  return request(buildJsonrpcRequest(endpoint, method, body, query))
 }
 
 /**
