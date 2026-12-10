@@ -46,6 +46,7 @@ class DriverGateBase(DriverBase):
         # supported basis gates, subclasses should override this
         self.supported_basis_gates = []
         # transpiler_option schema for specific driver
+        # override the default transpiler options
         self.transpiler_options_schema = {
             "optimization_level": (
                 Optional(

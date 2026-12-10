@@ -548,6 +548,7 @@ class TestDriverLogicalQubit:
                         "xeb_fidelity": 0.99,
                         "t1": 100.0,
                         "t2": 80.0,
+                        "t2_star": 12.0,
                         "measure_f0": 0.98,
                         "measure_f1": 0.97,
                     }
@@ -578,6 +579,8 @@ class TestDriverLogicalQubit:
         assert "calibration" in info["details"]
         assert "last_updated_at" in info["details"]["calibration"]
         assert "qubit_metrics" in info["details"]["calibration"]
+        qubit_metrics = info["details"]["calibration"]["qubit_metrics"]
+        assert qubit_metrics[0]["t2_star"] == 12.0
         assert "coupler_metrics" in info["details"]["calibration"]
         assert info["details"]["vendor_job_count"] == {
             "queued": 2,

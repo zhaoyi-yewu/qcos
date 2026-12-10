@@ -14,7 +14,7 @@
   ``transpiler_options_schema`` 通用 schema（optimization_level、
   enable_transpiler、enable_na_move、na_mapping_type、enable_mapping、
   sc_mapping_options、enable_wirecut 等）
-- ``DriverWuyueBase(DriverGateBase)`` - 吾越驱动基类
+- ``DriverWuyueBase(DriverGateBase)`` - 五岳驱动基类
 - ``DriverLogicalQubitBase(DriverGateBase)`` - 逻辑比特驱动基类
 - 各厂商驱动继承上述基类
 

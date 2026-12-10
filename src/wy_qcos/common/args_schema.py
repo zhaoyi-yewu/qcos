@@ -131,6 +131,7 @@ DEVICE_INFO_SCHEMA = {
                     Optional("xeb_fidelity"): Or(int, float),
                     Optional("t1"): Or(int, float),
                     Optional("t2"): Or(int, float),
+                    Optional("t2_star"): Or(int, float),
                     Optional("readout_fidelity_0"): Or(int, float),
                     Optional("readout_fidelity_1"): Or(int, float),
                 }
