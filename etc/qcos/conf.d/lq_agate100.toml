@@ -8,11 +8,9 @@ description = "逻辑比特 AGate-100"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/lq_agate100/lq_agate100.log
-device_log_file = "/var/log/qcos/devices/lq_agate100/lq_agate100.log"
+# device_log_file = /var/log/qcos/devices/lq_agate100/dev-lq_agate100.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/lq_agate100/mgr-lq_agate100.log
@@ -30,27 +28,29 @@ device_log_file = "/var/log/qcos/devices/lq_agate100/lq_agate100.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 # [Optional] max job wait time, default value is 604800 seconds (7 days)
-max_job_wait_time = 604800
+# max_job_wait_time = 604800
 
 # [Optional] job query interval, default value is 5 seconds
-job_query_interval = 5
+# job_query_interval = 5
 
+# [Required] backend credentials
 chip_name = "AGate-100"
 token = ""
 url = "https://cloud.logicalqubit.com"
 
 [lq_agate100.device_monitor]
 # [Optional] enable device monitor
+# enable_device_monitor = true
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/lq_agate100/monitor-lq_agate100.log"
+# monitor_log_file = "/var/log/qcos/devices/lq_agate100/mon-lq_agate100.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
 
 [lq_agate100.transpiler.qpu_configs]
 qubits = 101

@@ -3,29 +3,54 @@ alias_name = "启科量子 AbaQu100"
 driver = "DriverQudoorAbaQu100"
 description = "启科量子 AbaQu100"
 
-debug = false
+# [Optional] enable or disable the device
+# enable = true
 
-device_log_file = "/var/log/qcos/devices/qudoor_abaqu100/qudoor_abaqu100.log"
+# [Optional] debug
+# debug = false
 
-max_queued_jobs = -1
+# [Optional] device log file path
+# device_log_file = /var/log/qcos/devices/quafu_shenglian/dev-quafu_shenglian.log
 
-max_job_wait_time = 604800
+# [Optional] device manager log file path
+# mgr_log_file = /var/log/qcos/devices/quafu_shenglian/mgr-quafu_shenglian.log
 
-job_query_interval = 5
+# [Optional] log format string
+# log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
 
+# [Optional] log rotate, max_size (MB). default: 10MB
+# log_rotate_max_size_mb = 10
+
+# [Optional] log rotate, backup count. default: -1 (-1 means unlimited)
+# log_rotate_backup_count = -1
+
+# [Optional] log rotate, compression. default: true
+# log_rotate_compression = true
+
+# [Optional] max queued jobs, -1 means unlimited
+# max_queued_jobs = -1
+
+# [Optional] max job wait time, default value is 604800 seconds (7 days)
+# max_job_wait_time = 604800
+
+# [Optional] job query interval, default value is 5 seconds
+# job_query_interval = 5
+
+# [Required] backend credentials
 url = ""
-
 client_id = ""
-
 device_code = ""
-
 sign_secret = ""
-
 eng_code = ""
-
 user_id = ""
 
 [qudoor_abaqu100.device_monitor]
+# [Optional] enable device monitor
+# enable_device_monitor = true
 enable_device_monitor = true
-monitor_log_file = "/var/log/qcos/devices/qudoor_abaqu100/monitor-qudoor_abaqu100.log"
-polling_interval = 60
+
+# [Optional] device monitor log file path
+# monitor_log_file = "/var/log/qcos/devices/qudoor_abaqu100/mon-qudoor_abaqu100.log"
+
+# [Optional] monitor polling interval (secs)
+# polling_interval = 60

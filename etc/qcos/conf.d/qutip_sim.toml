@@ -11,11 +11,9 @@ description = "Qutip模拟器(qutip-sim)"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/qutip_sim/qutip_sim.log
-device_log_file = "/var/log/qcos/devices/qutip_sim/qutip_sim.log"
+# device_log_file = /var/log/qcos/devices/qutip_sim/dev-qutip_sim.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/qutip_sim/mgr-qutip_sim.log
@@ -33,17 +31,18 @@ device_log_file = "/var/log/qcos/devices/qutip_sim/qutip_sim.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 [qutip_sim.device_monitor]
 # [Optional] enable device monitor
+# enable_device_monitor = false
 enable_device_monitor = false
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/qutip_sim/monitor-qutip_sim.log"
+# monitor_log_file = "/var/log/qcos/devices/qutip_sim/mon-qutip_sim.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
 
 [qutip_sim.transpiler.qpu_configs]
 qubits = 6

@@ -11,11 +11,9 @@ description = "Qutip模拟器(支持ASHN)"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/qutip_ashn_sim/qutip_ashn_sim.log
-device_log_file = "/var/log/qcos/devices/qutip_ashn_sim/qutip_ashn_sim.log"
+# device_log_file = /var/log/qcos/devices/qutip_ashn_sim/dev-qutip_ashn_sim.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/qutip_ashn_sim/mgr-qutip_ashn_sim.log
@@ -33,17 +31,18 @@ device_log_file = "/var/log/qcos/devices/qutip_ashn_sim/qutip_ashn_sim.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 [qutip_ashn_sim.device_monitor]
 # [Optional] enable device monitor
+# enable_device_monitor = false
 enable_device_monitor = false
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/qutip_ashn_sim/monitor-qutip_ashn_sim.log"
+# monitor_log_file = "/var/log/qcos/devices/qutip_ashn_sim/mon-qutip_ashn_sim.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
 
 [qutip_ashn_sim.transpiler.qpu_configs]
 qubits = 6

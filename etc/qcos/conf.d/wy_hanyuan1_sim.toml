@@ -11,11 +11,9 @@ description = "WY-中科酷原 汉原1(wy_hanyuan1_sim)"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/wy_hanyuan1_sim/wy_hanyuan1_sim.log
-device_log_file = "/var/log/qcos/devices/wy_hanyuan1_sim/wy_hanyuan1_sim.log"
+# device_log_file = /var/log/qcos/devices/wy_hanyuan1_sim/dev-wy_hanyuan1_sim.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/wy_hanyuan1_sim/mgr-wy_hanyuan1_sim.log
@@ -33,14 +31,15 @@ device_log_file = "/var/log/qcos/devices/wy_hanyuan1_sim/wy_hanyuan1_sim.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 # [Optional] max job wait time, default value is 604800 seconds (7 days)
-max_job_wait_time = 604800
+# max_job_wait_time = 604800
 
 # [Optional] job query interval, default value is 5 seconds
-job_query_interval = 5
+# job_query_interval = 5
 
+# [Required] backend credentials
 ip_address = "127.0.0.1"
 port = 8282
 client_id = "12345678"
@@ -54,7 +53,7 @@ password_pri_key = ""
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/wy_hanyuan1_sim/monitor-wy_hanyuan1_sim.log"
+# monitor_log_file = "/var/log/qcos/devices/wy_hanyuan1_sim/mon-wy_hanyuan1_sim.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60

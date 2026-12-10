@@ -8,11 +8,9 @@ description = "北京量子院 夸父-Shenglian"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/quafu_shenglian/quafu_shenglian.log
-device_log_file = "/var/log/qcos/devices/quafu_shenglian/quafu_shenglian.log"
+# device_log_file = /var/log/qcos/devices/quafu_shenglian/dev-quafu_shenglian.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/quafu_shenglian/mgr-quafu_shenglian.log
@@ -30,14 +28,15 @@ device_log_file = "/var/log/qcos/devices/quafu_shenglian/quafu_shenglian.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 # [Optional] max job wait time, default value is 604800 seconds (7 days)
-max_job_wait_time = 604800
+# max_job_wait_time = 604800
 
 # [Optional] job query interval, default value is 5 seconds
-job_query_interval = 5
+# job_query_interval = 5
 
+# [Required] backend credentials
 chip_name = "Shenglian"
 token = ""
 url = ""
@@ -47,10 +46,10 @@ url = ""
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/quafu_shenglian/monitor-quafu_shenglian.log"
+# monitor_log_file = "/var/log/qcos/devices/quafu_shenglian/mon-quafu_shenglian.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
 
 [quafu_shenglian.transpiler.qpu_configs]
 qubits = 84

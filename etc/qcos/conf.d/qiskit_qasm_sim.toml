@@ -11,11 +11,9 @@ description = "Qiskit QASM模拟器(qiskit-qasm-sim)"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/qiskit_qasm_sim/qiskit_qasm_sim.log
-device_log_file = "/var/log/qcos/devices/qiskit_qasm_sim/qiskit_qasm_sim.log"
+# device_log_file = /var/log/qcos/devices/qiskit_qasm_sim/dev-qiskit_qasm_sim.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/qiskit_qasm_sim/mgr-qiskit_qasm_sim.log
@@ -33,14 +31,14 @@ device_log_file = "/var/log/qcos/devices/qiskit_qasm_sim/qiskit_qasm_sim.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 [qiskit_qasm_sim.device_monitor]
 # [Optional] enable device monitor
 enable_device_monitor = false
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/qiskit_qasm_sim/monitor-qiskit_qasm_sim.log"
+# monitor_log_file = "/var/log/qcos/devices/qiskit_qasm_sim/mon-qiskit_qasm_sim.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
