@@ -134,9 +134,9 @@ export function streamChat({
               if (data.type === 'chunk' && onChunk) {
                 onChunk(data.delta)
               } else if (data.type === 'tool_call' && onToolCall) {
-                onToolCall(data.tool, data.args)
+                onToolCall(data.tool, data.args, data.tool_call_id)
               } else if (data.type === 'tool_result' && onToolResult) {
-                onToolResult(data.tool, data.result)
+                onToolResult(data.tool, data.result, data.tool_call_id)
               } else if (data.type === 'done' && onDone) {
                 onDone(data.message_id)
               } else if (data.type === 'error' && onError) {
@@ -213,6 +213,7 @@ export function streamChatAgui({
   enableRag = true,
   attachments = [],
   modelId = null,
+  reasoningEffort = null,
   onChunk,
   onThinking,
   onToolCall,
@@ -245,7 +246,9 @@ export function streamChatAgui({
       attachments,
       // Only send model_id when explicitly selected so older servers
       // keep receiving the legacy request shape.
-      ...(modelId ? { model_id: modelId } : {})
+      ...(modelId ? { model_id: modelId } : {}),
+      // Empty means follow the selected model's server-side config.
+      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {})
     }),
     signal // Attach abort signal
   })
@@ -310,9 +313,13 @@ export function streamChatAgui({
               // assistant's final answer.
               if (onThinking) onThinking(data.delta || '')
             } else if (type === 'TOOL_CALL_START') {
-              if (onToolCall) onToolCall(data.toolCallName, data.toolCallId)
+              if (onToolCall) {
+                onToolCall(data.toolCallName, data.args || {}, data.toolCallId)
+              }
             } else if (type === 'TOOL_CALL_RESULT') {
-              if (onToolResult) onToolResult(data.toolCallName || data.toolCallId, data.content)
+              if (onToolResult) {
+                onToolResult(data.toolCallName || '', data.content, data.toolCallId)
+              }
             } else if (type === 'TEXT_MESSAGE_END') {
               // Message-level framing event: no store callback needed,
               // the bubble content is already up to date. Acknowledge
