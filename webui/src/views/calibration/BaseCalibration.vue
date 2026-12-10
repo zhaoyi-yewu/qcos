@@ -127,7 +127,6 @@
               label="指标"
               width="120"
               fixed
-              align="center"
             />
 
             <!-- 动态扫描点列 -->
@@ -135,7 +134,6 @@
               v-for="(scan, index) in scanResults"
               :key="index"
               :label="`扫描点 ${index + 1}`"
-              align="center"
               width="100"
             >
               <template #default="{ row }">
