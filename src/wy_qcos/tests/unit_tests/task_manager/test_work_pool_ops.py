@@ -18,6 +18,7 @@
 """Unit tests for worker and work pool query operations."""
 
 import asyncio
+import concurrent.futures
 from unittest import mock
 
 import pytest
@@ -172,6 +173,66 @@ class TestWorkPoolQueries:
         assert result[0]["healthy"] is False
         assert result[0]["queues"][0]["healthy"] is None
         assert result[0]["queues"][0]["late_runs_count"] is None
+
+    def test_queue_status_queries_are_bounded(self, task_manager):
+        """Limit concurrent queue health requests to the configured cap."""
+        pool = _make_pool()
+        queues = [
+            _make_queue(f"queue-{index}", f"dev|dummy_{index}", index)
+            for index in range(1, 7)
+        ]
+        task_manager._client.read_work_pools.return_value = [pool]
+        task_manager._client.read_work_queues.return_value = queues
+        active = 0
+        max_active = 0
+
+        async def read_status(queue_id):
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return _make_queue_status()
+
+        task_manager._client.read_work_queue_status.side_effect = read_status
+        with mock.patch.object(
+            TaskFlowManager, "_WORK_POOL_QUERY_CONCURRENCY", 2
+        ):
+            result = task_manager.list_work_pools()
+
+        assert len(result[0]["queues"]) == 6
+        assert max_active == 2
+
+    def test_work_pool_query_timeout(self, task_manager):
+        """Stop waiting when a work pool query exceeds its deadline."""
+        with mock.patch.object(
+            TaskFlowManager, "_WORK_POOL_QUERY_TIMEOUT", 0.01
+        ):
+            with pytest.raises(asyncio.TimeoutError):
+                task_manager._run_work_pool_query(asyncio.sleep(1))
+
+    def test_work_pool_query_on_persistent_loop(self, task_manager):
+        """Complete queued queries without stopping the shared loop."""
+        task_manager._start_loop_thread()
+        try:
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=2
+            ) as executor:
+                futures = [
+                    executor.submit(
+                        task_manager._run_work_pool_query,
+                        asyncio.sleep(0.01, result=index),
+                    )
+                    for index in range(2)
+                ]
+                assert [future.result(timeout=2) for future in futures] == [
+                    0,
+                    1,
+                ]
+        finally:
+            task_manager.loop.call_soon_threadsafe(task_manager.loop.stop)
+            task_manager._loop_thread.join(timeout=2)
+        assert not task_manager._loop_thread.is_alive()
 
     def test_get_selected_work_pools(self, task_manager):
         """Read each requested pool and preserve the request order."""

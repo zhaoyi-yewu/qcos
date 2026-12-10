@@ -1,7 +1,7 @@
-Workflow 管理接口
+工作流管理接口
 =================
 
-Workflow 接口用于查询 Prefect Worker、Work Pool 和 Work Queue，以及重启指定 Worker。
+工作流(Workflow) 接口用于查询 Prefect Worker、Work Pool 和 Work Queue，以及重启指定 Worker。
 所有接口均需要管理员权限，统一使用 ``/v1/workflows`` 入口。
 
 .. list-table:: Workflow 管理接口规范

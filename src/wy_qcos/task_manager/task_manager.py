@@ -16,6 +16,7 @@
 # ----------------------------------------------------------------------
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import multiprocessing
@@ -59,11 +60,16 @@ logger = logging.getLogger(__name__)
 class TaskFlowManager:
     """Task manager based on prefect framework."""
 
+    _WORK_POOL_QUERY_CONCURRENCY = 8
+    _WORK_POOL_QUERY_TIMEOUT = 25.0
+
     def __init__(self):
         """Init TaskFlowManager."""
         self._client = None
         self._sync_client = None
         self.loop = None
+        self._loop_thread = None
+        self._work_pool_query_lock = threading.Lock()
         self.worker_status = False
         self.driver_manager = None
         self.device_manager = None
@@ -331,6 +337,18 @@ class TaskFlowManager:
             self.loop.run_until_complete(self.wait_workers())
             self.loop.run_until_complete(self.process_aggregation_job())
             self.run_device_monitor()
+            self._start_loop_thread()
+
+    def _start_loop_thread(self):
+        """Keep the Prefect client event loop running for async queries."""
+        if self._loop_thread is not None:
+            return
+        self._loop_thread = threading.Thread(
+            target=self.loop.run_forever,
+            name="qcos-prefect-client",
+            daemon=True,
+        )
+        self._loop_thread.start()
 
     def set_driver_manager(self, driver_manager):
         """Set driver manager.
@@ -847,19 +865,31 @@ class TaskFlowManager:
             return pool_type
         return "unknown"
 
-    async def _get_work_pool_info(self, pool):
+    @staticmethod
+    async def _run_work_pool_request(request, semaphore):
+        """Run a Prefect request with bounded concurrency."""
+        async with semaphore:
+            return await request
+
+    async def _get_work_pool_info(self, pool, semaphore):
         """Build work pool information including queue health details.
 
         Args:
             pool: Prefect work pool object
+            semaphore: semaphore limiting concurrent Prefect requests
 
         Returns:
             work pool information dict
         """
-        queues = await self._read_all_work_queues(pool.name)
+        queues = await self._run_work_pool_request(
+            self._read_all_work_queues(pool.name), semaphore
+        )
         queue_statuses = await asyncio.gather(
             *(
-                self._client.read_work_queue_status(queue.id)
+                self._run_work_pool_request(
+                    self._client.read_work_queue_status(queue.id),
+                    semaphore,
+                )
                 for queue in queues
             ),
             return_exceptions=True,
@@ -908,9 +938,17 @@ class TaskFlowManager:
 
     def _run_work_pool_query(self, query):
         """Run a work pool query on the Prefect client event loop."""
-        if self.loop.is_running():
-            return asyncio.run_coroutine_threadsafe(query, self.loop).result()
-        return self.loop.run_until_complete(query)
+        with self._work_pool_query_lock:
+            if self._loop_thread is not None or self.loop.is_running():
+                future = asyncio.run_coroutine_threadsafe(query, self.loop)
+                try:
+                    return future.result(timeout=self._WORK_POOL_QUERY_TIMEOUT)
+                except concurrent.futures.TimeoutError:
+                    future.cancel()
+                    raise
+            return self.loop.run_until_complete(
+                asyncio.wait_for(query, timeout=self._WORK_POOL_QUERY_TIMEOUT)
+            )
 
     def list_work_pools(self):
         """List all Prefect work pools with queue details.
@@ -926,8 +964,9 @@ class TaskFlowManager:
     async def _list_work_pools(self):
         """Read all work pools using the async Prefect client."""
         pools = await self._client.read_work_pools()
+        semaphore = asyncio.Semaphore(self._WORK_POOL_QUERY_CONCURRENCY)
         pool_infos = await asyncio.gather(
-            *(self._get_work_pool_info(pool) for pool in pools)
+            *(self._get_work_pool_info(pool, semaphore) for pool in pools)
         )
         pool_infos.sort(key=lambda item: item["work_pool_name"])
         return pool_infos
@@ -953,14 +992,18 @@ class TaskFlowManager:
 
     async def _get_work_pools(self, work_pool_names):
         """Read selected work pools using the async Prefect client."""
+        semaphore = asyncio.Semaphore(self._WORK_POOL_QUERY_CONCURRENCY)
         pools = await asyncio.gather(
             *(
-                self._client.read_work_pool(work_pool_name)
+                self._run_work_pool_request(
+                    self._client.read_work_pool(work_pool_name),
+                    semaphore,
+                )
                 for work_pool_name in work_pool_names
             )
         )
         return await asyncio.gather(
-            *(self._get_work_pool_info(pool) for pool in pools)
+            *(self._get_work_pool_info(pool, semaphore) for pool in pools)
         )
 
     @staticmethod
@@ -1571,7 +1614,7 @@ class TaskFlowManager:
         Returns:
             flow run uuid
         """
-        if self.loop.is_running():
+        if self._loop_thread is not None or self.loop.is_running():
             flow_run_id = asyncio.run_coroutine_threadsafe(
                 self.run_flow_by_client(
                     deployment_id,
@@ -1610,7 +1653,7 @@ class TaskFlowManager:
         Returns:
             flow run uuid
         """
-        if self.loop.is_running():
+        if self._loop_thread is not None or self.loop.is_running():
             success, details = asyncio.run_coroutine_threadsafe(
                 self.run_manage_task_flow_by_client(
                     deployment_id,
@@ -1813,7 +1856,7 @@ class TaskFlowManager:
                 err_msg = str(e)
             return success, err_msg
 
-        if self.loop.is_running():
+        if self._loop_thread is not None or self.loop.is_running():
             return asyncio.run_coroutine_threadsafe(
                 _update_flow(flow_run_id, name, parameters, variables),
                 self.loop,
