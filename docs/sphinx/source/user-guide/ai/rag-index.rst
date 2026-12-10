@@ -41,7 +41,7 @@ AI 智能体的知识库检索（RAG）功能依赖对 QCOS Sphinx 文档预先�
 
 .. code-block:: bash
 
-   python bin/qcos-ai-indexer.py --docs-dir docs/sphinx/source --recreate
+   python bin/qcos-ai-indexer.py --docs-dir docs/sphinx/source docs/ai --recreate
 
 命令参数
 --------

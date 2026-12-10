@@ -102,7 +102,6 @@ def chunk_rst(text: str, source_file: str) -> list[DocumentChunk]:
     """
     try:
         import docutils.core
-        import docutils.nodes
 
         # Parse RST into AST
         settings = {"report_level": 5, "halt_level": 5}
