@@ -21,7 +21,7 @@ export const useConfigStore = defineStore('config', {
     debug: false,
     defaultEndpoint: '',
     endpointProbeTimeoutMs: 3000,
-    endpoints: [], // [{name, alias, url}]
+    endpoints: [], // [{name, alias, url, backend_url}]
     activeEndpointName: '',
     // endpoint health status: { <name>: {status, version, apiVersion, authMode, error, probedAt} }
     healthMap: {}
