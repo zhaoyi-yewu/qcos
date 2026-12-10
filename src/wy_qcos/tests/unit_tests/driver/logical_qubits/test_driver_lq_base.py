@@ -94,6 +94,10 @@ class TestDriverLogicalQubit:
             Constant.SINGLE_QUBIT_GATE_X,
             Constant.SINGLE_QUBIT_GATE_Y,
             Constant.SINGLE_QUBIT_GATE_Z,
+            Constant.SINGLE_QUBIT_GATE_U,
+            Constant.SINGLE_QUBIT_GATE_U1,
+            Constant.SINGLE_QUBIT_GATE_U2,
+            Constant.SINGLE_QUBIT_GATE_U3,
             Constant.SINGLE_QUBIT_GATE_RZ,
             Constant.TWO_QUBIT_GATE_CZ,
         ]

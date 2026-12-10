@@ -519,7 +519,7 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
             final_layout_dict(dict): final layout dict keyed by job_id;
             each value maps the logical qubit index to its final physical
             qubit id after routing (entries with negative physical ids
-            are filtered out). None when enable_transpiler is False.
+            are filtered out).
         """
         # when the transpiler is disabled, skip the core transpile
         # pipeline (optimize/mapping/decompose) and pass through the
@@ -534,6 +534,17 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
                 for operation in ir_ops
             ]
             logger.debug(f"final basis_gate_list: {basis_gate_list}")
+
+            # target_bits is only used for mapping, so we can skip it
+            # when the transpiler is disabled
+            target_bits = self.transpiler_options.get("target_bits", [])
+            if target_bits:
+                key = next(iter(parse_result))
+                final_layout = {}
+                for i in range(len(target_bits)):
+                    final_layout[i] = target_bits[i]
+                final_layout_dict = {key: final_layout}
+                return basis_gate_list, None, final_layout_dict
             return basis_gate_list, None, None
 
         enable_na_move = self.transpiler_options.get("enable_na_move", False)
