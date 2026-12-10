@@ -239,6 +239,58 @@ class JobRepository(BaseRepository):
             )
             return {}
 
+    def count_consecutive_failed(self, backend: str) -> int:
+        """Count failed jobs after the latest completed job for a backend.
+
+        The value is derived from existing job timestamps and requires no
+        additional database field. Jobs without a successful predecessor
+        are all counted. Other statuses do not interrupt the sequence.
+
+        Args:
+            backend: device name (matches job.backend column)
+
+        Returns:
+            Number of consecutive failed jobs, or 0 on error.
+        """
+        try:
+            terminal_time = func.coalesce(
+                Job.ended_at,
+                Job.updated_at,
+                Job.created_at,
+            )
+            latest_completed_query = (
+                select(func.max(terminal_time))
+                .select_from(Job)
+                .where(
+                    Job.backend == backend,
+                    Job.job_status == Constant.JOB_STATUS_COMPLETED,
+                )
+            )
+            latest_completed = self._db_session.execute(
+                latest_completed_query
+            ).scalar()
+
+            failed_query = (
+                select(func.count())
+                .select_from(Job)
+                .where(
+                    Job.backend == backend,
+                    Job.job_status == Constant.JOB_STATUS_FAILED,
+                )
+            )
+            if latest_completed is not None:
+                failed_query = failed_query.where(
+                    terminal_time > latest_completed
+                )
+            count = self._db_session.execute(failed_query).scalar()
+            return count if count is not None else 0
+        except Exception as e:
+            logger.error(
+                f"Error counting consecutive failed jobs for "
+                f"backend {backend}: {e}"
+            )
+            return 0
+
     def count_recent(
         self,
         since: datetime,

@@ -53,6 +53,7 @@ class TestJobMetricsData(unittest.TestCase):
         assert data.total == 0
         assert data.completed == 0
         assert data.failed == 0
+        assert data.consecutive_failed == 0
         assert data.running == 0
         assert data.queued == 0
         assert data.cancelling == 0
@@ -104,7 +105,11 @@ class TestJobMetrics(unittest.TestCase):
     def test_update_job_metrics(self):
         """Test updating job metrics."""
         data = JobMetrics.JobMetricsData(
-            total=10, completed=5, failed=2, running=1
+            total=10,
+            completed=5,
+            failed=2,
+            consecutive_failed=2,
+            running=1,
         )
 
         self.job_metrics.update(data)
@@ -113,7 +118,15 @@ class TestJobMetrics(unittest.TestCase):
         assert values.total == 10
         assert values.completed == 5
         assert values.failed == 2
+        assert values.consecutive_failed == 2
         assert values.running == 1
+        assert (
+            REGISTRY.get_sample_value(
+                "job_count",
+                {"status": "consecutive_failed"},
+            )
+            == 2
+        )
 
     def test_get_job_metrics_values(self):
         """Test getting current job metrics values."""
@@ -425,6 +438,49 @@ class TestResourceMetrics(unittest.TestCase):
                 {"device": "d2", "status": "disconnected", "enabled": "true"},
             )
             is None
+        )
+
+    def test_device_job_count_updates_and_removes_stale_devices(self):
+        self.metrics.update_device_job_counts([
+            {
+                "device": "d1",
+                "queued": 100,
+                "consecutive_failed": 3,
+            },
+            {"device": "d2", "queued": 2, "consecutive_failed": 0},
+        ])
+
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_job_count",
+                {"device": "d1", "status": "queued"},
+            )
+            == 100
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_job_count",
+                {"device": "d1", "status": "consecutive_failed"},
+            )
+            == 3
+        )
+
+        self.metrics.update_device_job_counts([
+            {"device": "d2", "queued": 0, "consecutive_failed": 1},
+        ])
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_job_count",
+                {"device": "d1", "status": "queued"},
+            )
+            is None
+        )
+        assert (
+            REGISTRY.get_sample_value(
+                "qcos_device_job_count",
+                {"device": "d2", "status": "consecutive_failed"},
+            )
+            == 1
         )
 
     def test_work_pool_queue_and_worker_samples(self):

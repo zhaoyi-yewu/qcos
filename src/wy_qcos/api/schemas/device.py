@@ -111,10 +111,11 @@ class GetDeviceResponse(BaseModel):
     configs: dict | None = Field(
         default=None, description="Device configurations"
     )
-    # job count by job status (e.g. QUEUED, RUNNING, COMPLETED)
+    # job count by status and consecutive failures since latest success
     job_count: dict = Field(
         default_factory=dict,
-        description="Job count grouped by job status",
+        description="Job count grouped by job status, including "
+        "consecutive_failed derived from existing job records",
     )
     # device status last updated at
     last_updated_at: str | None = Field(

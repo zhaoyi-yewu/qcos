@@ -141,13 +141,14 @@ def _get_job_count(device_name, job_repo=None):
 
     Returns:
         dict mapping each job status in Constant.JOB_STATUSES to
-        its count for the given device, plus a TOTAL entry that
-        sums all statuses.
+        its count for the given device, a TOTAL entry that sums all
+        statuses, and consecutive_failed since the latest completion.
     """
     job_count = {
         status.lower(): 0
         for status in ([Constant.JOB_STATUS_TOTAL] + Constant.JOB_STATUSES)
     }
+    job_count[Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED] = 0
     if not isinstance(job_repo, JobRepository):
         job_count[Constant.JOB_STATUS_TOTAL.lower()] = 0
         return job_count
@@ -163,6 +164,9 @@ def _get_job_count(device_name, job_repo=None):
         job_count[status.lower()] = count
         total += count
     job_count[Constant.JOB_STATUS_TOTAL.lower()] = total
+    job_count[Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED] = (
+        job_repo.count_consecutive_failed(device_name)
+    )
     return job_count
 
 

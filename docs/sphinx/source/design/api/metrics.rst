@@ -103,6 +103,7 @@
                "total": 100,
                "completed": 80,
                "failed": 10,
+               "consecutive_failed": 4,
                "running": 5,
                "queued": 3,
                "cancelling": 1,
@@ -147,6 +148,10 @@
    * - **total/completed/failed/running/queued/cancelling/cancelled/deleting/deleted/unknown**
      - int
      - 各状态作业计数
+   * - **consecutive_failed**
+     - int
+     - 各设备当前连续失败次数之和；某设备出现新的成功作业后，该设备的计数清零。
+       该字段是运行状态汇总，不属于作业状态，不计入 total
    * - **submitted_job_rate_min**
      - float
      - 最近每分钟作业提交速率（job 条目数/分钟），基于最近 1 分钟内
@@ -155,3 +160,36 @@
      - float
      - 最近每分钟已完成作业速率（completed job 数/分钟），基于最近 1
        分钟内 created_at 且状态为 completed 的 job 数量统计
+
+Prometheus 设备作业指标
+-----------------------
+
+除上述 JSON-RPC 查询接口外，QCOS 还在现有 Prometheus ``/metrics`` 端点
+（默认端口 ``19400``）暴露按设备区分的作业指标：
+
+.. list-table:: 设备作业指标
+   :widths: 35 20 45
+   :header-rows: 1
+   :align: left
+
+   * - 指标与标签
+     - 类型
+     - 说明
+   * - ``qcos_device_job_count{device,status="queued"}``
+     - Gauge
+     - 指定设备当前处于 ``QUEUED`` 状态的作业数量
+   * - ``qcos_device_job_count{device,status="consecutive_failed"}``
+     - Gauge
+     - 指定设备最近一次 ``COMPLETED`` 后的连续 ``FAILED`` 作业数量；
+       成功后为 0，根据现有作业记录计算，不新增 SQL 数据库字段
+
+示例输出：
+
+.. code-block:: text
+
+   qcos_device_job_count{device="dummy",status="queued"} 100.0
+   qcos_device_job_count{device="dummy",status="consecutive_failed"} 3.0
+
+指标由周期采集任务刷新。全局 ``job_count{status="consecutive_failed"}``
+提供与 ``get_job_stats`` 相同的各设备合计值；``job_count`` 不增加设备标签，
+设备级数值和告警仍使用上述 ``qcos_device_job_count``。

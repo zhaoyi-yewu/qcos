@@ -86,6 +86,10 @@ class GetJobStatsResponse(BaseModel):
     total: int = Field(..., description="Total number of jobs")
     completed: int = Field(..., description="Number of completed jobs")
     failed: int = Field(..., description="Number of failed jobs")
+    consecutive_failed: int = Field(
+        0,
+        description="Sum of current consecutive failed jobs across devices",
+    )
     running: int = Field(..., description="Number of running jobs")
     queued: int = Field(..., description="Number of queued jobs")
     cancelling: int = Field(..., description="Number of cancelling jobs")

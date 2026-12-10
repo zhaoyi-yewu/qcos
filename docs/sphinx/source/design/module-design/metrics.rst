@@ -15,7 +15,8 @@ QCOS Metrics 模块（``wy_qcos.metrics``）是量子操作系统的监控核心
 
 1. **作业指标（Job Metrics）**：按状态统计作业数量，涵盖 completed、failed、running、
    queued、cancelling、cancelled、deleted、unknown 共8种状态，
-   通过 Prometheus Gauge 暴露
+   通过 Prometheus Gauge 暴露；另按设备暴露 queued 和 consecutive_failed
+   计数，用于设备级队列积压与连续失败告警
 2. **系统健康指标（System Health Metrics）**：监控 worker、prefect、fastapi、redis 四个核心组件的健康状态，输出整体在线状态与心跳时间戳
 3. **API 访问指标（API Metrics）**：追踪所有 API 请求的请求总数、并发数与响应耗时分布，支持按模块/方法/端点/状态码分类统计
 4. **定时调度**：基于异步定时器的周期性指标更新机制，内置并发锁与限频控制，确保指标数据实时性
@@ -139,7 +140,9 @@ metrics_task（更新任务）
 
 * ``update_job_metrics()`` — 通过 ``JobRepository`` 查询数据库，按状态统计各状态作业数量并更新 JobMetrics；
   同时统计最近 1 分钟内新增的作业数量（基于 ``created_at``），计算作业提交速率 ``submitted_job_rate_min``
-  （job/分钟）和已完成作业速率 ``completed_job_rate_min``（completed job/分钟，按 ``created_at`` 且状态为 completed 过滤）并写入 ``JobMetricsData``
+  （job/分钟）和已完成作业速率 ``completed_job_rate_min``
+  （completed job/分钟，按 ``created_at`` 且状态为 completed 过滤）并写入 ``JobMetricsData``；
+  按设备采集 queued 数量和最近一次成功后的 consecutive_failed 数量，更新 ``qcos_device_job_count`` Gauge
 * ``check_worker_health()`` — 遍历所有设备，并发检查每个设备的 work pool 中是否有在线 worker（超时 5s，最多重试 1 次，重试延迟 2s）
 * ``check_prefect_health()`` — 通过调用 ``sync_client.hello()`` 检查 Prefect API 可用性（超时 3s）
 * ``check_fastapi_health()`` — 由于 FastAPI 与指标监控在同一进程，默认返回健康
@@ -229,7 +232,11 @@ Job Metrics（作业指标）
     * - **total**
       - Gauge
       - status
-      - 按状态分类的作业数量，status 标签值包括：completed、failed、running、queued、cancelling、cancelled、deleted、unknown
+      - 按状态分类的作业数量，status 标签值包括：completed、failed、running、queued、cancelling、cancelled、deleted、unknown；consecutive_failed 为各设备当前连续失败次数之和，不计入 total
+    * - **qcos_device_job_count**
+      - Gauge
+      - device, status
+      - 按设备统计作业数量；status 为 queued 或 consecutive_failed。后者表示最近一次 COMPLETED 后的连续 FAILED 数量，成功后为 0，不新增 SQL 字段
 
 System Health Metrics（系统健康指标）
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -291,7 +298,7 @@ API Metrics（API 访问指标）
 
 * **module** — API 所属模块（device, driver, job, system, transpiler 等）
 * **method** — JSON-RPC 方法名（从请求 body 中解析）
-* **endpoint** — 标准化后的端点路径，动态 ID 参数会被替换为 ``{id}``（如 ``/v1/driver/{id}``）
+* **endpoint** — 标准化后的端点路径，动态 ID 参数会被替换为 ``{id}`` （如 ``/v1/driver/{id}``）
 * **status_code** — HTTP 响应状态码
 
 Prometheus 端点示例输出：
@@ -303,6 +310,10 @@ Prometheus 端点示例输出：
    total{status="completed"} 80.0
    total{status="failed"} 10.0
    total{status="running"} 5.0
+   # HELP qcos_device_job_count Job counts by device and count type
+   # TYPE qcos_device_job_count gauge
+   qcos_device_job_count{device="dummy",status="queued"} 100.0
+   qcos_device_job_count{device="dummy",status="consecutive_failed"} 3.0
    # HELP system_healthy System healthy status (1=online, 0=offline)
    # TYPE system_healthy gauge
    system_healthy 1.0

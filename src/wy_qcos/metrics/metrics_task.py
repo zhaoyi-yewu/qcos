@@ -233,6 +233,29 @@ def require_sync_client(func):
     return wrapper
 
 
+def _collect_device_job_counts(job_repo):
+    """Collect queued and consecutive failed jobs for every device."""
+    device_manager = scheduler.get_device_manager()
+    if device_manager is None:
+        return []
+
+    device_job_counts = []
+    devices = device_manager.get_devices()
+    for device_name in sorted(devices):
+        counts = job_repo.count_by_status(device_name)
+        device_job_counts.append({
+            "device": device_name,
+            Constant.JOB_METRICS_FIELD_QUEUED: counts.get(
+                Constant.JOB_STATUS_QUEUED,
+                0,
+            ),
+            Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED: (
+                job_repo.count_consecutive_failed(device_name)
+            ),
+        })
+    return device_job_counts
+
+
 async def update_job_metrics():
     """Update job metrics from database using fresh session per call."""
     logger.debug("Querying job metrics from database")
@@ -287,11 +310,25 @@ async def update_job_metrics():
             job_status=Constant.JOB_STATUS_COMPLETED,
         )
 
+        device_job_counts = None
+        try:
+            device_job_counts = _collect_device_job_counts(repo)
+        except Exception as e:
+            logger.error(f"Error collecting device job metrics: {e}")
+
         job_metrics = get_metrics_collector().job_metrics
+        if device_job_counts is None:
+            consecutive_failed = job_metrics.get_values().consecutive_failed
+        else:
+            consecutive_failed = sum(
+                item[Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED]
+                for item in device_job_counts
+            )
         data = job_metrics.JobMetricsData(
             total=total,
             completed=completed,
             failed=failed,
+            consecutive_failed=consecutive_failed,
             running=running,
             queued=queued,
             cancelling=cancelling,
@@ -304,6 +341,10 @@ async def update_job_metrics():
         )
 
         get_metrics_collector().update_job_metrics(data=data)
+        if device_job_counts is not None:
+            get_metrics_collector().resource_metrics.update_device_job_counts(
+                device_job_counts
+            )
     except Exception as e:
         logger.error(f"Error updating job metrics from database: {e}")
     finally:

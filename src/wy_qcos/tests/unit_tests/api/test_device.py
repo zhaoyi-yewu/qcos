@@ -193,6 +193,7 @@ class TestDevice:
             Constant.JOB_STATUS_QUEUED: 3,
             Constant.JOB_STATUS_RUNNING: 1,
         }
+        mock_repo.count_consecutive_failed.return_value = 2
 
         response_info = get_device(mock_client, None, job_repo=mock_repo)
         # _get_job_count normalizes keys to lowercase
@@ -209,8 +210,10 @@ class TestDevice:
         for status in Constant.JOB_STATUSES:
             assert status.lower() in response_info.job_count
         assert Constant.JOB_STATUS_TOTAL.lower() in response_info.job_count
+        assert response_info.job_count["consecutive_failed"] == 2
         # count_by_status called once (single GROUP BY query)
         mock_repo.count_by_status.assert_called_once_with("dummy")
+        mock_repo.count_consecutive_failed.assert_called_once_with("dummy")
 
     @patch.object(TaskScheduler, "submit_manage_job")
     def test_calibrate(self, mock_submit_manage_job):
