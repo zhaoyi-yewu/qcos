@@ -45,7 +45,6 @@
     </defs>
 
     <g v-if="normalizedTechType === 'superconducting'" :filter="gradientUrl('shadow')">
-      <animateTransform attributeName="transform" type="translate" values="0 0; 0 -5; 0 0" dur="4.2s" repeatCount="indefinite" />
       <path d="M39 32C39 20 71 10 110 10C149 10 181 20 181 32V46C181 58 149 68 110 68C71 68 39 58 39 46V32Z" :fill="gradientUrl('top')" />
       <ellipse cx="110" cy="32" rx="71" ry="22" fill="#4F9BDD" />
       <ellipse cx="110" cy="27" rx="59" ry="15" fill="#2C568F" />
@@ -66,7 +65,6 @@
     </g>
 
     <g v-else-if="normalizedTechType === 'neutral_atom'" :filter="gradientUrl('shadow')">
-      <animateTransform attributeName="transform" type="translate" values="0 0; 0 -5; 0 0" dur="4.2s" repeatCount="indefinite" />
       <path d="M43 165H177L191 194H29L43 165Z" :fill="gradientUrl('metal')" />
       <path d="M29 194H191V207H29V194Z" fill="#243B80" />
       <rect x="39" y="46" width="142" height="123" rx="25" fill="#172554" fill-opacity="0.82" stroke="#67E8F9" stroke-width="3" />
@@ -85,7 +83,6 @@
     </g>
 
     <g v-else-if="normalizedTechType === 'ion_trap'" :filter="gradientUrl('shadow')">
-      <animateTransform attributeName="transform" type="translate" values="0 0; 0 -5; 0 0" dur="4.2s" repeatCount="indefinite" />
       <path d="M45 184H175L190 207H30L45 184Z" :fill="gradientUrl('metal')" />
       <path d="M52 58H75V174H52V58ZM145 58H168V174H145V58Z" fill="#2D4C9B" />
       <path d="M61 64H159M61 89H159M61 141H159M61 166H159" stroke="#7DD3FC" stroke-width="8" stroke-linecap="round" />
@@ -100,7 +97,6 @@
     </g>
 
     <g v-else-if="normalizedTechType === 'photon'" :filter="gradientUrl('shadow')">
-      <animateTransform attributeName="transform" type="translate" values="0 0; 0 -5; 0 0" dur="4.2s" repeatCount="indefinite" />
       <path d="M42 39H178C184 39 189 44 189 50V177C189 184 184 189 177 189H42C35 189 30 184 30 177V50C30 44 35 39 42 39Z" :fill="gradientUrl('metal')" />
       <rect x="42" y="51" width="135" height="126" rx="12" fill="#172554" stroke="#7DD3FC" stroke-width="2" />
       <path class="photon-waveguide" d="M12 78H66C82 78 82 105 98 105H151C164 105 164 80 178 80H208" stroke="#F472B6" stroke-width="4" stroke-linecap="round" />
@@ -116,7 +112,6 @@
     </g>
 
     <g v-else-if="normalizedTechType === 'nmr'" :filter="gradientUrl('shadow')">
-      <animateTransform attributeName="transform" type="translate" values="0 0; 0 -5; 0 0" dur="4.2s" repeatCount="indefinite" />
       <rect x="45" y="27" width="130" height="169" rx="35" :fill="gradientUrl('metal')" />
       <ellipse cx="110" cy="66" rx="54" ry="25" fill="#60A5FA" />
       <ellipse cx="110" cy="66" rx="36" ry="15" fill="#172554" />
@@ -132,7 +127,6 @@
     </g>
 
     <g v-else-if="normalizedTechType === 'simulator'" :filter="gradientUrl('shadow')">
-      <animateTransform attributeName="transform" type="translate" values="0 0; 0 -5; 0 0" dur="4.2s" repeatCount="indefinite" />
       <path d="M35 47L12 62M35 111L12 111M35 175L12 160M185 47L208 62M185 111L208 111M185 175L208 160" stroke="#67E8F9" stroke-width="3" />
       <circle cx="12" cy="62" r="6" fill="#A5F3FC" />
       <circle cx="12" cy="111" r="6" fill="#C4B5FD" />
@@ -153,7 +147,6 @@
     </g>
 
     <g v-else :filter="gradientUrl('shadow')">
-      <animateTransform attributeName="transform" type="translate" values="0 0; 0 -5; 0 0" dur="4.2s" repeatCount="indefinite" />
       <g class="generic-orbits">
         <ellipse cx="110" cy="111" rx="88" ry="39" stroke="#67E8F9" stroke-width="3" transform="rotate(-28 110 111)" />
         <ellipse cx="110" cy="111" rx="88" ry="39" stroke="#A78BFA" stroke-width="3" transform="rotate(28 110 111)" />

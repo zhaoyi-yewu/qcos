@@ -14,18 +14,28 @@
 -->
 
 <template>
-  <div v-loading="loading" class="quantum-overview" element-loading-text="正在加载量子设备...">
+  <div ref="overviewRef" v-loading="loading" class="quantum-overview" element-loading-text="正在加载量子设备...">
     <header class="page-header">
       <div>
         <h2>量子算力资源</h2>
         <p>展示量子计算云平台纳管的算力资源，支持查看设备状态、芯片拓扑、校准参数与门保真度。</p>
       </div>
-      <refresh-interval
-        :default-interval="60"
-        :refreshing="loading"
-        @refresh="fetchDevices"
-        @interval-change="fetchDevices"
-      />
+      <div class="page-header-actions">
+        <refresh-interval
+          :default-interval="60"
+          :refreshing="loading"
+          @refresh="fetchDevices"
+          @interval-change="fetchDevices"
+        />
+        <el-button
+          :icon="FullScreen"
+          size="small"
+          circle
+          :title="isFullscreen ? '退出全屏' : '全屏'"
+          :aria-label="isFullscreen ? '退出全屏' : '全屏'"
+          @click="toggleFullscreen"
+        />
+      </div>
     </header>
 
     <el-alert
@@ -42,29 +52,65 @@
     <template v-if="!loadError">
       <div class="resource-toolbar">
         <span class="filter-label">技术路线：</span>
-        <el-select v-model="selectedTechType" class="route-select" placeholder="全部路线" filterable>
-          <el-option label="全部" value="all" />
+        <el-select
+          v-model="selectedTechType"
+          class="route-select"
+          placeholder="全部路线"
+          popper-class="device-filter-popper"
+          filterable
+        >
+          <el-option label="全部" value="all">
+            <span class="filter-option-label">全部</span>
+            <span class="filter-option-count">{{ devices.length }}</span>
+          </el-option>
           <el-option
             v-for="route in routeOptions"
             :key="route.value"
             :label="route.label"
             :value="route.value"
-          />
+          >
+            <span class="filter-option-label">{{ route.label }}</span>
+            <span class="filter-option-count">{{ deviceCount('techType', route.value) }}</span>
+          </el-option>
         </el-select>
         <span class="filter-label">厂商：</span>
-        <el-select v-model="selectedVendor" class="vendor-select" placeholder="全部厂商" filterable>
-          <el-option label="全部" value="all" />
-          <el-option v-for="vendor in vendors" :key="vendor" :label="vendor" :value="vendor" />
+        <el-select
+          v-model="selectedVendor"
+          class="vendor-select"
+          placeholder="全部厂商"
+          popper-class="device-filter-popper"
+          filterable
+        >
+          <el-option label="全部" value="all">
+            <span class="filter-option-label">全部</span>
+            <span class="filter-option-count">{{ devices.length }}</span>
+          </el-option>
+          <el-option v-for="vendor in vendors" :key="vendor" :label="vendor" :value="vendor">
+            <span class="filter-option-label">{{ vendor }}</span>
+            <span class="filter-option-count">{{ deviceCount('vendor', vendor) }}</span>
+          </el-option>
         </el-select>
         <span class="filter-label">设备状态：</span>
-        <el-select v-model="selectedStatus" class="status-select" placeholder="全部状态" filterable>
-          <el-option label="全部" value="all" />
+        <el-select
+          v-model="selectedStatus"
+          class="status-select"
+          placeholder="全部状态"
+          popper-class="device-filter-popper"
+          filterable
+        >
+          <el-option label="全部" value="all">
+            <span class="filter-option-label">全部</span>
+            <span class="filter-option-count">{{ devices.length }}</span>
+          </el-option>
           <el-option
             v-for="status in statusOptions"
             :key="status.value"
             :label="status.label"
             :value="status.value"
-          />
+          >
+            <span class="filter-option-label">{{ status.label }}</span>
+            <span class="filter-option-count">{{ deviceCount('statusKey', status.value) }}</span>
+          </el-option>
         </el-select>
         <span class="resource-count">共 {{ filteredDevices.length }} 台量子设备</span>
       </div>
@@ -79,7 +125,9 @@
             v-for="device in group.devices"
             :key="device.name"
             :device="device"
+            :show-compose="supportsCircuitJobs(device)"
             @view-details="openDetails"
+            @compose="openComposer"
           />
         </div>
       </section>
@@ -94,142 +142,183 @@
     <el-drawer
       v-model="drawerVisible"
       class="quantum-device-drawer"
-      size="92%"
+      :class="{ 'is-expanded': detailExpanded }"
+      :size="detailExpanded ? '100%' : '92%'"
       :with-header="false"
       destroy-on-close
+      append-to-body
+      @opened="fitDeviceTopology"
     >
       <div v-if="selectedDevice" class="device-detail">
         <header class="detail-header">
-          <div>
-            <div class="detail-title-row">
-              <span class="wuyue-prefix">五岳 ·</span>
-              <h2>{{ selectedDevice.displayName }}</h2>
-              <el-tag :type="selectedDevice.enableTag" effect="light" round>
-                {{ selectedDevice.enableLabel }}
-              </el-tag>
-              <el-tag :type="selectedDevice.statusTag" effect="light" round>
-                {{ selectedDevice.statusLabel }}
-              </el-tag>
-            </div>
-            <p class="calibration-time">
-              <el-icon><Clock /></el-icon>
-              最新校准时间：{{ selectedDevice.calibrationTime }}
-            </p>
+          <div class="detail-title-row">
+            <h2>量子硬件详情</h2>
+            <span class="chip-id-tag" :title="detailDeviceLabel">{{ detailDeviceLabel }}</span>
           </div>
-          <el-button :icon="Close" circle text aria-label="关闭详情" @click="drawerVisible = false" />
+          <div class="detail-actions">
+            <el-button
+              type="primary"
+              :icon="Refresh"
+              :loading="detailLoading"
+              @click="refreshDeviceDetails"
+            >刷新</el-button>
+            <el-button :icon="FullScreen" @click="detailExpanded = !detailExpanded">
+              {{ detailExpanded ? '还原' : '展开' }}
+            </el-button>
+            <el-button :icon="Close" @click="drawerVisible = false">关闭</el-button>
+          </div>
         </header>
 
-        <section class="detail-section basic-section">
-          <h3 class="section-title">基本信息</h3>
-          <div class="basic-info-grid">
-            <div class="basic-info-item">
-              <span>是否开启</span>
-              <el-tag :type="selectedDevice.enableTag" size="small" effect="light" round>
-                {{ selectedDevice.enableLabel }}
-              </el-tag>
-            </div>
-            <div class="basic-info-item">
-              <span>设备状态</span>
-              <el-tag :type="selectedDevice.statusTag" size="small" effect="light" round>
-                {{ selectedDevice.statusLabel }}
-              </el-tag>
-            </div>
-            <div class="basic-info-item">
-              <span>量子比特</span><strong>{{ selectedDevice.qubitCount }} qubit</strong>
-            </div>
-            <div class="basic-info-item">
-              <span>队列任务数</span><strong>{{ selectedDevice.queueTasks }}</strong>
-            </div>
-            <div class="basic-info-item">
-              <span>设备编号</span><strong :title="selectedDevice.chipId">{{ selectedDevice.chipId }}</strong>
-            </div>
-            <div class="basic-info-item">
-              <span>设备可用时间</span><strong>{{ selectedDevice.availabilityText }}</strong>
-            </div>
-            <div class="basic-info-item system-info-item">
-              <span>操作系统</span><strong>移动云五岳量子计算操作系统（QCOS）</strong>
-            </div>
-            <div class="basic-info-item">
-              <span>技术路线</span><strong>{{ getTechTitle(selectedDevice.techType) }}</strong>
-            </div>
-          </div>
-        </section>
+        <div class="device-meta-tags">
+          <span>比特数：<strong>{{ selectedDevice.qubitCount }}</strong></span>
+          <span>耦合器：<strong>{{ selectedDevice.couplers.length }}</strong></span>
+          <span>作业种类：<strong>{{ getJobCatalogNames(selectedDevice) }}</strong></span>
+          <span>
+            厂商队列：<strong>排队 {{ vendorJobQueue.queued }} · 运行 {{ vendorJobQueue.running }} · 总计 {{ vendorJobQueue.total }}</strong>
+          </span>
+        </div>
 
-        <section class="detail-section">
-          <h3 class="section-title">芯片拓扑视图</h3>
-          <quantum-chip-topology
-            :qubits="selectedDevice.qubits"
-            :couplers="selectedDevice.couplers"
-            :qubit-count="selectedDevice.qubitCount"
-            :device-name="selectedDevice.displayName"
-          />
-          <div class="fidelity-summary">
-            <div class="fidelity-item">
-              <div><span>单比特门保真度（Avg）</span><strong>{{ selectedDevice.fidelity1qAvg }}</strong></div>
-              <div class="fidelity-track">
-                <span :style="{ width: `${fidelityPercent(selectedDevice.fidelity1qValue)}%` }" />
-              </div>
-            </div>
-            <div class="fidelity-item">
-              <div><span>双比特门保真度（Avg）</span><strong>{{ selectedDevice.fidelity2qAvg }}</strong></div>
-              <div class="fidelity-track">
-                <span :style="{ width: `${fidelityPercent(selectedDevice.fidelity2qValue)}%` }" />
-              </div>
-            </div>
+        <div class="performance-summary">
+          <div v-for="metric in summaryMetrics" :key="metric.key" class="summary-metric">
+            <span>{{ metric.label }} 平均</span>
+            <strong>{{ formatSummaryValue(metric, metric.avg) }}</strong>
           </div>
-        </section>
+          <div v-for="metric in summaryMetrics" :key="`${metric.key}-median`" class="summary-metric">
+            <span>{{ metric.label }} 中位数</span>
+            <strong>{{ formatSummaryValue(metric, metric.median) }}</strong>
+          </div>
+        </div>
 
-        <section class="detail-section data-section">
-          <div class="data-section-header">
-            <h3 class="section-title">芯片数据视图</h3>
-            <el-button :icon="Download" @click="downloadData">下载</el-button>
-          </div>
-          <el-tabs v-model="activeDataTab" class="chip-data-tabs">
-            <el-tab-pane label="基本信息" name="basic">
-              <el-table :data="summaryRows" stripe max-height="340" empty-text="暂无校准数据">
-                <el-table-column type="index" label="序号" width="70" align="center" />
-                <el-table-column prop="parameter" label="参数" min-width="180" />
-                <el-table-column prop="min" label="最小" min-width="130" />
-                <el-table-column prop="max" label="最大" min-width="130" />
-                <el-table-column prop="avg" label="平均" min-width="130" />
+        <el-tabs v-model="activeDetailTab" class="detail-tabs">
+          <el-tab-pane label="拓扑结构" name="topology">
+            <quantum-chip-cytoscape-topology
+              ref="deviceTopology"
+              :qubits="selectedDevice.qubits"
+              :couplers="selectedDevice.couplers"
+              :qubit-count="selectedDevice.qubitCount"
+              :device-name="selectedDevice.displayName"
+            />
+          </el-tab-pane>
+          <el-tab-pane label="基本性能" name="performance" lazy>
+            <p class="calibration-time">
+              最后校准时间：<strong>{{ selectedDevice.calibrationTime }}</strong>
+            </p>
+
+            <section class="performance-card">
+              <h3>比特性能指标</h3>
+              <el-table :data="singleQubitRows" max-height="380" empty-text="暂无比特校准数据">
+                <el-table-column prop="qubit" label="比特" width="90" sortable :sort-method="sortQubit" />
+                <el-table-column prop="t1" label="T1 (μs)" min-width="115" sortable>
+                  <template #default="{ row }">{{ formatTimeMetric(row.t1) }}</template>
+                </el-table-column>
+                <el-table-column prop="t2" label="T2E (μs)" min-width="115" sortable>
+                  <template #default="{ row }">{{ formatTimeMetric(row.t2) }}</template>
+                </el-table-column>
+                <el-table-column prop="t2Star" label="T2* (μs)" min-width="115" sortable>
+                  <template #default="{ row }">{{ formatTimeMetric(row.t2Star) }}</template>
+                </el-table-column>
+                <el-table-column prop="xeb" label="XEB 保真度" min-width="145" sortable>
+                  <template #default="{ row }">{{ formatPercentMetric(row.xeb) }}</template>
+                </el-table-column>
+                <el-table-column prop="readout0" label="F₀₀" min-width="105" sortable>
+                  <template #default="{ row }">{{ formatProbabilityMetric(row.readout0) }}</template>
+                </el-table-column>
+                <el-table-column prop="readout1" label="F₁₁" min-width="105" sortable>
+                  <template #default="{ row }">{{ formatProbabilityMetric(row.readout1) }}</template>
+                </el-table-column>
               </el-table>
-            </el-tab-pane>
-            <el-tab-pane label="单比特门" name="single">
-              <el-table :data="singleQubitRows" stripe max-height="340" empty-text="暂无单比特校准数据">
-                <el-table-column prop="qubit" label="量子比特" width="110" align="center" />
-                <el-table-column prop="t1" label="T1 (μs)" min-width="120" />
-                <el-table-column prop="t2" label="T2 (μs)" min-width="120" />
-                <el-table-column prop="singleFidelity" label="单比特门保真度" min-width="150" />
-                <el-table-column prop="readoutFidelity" label="读取保真度" min-width="140" />
+            </section>
+
+            <section class="performance-card">
+              <div class="performance-card-header">
+                <h3>耦合器性能指标</h3>
+                <el-button :icon="Download" @click="downloadCouplerData">下载表格</el-button>
+              </div>
+              <el-table :data="doubleQubitRows" max-height="330" empty-text="暂无耦合器校准数据">
+                <el-table-column prop="connection" label="耦合器" min-width="180" />
+                <el-table-column prop="fidelity" label="CZ 保真度" min-width="160" sortable>
+                  <template #default="{ row }">{{ formatPercentMetric(row.fidelity) }}</template>
+                </el-table-column>
               </el-table>
-            </el-tab-pane>
-            <el-tab-pane label="双比特门" name="double">
-              <el-table :data="doubleQubitRows" stripe max-height="340" empty-text="暂无双比特校准数据">
-                <el-table-column type="index" label="序号" width="70" align="center" />
-                <el-table-column prop="connection" label="量子比特连接" min-width="190" />
-                <el-table-column prop="fidelity" label="双比特门保真度" min-width="170" />
-              </el-table>
-            </el-tab-pane>
-          </el-tabs>
-        </section>
+            </section>
+
+            <quantum-calibration-cdf
+              :qubits="selectedDevice.qubits"
+              :couplers="selectedDevice.couplers"
+            />
+          </el-tab-pane>
+          <el-tab-pane label="设备可用率" name="availability" lazy>
+            <quantum-device-availability :metrics="selectedDevice.metrics" />
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+      <div
+        v-if="detailLoading"
+        class="detail-loading-overlay"
+        role="status"
+        aria-live="polite"
+      >
+        <el-icon class="detail-loading-icon"><Loading /></el-icon>
+        <strong>设备详情加载中</strong>
+        <span>正在获取芯片拓扑与校准数据，请稍候</span>
+        <el-progress
+          class="detail-loading-progress"
+          :percentage="Math.round(detailLoadingProgress)"
+          :stroke-width="7"
+          :show-text="false"
+        />
+        <span class="detail-loading-percent">{{ Math.round(detailLoadingProgress) }}%</span>
       </div>
     </el-drawer>
+
+    <el-dialog
+      v-model="composerVisible"
+      width="96%"
+      class="circuit-composer-dialog"
+      destroy-on-close
+      align-center
+      draggable
+      append-to-body
+      :close-on-click-modal="false"
+      @mousedown.capture="pinDialogForResize"
+    >
+      <template #header>
+        <span class="composer-dialog-title">
+          {{ composerDeviceTitle }}
+          <span
+            v-if="composerDevice"
+            class="composer-dialog-status"
+            :class="`is-${composerStatusType}`"
+          >{{ composerDevice.statusLabel }}</span>
+        </span>
+      </template>
+      <circuit-composer
+        v-if="composerDevice"
+        :device="composerDevice"
+        :version-data="versionData"
+        @submitted="composerVisible = false"
+      />
+    </el-dialog>
   </div>
 </template>
 
 <script>
 import { markRaw } from 'vue'
-import { Clock, Close, Download } from '@element-plus/icons-vue'
+import { Close, Download, FullScreen, Loading, Refresh } from '@element-plus/icons-vue'
 import RefreshInterval from '@/components/RefreshInterval/index.vue'
 import QuantumDeviceCard from '@/components/quantum-device/QuantumDeviceCard.vue'
-import QuantumChipTopology from '@/components/quantum-device/QuantumChipTopology.vue'
-import { getDevices } from '@/api/device'
+import CircuitComposer from '@/components/quantum-device/CircuitComposer.vue'
+import QuantumChipCytoscapeTopology from '@/components/quantum-device/QuantumChipCytoscapeTopology.vue'
+import QuantumCalibrationCdf from '@/components/quantum-device/QuantumCalibrationCdf.vue'
+import QuantumDeviceAvailability from '@/components/quantum-device/QuantumDeviceAvailability.vue'
+import { getDevice, getDevices } from '@/api/device'
 import { queryVersion } from '@/api/version'
 import {
   getDeviceStatusTagType,
   getDeviceStatusDisplay,
   getEnable,
-  getStatus
+  getStatus,
+  pinDialogForResize
 } from '@/common/library'
 
 const TECH_TYPE_TITLES = {
@@ -248,6 +337,9 @@ const DEVICE_STATUS_VALUES = [
   'online', 'offline', 'busy', 'disconnected',
   'calibrating', 'maintain', 'unknown'
 ]
+// QASM code types of the "qc_circuit" job catalog on the job submit page,
+// mirroring Constant.CODE_TYPES_ALL_QASM on the backend
+const CIRCUIT_CODE_TYPES = ['qasm', 'qasm2', 'qasm3']
 const DEVICE_STATUS_OPTIONS = [
   ...DEVICE_STATUS_VALUES.map(value => ({ value, label: getStatus(value) })),
   { value: 'disabled', label: '已禁用' }
@@ -256,10 +348,27 @@ const KNOWN_VENDORS = [
   '逻辑比特', '量旋科技', '中科酷原', '国仪量子', '启科量子', '北京量子院',
   '玻色量子', '国基量子', '幺正量子', 'Qiskit', 'QuTiP', 'Stim', 'QCOS'
 ]
+const SUMMARY_METRIC_DEFINITIONS = [
+  { key: 't1', label: 'T1', source: 'qubits', fields: ['t1'], type: 'time' },
+  { key: 't2', label: 'T2E', source: 'qubits', fields: ['t2', 't2_echo', 't2e'], type: 'time' },
+  { key: 't2Star', label: 'T2*', source: 'qubits', fields: ['t2_star', 't2star'], type: 'time' },
+  { key: 'xeb', label: 'F_SQ', source: 'qubits', fields: ['xeb_fidelity'], type: 'percent' },
+  { key: 'cz', label: 'F_CZ', source: 'couplers', fields: ['cz_fidelity'], type: 'percent' },
+  { key: 'readout0', label: 'F₀₀', source: 'qubits', fields: ['readout_fidelity_0'], type: 'probability' },
+  { key: 'readout1', label: 'F₁₁', source: 'qubits', fields: ['readout_fidelity_1'], type: 'probability' }
+]
 
 export default {
   name: 'QuantumDeviceOverview',
-  components: { QuantumDeviceCard, QuantumChipTopology, Clock, RefreshInterval },
+  components: {
+    QuantumDeviceCard,
+    QuantumChipCytoscapeTopology,
+    QuantumCalibrationCdf,
+    QuantumDeviceAvailability,
+    CircuitComposer,
+    Loading,
+    RefreshInterval
+  },
   data() {
     return {
       loading: false,
@@ -271,13 +380,33 @@ export default {
       statusOptions: DEVICE_STATUS_OPTIONS,
       selectedDevice: null,
       drawerVisible: false,
-      activeDataTab: 'basic',
+      detailExpanded: false,
+      composerVisible: false,
+      composerDevice: null,
+      detailLoading: false,
+      detailLoadingProgress: 0,
+      activeDetailTab: 'topology',
       versionData: {},
+      isFullscreen: false,
       Close: markRaw(Close),
-      Download: markRaw(Download)
+      Download: markRaw(Download),
+      FullScreen: markRaw(FullScreen),
+      Refresh: markRaw(Refresh)
     }
   },
   computed: {
+    composerDeviceTitle() {
+      if (!this.composerDevice) return '图形化量子线路编程'
+      return `图形化量子线路编程 - ${this.composerDevice.displayName}`
+    },
+    composerStatusType() {
+      if (!this.composerDevice || this.composerDevice.statusKey === 'disabled') return 'info'
+      return this.composerDevice.statusTag || 'info'
+    },
+    detailDeviceLabel() {
+      if (!this.selectedDevice) return ''
+      return `${this.selectedDevice.vendor} - ${this.selectedDevice.displayName} (${this.selectedDevice.name})`
+    },
     routeOptions() {
       return [...new Set(this.devices.map(device => device.techType))]
         .map(type => ({ value: type, label: this.getTechTitle(type) }))
@@ -306,49 +435,51 @@ export default {
         title: this.getTechTitle(type)
       }))
     },
-    summaryRows() {
+    summaryMetrics() {
       if (!this.selectedDevice) return []
-      const device = this.selectedDevice
-      const readoutValues = device.qubits.flatMap(item => {
-        const values = [item.readout_fidelity_0, item.readout_fidelity_1]
-          .map(value => this.toNumber(value))
-          .filter(value => value !== null)
-        return values.length ? [this.averageNumbers(values)] : []
+      return SUMMARY_METRIC_DEFINITIONS.map(definition => {
+        const values = this.getMetricValuesByFields(
+          this.selectedDevice[definition.source],
+          definition.fields
+        )
+        const fallbackAverages = {
+          t1: this.selectedDevice.t1Value,
+          t2: this.selectedDevice.t2Value,
+          xeb: this.selectedDevice.fidelity1qValue,
+          cz: this.selectedDevice.fidelity2qValue
+        }
+        return {
+          ...definition,
+          avg: this.firstNumber(this.averageNumbers(values), fallbackAverages[definition.key]),
+          median: this.medianNumbers(values)
+        }
       })
-      return [
-        this.buildSummaryRow('T1 (μs)', this.getMetricValues(device.qubits, 't1'), 'time', device.t1Value),
-        this.buildSummaryRow('T2 (μs)', this.getMetricValues(device.qubits, 't2'), 'time', device.t2Value),
-        this.buildSummaryRow(
-          '单比特门保真度',
-          this.getMetricValues(device.qubits, 'xeb_fidelity'),
-          'fidelity',
-          device.fidelity1qValue
-        ),
-        this.buildSummaryRow(
-          '双比特门保真度',
-          this.getMetricValues(device.couplers, 'cz_fidelity'),
-          'fidelity',
-          device.fidelity2qValue
-        ),
-        this.buildSummaryRow('读取保真度', readoutValues, 'fidelity')
-      ]
     },
     singleQubitRows() {
       if (!this.selectedDevice) return []
-      return this.selectedDevice.qubits.map((item, index) => {
-        const readoutValues = [item.readout_fidelity_0, item.readout_fidelity_1]
-          .map(value => this.toNumber(value))
-          .filter(value => value !== null)
-        return {
-          qubit: this.formatQubitId(item.qubit_id ?? item.id ?? index),
-          t1: this.formatTimeValue(item.t1),
-          t2: this.formatTimeValue(item.t2),
-          singleFidelity: this.formatFidelityValue(item.xeb_fidelity),
-          readoutFidelity: readoutValues.length
-            ? this.formatFidelityValue(this.averageNumbers(readoutValues))
-            : '-'
-        }
-      })
+      return this.selectedDevice.qubits.map((item, index) => ({
+        qubit: this.formatQubitId(item.qubit_id ?? item.id ?? index),
+        t1: this.firstNumber(item.t1),
+        t2: this.firstNumber(item.t2, item.t2_echo, item.t2e),
+        t2Star: this.firstNumber(item.t2_star, item.t2star),
+        xeb: this.firstNumber(item.xeb_fidelity),
+        readout0: this.firstNumber(item.readout_fidelity_0),
+        readout1: this.firstNumber(item.readout_fidelity_1)
+      }))
+    },
+    vendorJobQueue() {
+      const details = this.selectedDevice && this.selectedDevice.raw && this.selectedDevice.raw.details
+      const counts = details && typeof details.vendor_job_count === 'object' ? details.vendor_job_count : {}
+      const queued = this.toNumber(counts.queued)
+      const running = this.toNumber(counts.running)
+      const hasCounts = queued !== null || running !== null
+      const total = this.firstNumber(this.toNumber(counts.total),
+        hasCounts ? (queued || 0) + (running || 0) : null)
+      return {
+        queued: queued === null ? '-' : queued,
+        running: running === null ? '-' : running,
+        total: total === null ? '-' : total
+      }
     },
     doubleQubitRows() {
       if (!this.selectedDevice) return []
@@ -356,9 +487,9 @@ export default {
         const pair = Array.isArray(item.qubits) ? item.qubits : []
         return {
           connection: pair.length === 2
-            ? `${this.formatQubitId(pair[0])} — ${this.formatQubitId(pair[1])}`
-            : `连接 ${index + 1}`,
-          fidelity: this.formatFidelityValue(item.cz_fidelity)
+            ? `C${this.normalizeQubitId(pair[0])}_${this.normalizeQubitId(pair[1])}`
+            : `耦合器 ${index + 1}`,
+          fidelity: this.firstNumber(item.cz_fidelity)
         }
       })
     }
@@ -367,7 +498,42 @@ export default {
     this.fetchVersion()
     this.fetchDevices()
   },
+  mounted() {
+    this._onFullscreenChange = () => {
+      this.isFullscreen = document.fullscreenElement === this.$refs.overviewRef
+    }
+    document.addEventListener('fullscreenchange', this._onFullscreenChange)
+  },
+  beforeUnmount() {
+    this.clearDetailLoadingTimers()
+    if (this._onFullscreenChange) {
+      document.removeEventListener('fullscreenchange', this._onFullscreenChange)
+      this._onFullscreenChange = null
+    }
+  },
   methods: {
+    pinDialogForResize,
+    // Count devices matching a single filter field (techType / vendor /
+    // statusKey); shown right-aligned inside each dropdown option.
+    deviceCount(field, value) {
+      return this.devices.reduce((total, device) => total + (device[field] === value ? 1 : 0), 0)
+    },
+    async toggleFullscreen() {
+      const element = this.$refs.overviewRef
+      if (!element) return
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen()
+        } else if (element.requestFullscreen) {
+          await element.requestFullscreen()
+        } else {
+          this.$message.warning('当前浏览器不支持全屏')
+        }
+      } catch (error) {
+        console.error('切换全屏失败:', error)
+        this.$message.error('全屏操作失败')
+      }
+    },
     async fetchVersion() {
       try {
         const response = await queryVersion()
@@ -402,6 +568,58 @@ export default {
         this.loadError = '获取量子设备失败，请检查网络连接后重试'
       } finally {
         this.loading = false
+      }
+    },
+    clearDetailLoadingTimers() {
+      if (this._detailLoadingTimer) clearInterval(this._detailLoadingTimer)
+      if (this._detailLoadingHideTimer) clearTimeout(this._detailLoadingHideTimer)
+      this._detailLoadingTimer = null
+      this._detailLoadingHideTimer = null
+    },
+    beginDetailLoading() {
+      this.clearDetailLoadingTimers()
+      this.detailLoading = true
+      this.detailLoadingProgress = 0
+      const startedAt = Date.now()
+      this._detailLoadingStartedAt = startedAt
+      this._detailLoadingTimer = setInterval(() => {
+        const elapsed = Date.now() - startedAt
+        const progress = Math.min(92, Math.round(92 * (1 - Math.exp(-elapsed / 1800))))
+        this.detailLoadingProgress = Math.max(this.detailLoadingProgress, progress)
+      }, 100)
+    },
+    finishDetailLoading() {
+      this.clearDetailLoadingTimers()
+      this.detailLoadingProgress = 100
+      const elapsed = Date.now() - (this._detailLoadingStartedAt || Date.now())
+      // Keep fast requests perceptible; slow requests only need a short
+      // completion hold after reaching 100%.
+      const hideDelay = Math.max(300, 1000 - elapsed)
+      this._detailLoadingHideTimer = setTimeout(() => {
+        this.detailLoading = false
+        this.detailLoadingProgress = 0
+        this._detailLoadingHideTimer = null
+      }, hideDelay)
+    },
+    async refreshDeviceDetails() {
+      if (!this.selectedDevice || this.detailLoading) return
+      this.beginDetailLoading()
+      try {
+        const response = await getDevice(this.selectedDevice.name)
+        if (response.error) {
+          this.$message.error(`刷新设备详情失败：${response.message || '未知错误'}`)
+          return
+        }
+        const device = this.normalizeDevice(response.result || {}, this.selectedDevice.name)
+        this.selectedDevice = device
+        const index = this.devices.findIndex(item => item.name === device.name)
+        if (index >= 0) this.devices.splice(index, 1, device)
+        this.$message.success('设备详情已刷新')
+      } catch (error) {
+        console.error('刷新设备详情失败:', error)
+        this.$message.error('刷新设备详情失败，请稍后重试')
+      } finally {
+        this.finishDetailLoading()
       }
     },
     normalizeDevice(device, fallbackName = '') {
@@ -445,6 +663,7 @@ export default {
       const status = device.status || 'unknown'
       return {
         raw: device,
+        metrics: device.metrics && typeof device.metrics === 'object' ? device.metrics : {},
         name: device.name || fallbackName || '-',
         displayName: this.getDisplayName(device, fallbackName),
         vendor,
@@ -471,7 +690,7 @@ export default {
           calibration.last_updated_at || calibration.latest_revise_time || calibration.updated_at
         ),
         queueTasks: this.getQueueTasks(device, details),
-        chipId: String(configs.chip_name || details.chip_name || device.name || fallbackName || '-'),
+        chipId: this.getChipId(device, details, configs, fallbackName),
         availabilityText: enabled && ['online', 'busy'].includes(status)
           ? '全时可用，设备维护期间不可用'
           : '当前不可用，设备恢复后可用'
@@ -489,6 +708,13 @@ export default {
     },
     getDisplayName(device, fallbackName) {
       return device.alias_name || device.name || fallbackName || '-'
+    },
+    getChipId(device, details, configs, fallbackName) {
+      const explicitChipId = configs.chip_name || details.chip_name
+      if (explicitChipId) return String(explicitChipId)
+      const source = `${device.alias_name || ''} ${device.name || ''} ${fallbackName || ''}`
+      const match = source.match(/[A-Za-z]+\d+/)
+      return match ? match[0].toUpperCase() : String(device.name || fallbackName || '-')
     },
     getConfigCouplers(qpuConfigs) {
       const couplerMap = qpuConfigs.coupler_map
@@ -540,9 +766,22 @@ export default {
     getMetricValues(items, field) {
       return items.map(item => this.toNumber(item[field])).filter(value => value !== null)
     },
+    getMetricValuesByFields(items, fields) {
+      return items
+        .map(item => this.firstNumber(...fields.map(field => item[field])))
+        .filter(value => value !== null)
+    },
     averageNumbers(values) {
       if (!values.length) return null
       return values.reduce((sum, value) => sum + value, 0) / values.length
+    },
+    medianNumbers(values) {
+      if (!values.length) return null
+      const sorted = [...values].sort((a, b) => a - b)
+      const middle = Math.floor(sorted.length / 2)
+      return sorted.length % 2
+        ? sorted[middle]
+        : (sorted[middle - 1] + sorted[middle]) / 2
     },
     formatTimeValue(value) {
       const number = this.toNumber(value)
@@ -567,43 +806,116 @@ export default {
         hour12: false
       }).format(date).replace(/\//g, '-')
     },
-    buildSummaryRow(parameter, values, type, avgFallback = null) {
-      const formatter = type === 'time' ? this.formatTimeValue : this.formatFidelityValue
-      return {
-        parameter,
-        min: values.length ? formatter(Math.min(...values)) : '-',
-        max: values.length ? formatter(Math.max(...values)) : '-',
-        avg: values.length ? formatter(this.averageNumbers(values)) : formatter(avgFallback)
-      }
-    },
-    fidelityPercent(value) {
+    formatTimeMetric(value) {
       const number = this.toNumber(value)
-      return number === null ? 0 : Math.max(0, Math.min(100, number * 100))
+      return number === null ? '-' : number.toFixed(2)
+    },
+    formatPercentMetric(value) {
+      const number = this.toNumber(value)
+      return number === null ? '-' : `${(number * 100).toFixed(3)}%`
+    },
+    formatProbabilityMetric(value) {
+      const number = this.toNumber(value)
+      return number === null ? '-' : number.toFixed(3)
+    },
+    formatSummaryValue(metric, value) {
+      if (metric.type === 'time') return this.formatTimeMetric(value)
+      if (metric.type === 'percent') return this.formatPercentMetric(value)
+      return this.formatProbabilityMetric(value)
     },
     formatQubitId(value) {
       const text = String(value)
       return text.toUpperCase().startsWith('Q') ? text : `Q${text}`
     },
+    normalizeQubitId(value) {
+      return String(value).replace(/^Q/i, '')
+    },
+    sortQubit(a, b) {
+      const numberA = Number(this.normalizeQubitId(a.qubit))
+      const numberB = Number(this.normalizeQubitId(b.qubit))
+      if (Number.isFinite(numberA) && Number.isFinite(numberB)) return numberA - numberB
+      return a.qubit.localeCompare(b.qubit)
+    },
+    fitDeviceTopology() {
+      const topology = this.$refs.deviceTopology
+      if (topology) topology.fitGraph()
+    },
     openDetails(device) {
       this.selectedDevice = device
       this.activeDataTab = 'basic'
+      this.detailExpanded = false
       this.drawerVisible = true
+      this.refreshDeviceDetails()
     },
-    downloadData() {
-      let headers = []
-      let rows = []
-      if (this.activeDataTab === 'single') {
-        headers = ['量子比特', 'T1 (μs)', 'T2 (μs)', '单比特门保真度', '读取保真度']
-        rows = this.singleQubitRows.map(item => [
-          item.qubit, item.t1, item.t2, item.singleFidelity, item.readoutFidelity
-        ])
-      } else if (this.activeDataTab === 'double') {
-        headers = ['量子比特连接', '双比特门保真度']
-        rows = this.doubleQubitRows.map(item => [item.connection, item.fidelity])
-      } else {
-        headers = ['参数', '最小', '最大', '平均']
-        rows = this.summaryRows.map(item => [item.parameter, item.min, item.max, item.avg])
+    openComposer(device) {
+      this.composerDevice = device
+      this.composerVisible = true
+    },
+    // Whether the device accepts quantum-circuit jobs, i.e. it stays
+    // selectable under the "qc_circuit" job catalog on the job submit page.
+    // The graphical composer only generates QASM source, so its button is
+    // hidden for devices that solely support other job catalogs (e.g.
+    // QUBO-only coherent Ising machines).
+    supportsCircuitJobs(device) {
+      return this.supportsJobCodeTypes(device, CIRCUIT_CODE_TYPES)
+    },
+    // Alias names of the job catalogs the device supports, identical to
+    // the job catalog dropdown on the job submit page. Catalogs with empty
+    // code_types are hidden in that dropdown and are skipped here as well;
+    // unknown capabilities or an unknown driver yield '-' instead of a
+    // misleading catalog list.
+    getJobCatalogNames(device) {
+      const capabilities = this.versionData && this.versionData.capabilities
+      if (!capabilities) return '-'
+      const raw = (device && device.raw) || {}
+      const drivers = capabilities.drivers || {}
+      if (!drivers[raw.driver_name]) return '-'
+      const catalogs = capabilities.job_catalogs || {}
+      const names = []
+      for (const key in catalogs) {
+        const catalog = catalogs[key] || {}
+        const codeTypes = catalog.code_types
+        if (!Array.isArray(codeTypes) || !codeTypes.length) continue
+        if (this.supportsJobCodeTypes(device, codeTypes)) {
+          names.push(catalog.alias_name || key)
+        }
       }
+      return names.length ? names.join('、') : '-'
+    },
+    // Whether the device accepts jobs of any of the given code types. The
+    // eligibility check mirrors filterDevices() in common/library.js,
+    // including the transpiler-based branch; unknown capabilities fall
+    // back to true, which matches the composer's own lenient behaviour.
+    supportsJobCodeTypes(device, codeTypes) {
+      const capabilities = this.versionData && this.versionData.capabilities
+      if (!capabilities) return true
+      const raw = (device && device.raw) || {}
+      const drivers = capabilities.drivers || {}
+      const driver = drivers[raw.driver_name]
+      if (!driver) return true
+      const supportsCodeTypes = supported => {
+        if (!Array.isArray(supported) || !supported.length) return true
+        return codeTypes.some(codeType => supported.includes(codeType))
+      }
+      if (driver.enable_transpiler) {
+        const transpilers = capabilities.transpilers || {}
+        const mappings = capabilities.driver_transpiler_mappings || {}
+        const transpilerNames = mappings[raw.driver_name]
+        if (Array.isArray(transpilerNames) && transpilerNames.length) {
+          return transpilerNames.some(name => {
+            const transpiler = transpilers[name]
+            return transpiler && supportsCodeTypes(transpiler.supported_code_types)
+          })
+        }
+      }
+      return supportsCodeTypes(driver.supported_code_types)
+    },
+    downloadCouplerData() {
+      const headers = ['耦合器', 'CZ 保真度']
+      const rows = this.doubleQubitRows.map(item => [
+        item.connection,
+        this.formatPercentMetric(item.fidelity)
+      ])
       const escapeCell = value => `"${String(value ?? '').replace(/"/g, '""')}"`
       const csv = [headers, ...rows].map(row => row.map(escapeCell).join(',')).join('\r\n')
       const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' })
@@ -611,7 +923,7 @@ export default {
       const link = document.createElement('a')
       const filename = String(this.selectedDevice.displayName).replace(/[\\/:*?"<>|]/g, '_')
       link.href = url
-      link.download = `${filename}-${this.activeDataTab}-chip-data.csv`
+      link.download = `${filename}-coupler-metrics.csv`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -623,12 +935,40 @@ export default {
 
 <style lang="scss" scoped>
 .quantum-overview {
+  position: relative;
+  // Create a stacking context so the negative z-index background
+  // pseudo-elements are painted inside this container (above the opaque
+  // .app-main background) instead of being hidden behind it.
+  isolation: isolate;
   min-height: calc(100vh - 50px);
   padding: 24px;
   box-sizing: border-box;
   background:
     radial-gradient(circle at 95% 0%, rgba(61, 185, 203, 0.08), transparent 25%),
     var(--el-bg-color-page);
+
+  &:fullscreen {
+    width: 100%;
+    height: 100vh;
+    min-height: 100vh;
+    overflow-y: auto;
+  }
+
+  // Full-page fixed background layer. Only dashboard-top.png is used on
+  // this page (no bottom layer).
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+    pointer-events: none;
+    background: url('@/assets/background/dashboard-top.png') no-repeat center/cover;
+    background-attachment: fixed;
+    opacity: 0.2;
+  }
 }
 
 .page-header {
@@ -677,9 +1017,31 @@ export default {
   width: 250px;
 }
 
+/* The select dropdown is teleported to <body>, so reach it through the
+   shared popper-class. Each option row lays out as label (left) +
+   device count (right-aligned, subdued color). */
+:global(.device-filter-popper .el-select-dropdown__item) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+:global(.device-filter-popper .filter-option-label) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.device-filter-popper .filter-option-count) {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
 .resource-count {
   margin-left: auto;
-  color: var(--el-text-color-secondary);
+  color: #000;
   font-size: 13px;
 }
 
@@ -714,7 +1076,7 @@ export default {
   }
 
   > span {
-    color: var(--el-text-color-secondary);
+    color: #000;
     font-size: 12px;
   }
 }
@@ -729,14 +1091,67 @@ export default {
   color: var(--el-text-color-primary);
 }
 
+.detail-loading-overlay {
+  position: absolute;
+  z-index: 20;
+  top: 100px;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  height: calc(100vh - 100px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  background: var(--el-bg-color);
+  color: var(--el-text-color-primary);
+  opacity: 0.97;
+
+  > strong {
+    margin-top: 14px;
+    font-size: 18px;
+  }
+
+  > span:not(.detail-loading-percent) {
+    margin-top: 8px;
+    color: var(--el-text-color-secondary);
+    font-size: 13px;
+  }
+}
+
+.detail-loading-icon {
+  color: var(--el-color-primary);
+  font-size: 42px;
+  animation: detail-loading-spin 1s linear infinite;
+}
+
+.detail-loading-progress {
+  width: min(320px, 60%);
+  margin-top: 22px;
+}
+
+.detail-loading-percent {
+  margin-top: 10px;
+  color: var(--el-color-primary);
+  font-size: 26px;
+  font-weight: 600;
+}
+
+@keyframes detail-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .detail-header {
   display: flex;
-  margin: -8px -4px 22px;
-  padding: 0 4px 20px;
-  align-items: flex-start;
+  margin: -4px -4px 10px;
+  padding: 0 4px 10px;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  border-bottom: 1px solid var(--el-border-color-extra-light);
+  background: var(--el-bg-color);
 }
 
 .detail-title-row {
@@ -744,134 +1159,213 @@ export default {
   min-width: 0;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 14px;
 
   h2 {
     margin: 0;
-    font-size: 23px;
+    font-size: 22px;
     font-weight: 600;
   }
 }
 
-.wuyue-prefix {
-  font-size: 20px;
-  font-weight: 500;
+.chip-id-tag {
+  padding: 2px 10px;
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 16px;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+  font-size: 12px;
 }
 
-.calibration-time {
+.detail-actions {
   display: flex;
-  margin: 12px 0 0;
   align-items: center;
-  gap: 7px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
+  gap: 8px;
 }
 
-.detail-section {
-  margin-bottom: 25px;
-}
-
-.section-title {
-  margin: 0 0 16px;
-  color: var(--el-text-color-primary);
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.basic-section {
-  padding-bottom: 2px;
-}
-
-.basic-info-grid {
-  display: grid;
-  padding: 6px 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 55px;
-}
-
-.basic-info-item {
-  display: grid;
-  min-width: 0;
-  min-height: 42px;
-  align-items: center;
-  grid-template-columns: 105px minmax(0, 1fr);
-  gap: 12px;
+.device-meta-tags {
+  display: flex;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
 
   > span {
-    color: var(--el-text-color-secondary);
+    padding: 4px 10px;
+    border: 1px solid var(--el-border-color-extra-light);
+    border-radius: 7px;
+    background: var(--el-fill-color-extra-light);
+    color: var(--el-text-color-regular);
     font-size: 13px;
-    text-align: right;
   }
 
   strong {
-    min-width: 0;
-    overflow: hidden;
-    font-size: 14px;
+    color: var(--el-text-color-primary);
     font-weight: 500;
-    text-overflow: ellipsis;
   }
 }
 
-.fidelity-summary {
+.performance-summary {
   display: grid;
-  margin-top: 22px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 40px;
+  margin-bottom: 12px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
 }
 
-.fidelity-item {
-  > div:first-child {
-    display: flex;
-    margin-bottom: 9px;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    color: var(--el-text-color-secondary);
-    font-size: 13px;
-
-    strong {
-      color: var(--el-text-color-primary);
-      font-weight: 500;
-    }
-  }
-}
-
-.fidelity-track {
-  height: 8px;
-  overflow: hidden;
+.summary-metric {
+  display: flex;
+  min-width: 0;
+  min-height: 42px;
+  padding: 6px 9px;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  border: 1px solid var(--el-border-color-extra-light);
   border-radius: 8px;
-  background: var(--el-fill-color-light);
+  background: var(--el-fill-color-extra-light);
 
   span {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: linear-gradient(90deg, #35c9b3, #2869db 58%, #694bd8);
-    transition: width 0.35s ease;
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  strong {
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
-.data-section {
-  padding-top: 2px;
+.detail-tabs {
+  :deep(.el-tabs__header) {
+    margin-bottom: 10px;
+  }
+
+  :deep(.el-tabs__item) {
+    height: 36px;
+    padding: 0 20px;
+    font-size: 14px;
+    line-height: 36px;
+  }
 }
 
-.data-section-header {
+.calibration-time {
+  margin: 0 0 18px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+
+  strong {
+    color: var(--el-color-primary);
+    font-weight: 500;
+  }
+}
+
+.performance-card {
+  margin-bottom: 20px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--el-border-color-extra-light);
+  border-radius: 10px;
+  background: var(--el-bg-color);
+
+  h3 {
+    margin: 0 0 16px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  :deep(.el-table) {
+    --el-table-header-bg-color: var(--el-fill-color-light);
+    --el-table-row-hover-bg-color: var(--el-color-primary-light-9);
+  }
+
+  :deep(.el-table th.el-table__cell) {
+    color: var(--el-text-color-primary);
+    font-weight: 500;
+  }
+}
+
+.performance-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
 
-.chip-data-tabs {
-  margin-top: -5px;
+.page-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 :global(.el-drawer.quantum-device-drawer) {
   max-width: 1180px;
 }
 
+:global(.el-drawer.quantum-device-drawer.is-expanded) {
+  max-width: 100vw;
+}
+
+:global(.el-dialog.circuit-composer-dialog) {
+  display: flex;
+  min-width: 720px;
+  min-height: 540px;
+  max-width: min(1720px, 96vw);
+  max-height: 92vh;
+  margin: auto;
+  overflow: hidden;
+  flex-direction: column;
+  resize: both;
+}
+
+:global(.circuit-composer-dialog .el-dialog__header) {
+  flex-shrink: 0;
+  cursor: move;
+}
+
+:global(.composer-dialog-title) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+:global(.composer-dialog-status) {
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+:global(.composer-dialog-status.is-success) {
+  color: var(--el-color-success);
+}
+
+:global(.composer-dialog-status.is-warning) {
+  color: var(--el-color-warning);
+}
+
+:global(.composer-dialog-status.is-danger) {
+  color: var(--el-color-danger);
+}
+
+:global(.composer-dialog-status.is-info) {
+  color: var(--el-color-info);
+}
+
+:global(.circuit-composer-dialog .el-dialog__body) {
+  display: flex;
+  min-height: 0;
+  padding-top: 12px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow: auto;
+}
+
 :global(.quantum-device-drawer .el-drawer__body) {
-  padding: 24px 28px 32px;
+  position: relative;
+  padding: 18px 28px 24px;
   background: var(--el-bg-color);
 }
 
@@ -905,21 +1399,45 @@ export default {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .basic-info-grid,
-  .fidelity-summary {
-    grid-template-columns: 1fr;
+  .performance-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .basic-info-grid {
-    gap: 0;
+  .detail-header {
+    align-items: flex-start;
   }
 
-  .fidelity-summary {
-    gap: 18px;
+  .detail-actions {
+    flex-shrink: 0;
+  }
+
+  .performance-card {
+    padding: 16px 12px;
   }
 
   :global(.quantum-device-drawer .el-drawer__body) {
     padding: 20px 16px 28px;
+  }
+}
+</style>
+
+<!-- Dark-mode adaptations for the background image layers, mirroring the
+     dashboard page. NOT scoped so the html.dark ancestor selector works;
+     all rules are wrapped in html.dark to keep the light theme untouched. -->
+<style lang="scss">
+html.dark {
+  .quantum-overview {
+    // darken the background image layer so text remains readable
+    &::after {
+      filter: brightness(0.35) saturate(0.7);
+    }
+
+    // The statistic texts are forced to #000 for the light theme; restore
+    // a light color in dark mode so they stay readable on the dark page.
+    .resource-count,
+    .section-heading > span {
+      color: var(--el-text-color-secondary);
+    }
   }
 }
 </style>
