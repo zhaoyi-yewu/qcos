@@ -55,15 +55,27 @@ Roo Code 通过其 `.roo/` 配置目录加载规则和技能。本项目的 `.ag
 
 **注意：** 若同时使用 Roo Code，可在 `.roo/` 下创建符号链接或复制文件到对应位置。
 
-### Claude Code (CLAUDE.md)
+### Claude Code (.claude/)
 
-Claude Code 读取 `CLAUDE.md` 文件。可在 `CLAUDE.md` 中引用 `AGENTS.md`：
+Claude Code 通过 `.claude/` 目录加载项目指令、规则和技能。本项目提供独立的 Claude Code 配置，同时在入口文件中导入根目录 `AGENTS.md`，确保通用项目指引持续生效。
 
-```markdown
-# Claude Code Instructions
+**配置入口：** [`.claude/CLAUDE.md`](../../.claude/CLAUDE.md)
 
-See [AGENTS.md](AGENTS.md) for project guidelines and available skills.
-```
+**对应关系：**
+
+| 通用配置路径 | Claude Code 对应路径 |
+|:-------------|:---------------------|
+| `AGENTS.md` | 由 `.claude/CLAUDE.md` 通过 `@../AGENTS.md` 导入 |
+| `.agents/rules/core.md` | `.claude/rules/core.md` |
+| `.agents/rules/code.md` | `.claude/rules/code.md` |
+| `.agents/rules/ask.md` | `.claude/rules/ask.md` |
+| `.agents/skills/<name>/SKILL.md` | `.claude/skills/<name>/SKILL.md` |
+
+**使用方式：**
+
+1. 启动新会话后，通过 `/context all` 检查 `CLAUDE.md` 和规则是否加载。
+1. 通过 `/skills` 查看技能，或直接调用 `/develop-new-module`、`/develop-new-driver`、`/develop-new-webui-page`。
+1. 修改 `.agents/rules/` 或 `.agents/skills/` 后，同步更新 `.claude/` 中的对应文件。
 
 ### GitHub Copilot (.github/copilot-instructions.md)
 
@@ -84,7 +96,7 @@ See [AGENTS.md](../../AGENTS.md) for project guidelines and available skills.
 | Kilo Code | ✅ 原生支持 | ✅ 原生支持 | 无需 |
 | Continue.dev | ⚠️ 需配置引用 | ⚠️ 需配置引用 | config.yaml |
 | Roo Code | ❌ 需 .roo/ 映射 | ❌ 需 .roo/ 映射 | 符号链接 |
-| Claude Code | ❌ 需 CLAUDE.md | ❌ 需 CLAUDE.md | CLAUDE.md |
+| Claude Code | ✅ 支持，或经 CLAUDE.md 导入 | ⚠️ 经 .claude/ 映射 | .claude/ 配置 |
 | GitHub Copilot | ❌ 需 copilot 配置 | ❌ 需 copilot 配置 | copilot-instructions.md |
 
 ## 新增 AI 工具集成
