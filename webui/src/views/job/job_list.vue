@@ -70,13 +70,11 @@
         prop="job_id"
         label="作业ID"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="job_name"
         label="作业名称"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -86,7 +84,6 @@
       <filterable-table-column
         prop="created_at"
         label="提交时间"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -96,7 +93,6 @@
       <filterable-table-column
         prop="ended_at"
         label="完成时间"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -106,7 +102,6 @@
       <filterable-table-column
         prop="backend"
         label="后端设备"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -121,13 +116,11 @@
       <filterable-table-column
         prop="shots"
         label="测量次数(shots)"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="job_status"
         label="作业状态"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -154,7 +147,6 @@
       <filterable-table-column
         prop="job_priority"
         label="优先级"
-        class-name="center-column"
         sortable="custom"
       />
       <el-table-column
@@ -162,24 +154,71 @@
         label="操作"
         class-name="center-column"
         fixed="right"
-        width="90"
+        width="200"
       >
         <template #default="scope">
-          <el-tooltip content="查看" placement="top">
-            <el-button
-              link
-              :icon="View"
-              @click="viewJobDetail(scope.row.job_id)"
-            />
-          </el-tooltip>
-          <el-tooltip content="更新" placement="top">
-            <el-button
-              link
-              type="primary"
-              :icon="Edit"
-              @click="openUpdateJobDialog(scope.row)"
-            />
-          </el-tooltip>
+          <div class="action-buttons">
+            <el-tooltip content="查看" placement="top">
+              <el-button
+                link
+                :icon="View"
+                @click="viewJobDetail(scope.row.job_id)"
+              />
+            </el-tooltip>
+            <el-tooltip content="更新" placement="top">
+              <el-button
+                link
+                type="primary"
+                :icon="Edit"
+                @click="openUpdateJobDialog(scope.row)"
+              />
+            </el-tooltip>
+            <el-tooltip content="取消" placement="top">
+              <el-button
+                link
+                type="warning"
+                :icon="CircleClose"
+                @click="handleCancelJob(scope.row)"
+              />
+            </el-tooltip>
+            <el-tooltip content="删除" placement="top">
+              <el-button
+                link
+                type="danger"
+                :icon="Delete"
+                @click="handleDeleteJob(scope.row)"
+              />
+            </el-tooltip>
+            <el-tooltip content="导出到 JSON" placement="top">
+              <el-button
+                link
+                type="success"
+                :icon="Download"
+                :loading="exportingJobs[scope.row.job_id]"
+                @click="exportJob(scope.row, 'json')"
+              />
+            </el-tooltip>
+            <el-dropdown
+              trigger="click"
+              class="export-format-dropdown"
+              @command="format => exportJob(scope.row, format)"
+            >
+              <el-button
+                link
+                type="success"
+                :icon="ArrowDown"
+                :loading="exportingJobs[scope.row.job_id]"
+              />
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="json">导出到 JSON</el-dropdown-item>
+                  <el-dropdown-item command="yaml">导出到 YAML</el-dropdown-item>
+                  <el-dropdown-item command="csv">导出到 CSV</el-dropdown-item>
+                  <el-dropdown-item command="txt">导出到 TXT</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
         </template>
       </el-table-column>
     </PageTable>
@@ -257,6 +296,8 @@
       class="job-submit-dialog"
       :close-on-click-modal="false"
       destroy-on-close
+      draggable
+      @mousedown.capture="onSubmitDialogMouseDown"
     >
       <job-submit v-if="showSubmitDialog" embedded />
     </el-dialog>
@@ -265,12 +306,12 @@
 
 <script>
 import { markRaw } from 'vue'
-import { Delete, Upload, View, Edit } from '@element-plus/icons-vue'
+import { ArrowDown, CircleClose, Delete, Download, Upload, View, Edit } from '@element-plus/icons-vue'
 import PageTable from '@/components/PageTable'
 import FilterableTableColumn from '@/components/PageTable/FilterableTableColumn.vue'
 import RefreshInterval from '@/components/RefreshInterval/index.vue'
-import { cancelTask, deleteTask, queryJobs, updateJob } from '@/api/job'
-import { convertDate, customColorMethod, getJobStatus, getJobStatusTag } from '@/common/library'
+import { cancelTask, deleteTask, queryJobDetails, queryJobs, updateJob } from '@/api/job'
+import { convertDate, customColorMethod, exportJobDetail, getJobStatus, getJobStatusTag } from '@/common/library'
 import JobSubmit from './job_submit.vue'
 
 export default {
@@ -286,6 +327,11 @@ export default {
       Upload: markRaw(Upload),
       View: markRaw(View),
       Edit: markRaw(Edit),
+      CircleClose: markRaw(CircleClose),
+      Download: markRaw(Download),
+      ArrowDown: markRaw(ArrowDown),
+      // per-row export loading state, keyed by job_id
+      exportingJobs: {},
       // control visibility of the job submit dialog
       showSubmitDialog: false,
       selectedRows: [],
@@ -607,6 +653,33 @@ export default {
       this.$router.push({ name: 'JobDetail', params: { jobId: jobId }})
     },
 
+    // Export one job (basic info + input source code + output results)
+    // to a local file, same formats as the job detail page: JSON (default
+    // main action), YAML, CSV and TXT. The list row only carries summary
+    // fields, so the full detail is fetched first.
+    async exportJob(row, format) {
+      const jobId = row.job_id
+      if (this.exportingJobs[jobId]) {
+        return
+      }
+      this.exportingJobs[jobId] = true
+      const formatLabels = { json: 'JSON', yaml: 'YAML', csv: 'CSV', txt: 'TXT' }
+      try {
+        const response = await queryJobDetails(jobId)
+        if (response.error) {
+          this.$message.error(`获取作业详情失败：${response.message || '未知错误'}`)
+          return
+        }
+        exportJobDetail(response.result, format)
+        this.$message.success(`已导出到 ${formatLabels[format] || format.toUpperCase()}`)
+      } catch (error) {
+        console.error('导出作业失败:', error)
+        this.$message.error('导出作业失败，请检查网络连接')
+      } finally {
+        delete this.exportingJobs[jobId]
+      }
+    },
+
     openUpdateJobDialog(row) {
       this.updateJobDialog.form = {
         job_id: row.job_id,
@@ -672,6 +745,77 @@ export default {
       } finally {
         this.updateJobDialog.submitting = false
       }
+    },
+
+    /**
+     * Handle mousedown on the job-submit dialog for resize / border drag.
+     * - bottom-right corner: resize both width and height
+     * - bottom border: drag to move the dialog position
+     * The dialog itself is dragged by its header via el-dialog's draggable.
+     */
+    onSubmitDialogMouseDown(event) {
+      const dialog = event.currentTarget
+      if (!(dialog instanceof HTMLElement) || !dialog.classList.contains('el-dialog')) return
+
+      const rect = dialog.getBoundingClientRect()
+      const handleSize = 20
+      const borderSize = 8
+
+      const onResizeHandle = event.clientX >= rect.right - handleSize &&
+        event.clientX <= rect.right && event.clientY >= rect.bottom - handleSize &&
+        event.clientY <= rect.bottom
+      const onBottomBorder = !onResizeHandle && event.clientY >= rect.bottom - borderSize &&
+        event.clientY <= rect.bottom && event.clientX >= rect.left && event.clientX <= rect.right
+
+      if (!onResizeHandle && !onBottomBorder) return
+
+      // Prevent Element Plus draggable from interfering with our custom drag
+      event.stopPropagation()
+      event.preventDefault()
+
+      // Pin the dialog to fixed positioning before any geometry change so
+      // the transform-based centering does not fight with our pixel values.
+      // Remove transform after pinning so subsequent left/top updates are
+      // applied directly without a double offset.
+      if (dialog.style.position !== 'fixed') {
+        dialog.style.position = 'fixed'
+        dialog.style.left = `${rect.left}px`
+        dialog.style.top = `${rect.top}px`
+        dialog.style.width = `${rect.width}px`
+        dialog.style.height = `${rect.height}px`
+        dialog.style.margin = '0'
+        dialog.style.transform = 'none'
+      }
+
+      const startX = event.clientX
+      const startY = event.clientY
+      const startWidth = rect.width
+      const startHeight = rect.height
+      const startLeft = rect.left
+      const startTop = rect.top
+
+      const onMouseMove = (moveEvent) => {
+        const dx = moveEvent.clientX - startX
+        const dy = moveEvent.clientY - startY
+
+        if (onResizeHandle) {
+          dialog.style.width = `${Math.max(480, startWidth + dx)}px`
+          dialog.style.height = `${Math.max(320, startHeight + dy)}px`
+        } else if (onBottomBorder) {
+          dialog.style.left = `${startLeft + dx}px`
+          dialog.style.top = `${startTop + dy}px`
+        }
+      }
+
+      const onMouseUp = () => {
+        document.removeEventListener('mousemove', onMouseMove)
+        document.removeEventListener('mouseup', onMouseUp)
+        document.body.style.userSelect = ''
+      }
+
+      document.body.style.userSelect = 'none'
+      document.addEventListener('mousemove', onMouseMove)
+      document.addEventListener('mouseup', onMouseUp)
     }
   }
 }
@@ -732,17 +876,26 @@ export default {
 :deep(.el-table th) {
   padding: 8px 0;
   font-size: 13px;
-  text-align: center;
+  text-align: left;
 }
 
 :deep(.el-table th .cell) {
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   flex-wrap: nowrap;
   white-space: nowrap;
   gap: 2px;
+}
+
+/* keep selection/action header cells centered to match their cell content */
+:deep(.el-table th.center-column) {
+  text-align: center;
+}
+
+:deep(.el-table th.center-column .cell) {
+  justify-content: center;
 }
 
 :deep(.el-table th .caret-wrapper) {
@@ -757,6 +910,13 @@ export default {
 
 :deep(.center-column) {
   text-align: center;
+}
+
+/* export format dropdown next to the direct-export icon in the row
+   action column: keep it vertically aligned with the icon buttons */
+.export-format-dropdown {
+  vertical-align: middle;
+  margin-left: 12px;
 }
 
 :deep(.el-tag--red) {
@@ -807,15 +967,41 @@ export default {
 
 /* job submit dialog: vertically centered (align-center) with a
    scrollable body so the complex form never overflows the viewport */
-:deep(.job-submit-dialog .el-dialog) {
+:deep(.job-submit-dialog.el-dialog) {
   max-height: 88vh;
   display: flex;
   flex-direction: column;
 }
-:deep(.job-submit-dialog .el-dialog__body) {
+:deep(.job-submit-dialog.el-dialog .el-dialog__body) {
   max-height: calc(88vh - 55px);
   overflow-y: auto;
   padding: 12px 16px;
   flex: 1 1 auto;
+}
+
+/* Bottom border: drag the whole dialog without shrinking its height. */
+:deep(.job-submit-dialog.el-dialog)::before {
+  content: '';
+  position: absolute;
+  right: 20px;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  height: 8px;
+  cursor: move;
+}
+
+/* Resize handle: visual grip at the bottom-right corner of the dialog */
+:deep(.job-submit-dialog.el-dialog)::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 20px;
+  height: 20px;
+  cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, var(--el-border-color) 50%);
+  border-bottom-right-radius: var(--el-border-radius-base);
 }
 </style>
