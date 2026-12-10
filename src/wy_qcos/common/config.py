@@ -171,6 +171,40 @@ class ProxySection(BaseModel):
     )
 
 
+class AlertsSection(BaseModel):
+    """ALERTS section configuration.
+
+    Controls the alert-rule management and alert notification
+    dispatching features exposed under the ``/v1/alerts`` API group.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    DEFAULT_RULES_FILE: str = Field(
+        default="/etc/qcos/prometheus/rules/qcos-default-alerts.yml",
+        description="Default alert rules YAML file imported into the DB",
+    )
+    RULES_OUTPUT_FILE: str = Field(
+        default="/etc/qcos/prometheus/rules/qcos-managed-alerts.yml",
+        description="Generated Prometheus rule file with enabled rules",
+    )
+    PROMETHEUS_SYNC_ENABLED: bool = Field(
+        default=True,
+        description="Write the rule file and call Prometheus /-/reload "
+        "after alert rule changes",
+    )
+    WEBHOOK_LOCAL_ONLY: bool = Field(
+        default=True,
+        description="Only accept Alertmanager webhook calls from loopback",
+    )
+    WEBHOOK_TOKEN: str = Field(
+        default="",
+        description="Optional shared secret checked in the "
+        "X-Qcos-Alert-Token header of Alertmanager webhook calls",
+        json_schema_extra={"sensitive": True},
+    )
+
+
 class PrefectSection(BaseModel):
     """PREFECT section configuration."""
 
@@ -612,6 +646,8 @@ class ResolvedAIModelConfig:
     model: str
     temperature: float
     max_tokens: int
+    reasoning_effort: str
+    context_window: int
     model_settings_enabled: bool
     timeout: float
     system_prompt: str
@@ -680,6 +716,15 @@ class AIModelConfig(BaseModel):
         ge=1,
         description="Override shared LLM_MAX_TOKENS",
     )
+    REASONING_EFFORT: Literal["low", "medium", "high"] | None = Field(
+        default=None,
+        description="Override shared LLM_REASONING_EFFORT",
+    )
+    CONTEXT_WINDOW: int | None = Field(
+        default=None,
+        ge=1,
+        description="Actual model context-window capacity in tokens",
+    )
     MODEL_SETTINGS_ENABLED: bool | None = Field(
         default=None,
         description="Override shared LLM_MODEL_SETTINGS_ENABLED",
@@ -735,6 +780,10 @@ class AIAgentSection(BaseModel):
         default=4096,
         ge=1,
         description="Shared default max tokens for LLM response",
+    )
+    LLM_REASONING_EFFORT: Literal["", "low", "medium", "high"] = Field(
+        default="",
+        description="Shared reasoning effort; empty sends no reasoning option",
     )
     LLM_MODEL_SETTINGS_ENABLED: bool = Field(
         default=False,
@@ -910,6 +959,12 @@ class AIAgentSection(BaseModel):
                 if entry.MAX_TOKENS is None
                 else entry.MAX_TOKENS
             ),
+            reasoning_effort=(
+                self.LLM_REASONING_EFFORT
+                if entry.REASONING_EFFORT is None
+                else entry.REASONING_EFFORT
+            ),
+            context_window=entry.CONTEXT_WINDOW or 0,
             model_settings_enabled=(
                 self.LLM_MODEL_SETTINGS_ENABLED
                 if entry.MODEL_SETTINGS_ENABLED is None
@@ -952,9 +1007,9 @@ class AIAgentSection(BaseModel):
     def public_models(self) -> list[dict[str, Any]]:
         """Return the non-sensitive model list for clients.
 
-        Only id / display_name / upstream model / vision capability
-        are exposed; provider URLs, API keys and prompts never leave
-        the server through this payload.
+        Only id / display_name / upstream model and non-sensitive behavior
+        metadata are exposed; provider URLs, API keys and prompts never
+        leave the server through this payload.
         """
         return [
             {
@@ -962,6 +1017,10 @@ class AIAgentSection(BaseModel):
                 "display_name": entry.DISPLAY_NAME or entry.MODEL,
                 "model": entry.MODEL,
                 "supports_vision": entry.VISION_ENABLED,
+                "context_window": entry.CONTEXT_WINDOW or 0,
+                "reasoning_effort": self.resolve_model(
+                    entry.ID
+                ).reasoning_effort,
             }
             for entry in self.MODELS
         ]
@@ -978,6 +1037,7 @@ class ConfigModel(BaseModel):
         default_factory=MetricsServerSection
     )
     PROXY: ProxySection = Field(default_factory=ProxySection)
+    ALERTS: AlertsSection = Field(default_factory=AlertsSection)
     PREFECT: PrefectSection = Field(default_factory=PrefectSection)
     TRANSPILER: TranspilerSection = Field(default_factory=TranspilerSection)
     REDIS: RedisSection = Field(default_factory=RedisSection)
@@ -1040,6 +1100,7 @@ class Config:
         "API_SERVER",
         "METRICS_SERVER",
         "PROXY",
+        "ALERTS",
         "PREFECT",
         "REDIS",
         "DATABASE",
@@ -1067,6 +1128,7 @@ class Config:
     API_SERVER: APIServerSection = APIServerSection()
     METRICS_SERVER: MetricsServerSection = MetricsServerSection()
     PROXY: ProxySection = ProxySection()
+    ALERTS: AlertsSection = AlertsSection()
     PREFECT: PrefectSection = PrefectSection()
     TRANSPILER: TranspilerSection = TranspilerSection()
     REDIS: RedisSection = RedisSection()
@@ -1094,6 +1156,7 @@ class Config:
         cls.API_SERVER = cls._model.API_SERVER
         cls.METRICS_SERVER = cls._model.METRICS_SERVER
         cls.PROXY = cls._model.PROXY
+        cls.ALERTS = cls._model.ALERTS
         cls.PREFECT = cls._model.PREFECT
         cls.TRANSPILER = cls._model.TRANSPILER
         cls.REDIS = cls._model.REDIS
