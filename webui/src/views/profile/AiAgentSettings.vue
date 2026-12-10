@@ -37,6 +37,7 @@
       <template #default>
         API 密钥以明文保存在浏览器本地存储中，请勿在公共设备上保存敏感密钥。
         对话内容、附件和密钥由浏览器直接发送至配置的模型服务，不经过 Node.js/QCOS 后台。
+        自定义模型不具备 QCOS MCP 工具，不能用于真实作业提交、执行或管理操作。
         模型服务需允许浏览器跨域访问；HTTPS 页面还需满足浏览器的混合内容安全限制。
       </template>
     </el-alert>
@@ -50,12 +51,22 @@
           </template>
         </el-table-column>
         <el-table-column prop="model" label="模型" min-width="170" show-overflow-tooltip />
+        <el-table-column label="推理强度" width="100">
+          <template #default="{ row }">
+            {{ reasoningEffortLabel(row.reasoningEffort) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="上下文窗口" width="120">
+          <template #default="{ row }">
+            {{ row.contextWindow ? `${row.contextWindow} Tokens` : '未配置' }}
+          </template>
+        </el-table-column>
         <el-table-column label="基础URL" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">
             {{ row.baseUrl || '服务商默认地址' }}
           </template>
         </el-table-column>
-        <el-table-column label="图片分析" width="90" align="center">
+        <el-table-column label="图片分析" width="90">
           <template #default="{ row }">
             <el-tag :type="row.supportsVision ? 'success' : 'info'" size="small">
               {{ row.supportsVision ? '支持' : '不支持' }}
@@ -132,6 +143,31 @@
             maxlength="200"
           />
         </el-form-item>
+        <el-form-item label="推理强度">
+          <el-select v-model="formData.reasoningEffort" class="full-width">
+            <el-option
+              v-for="option in reasoningEffortOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+          <div class="field-tip">{{ reasoningEffortTip }}</div>
+        </el-form-item>
+        <el-form-item label="上下文窗口">
+          <el-input-number
+            v-model="formData.contextWindow"
+            class="full-width"
+            :min="1"
+            :step="1024"
+            :precision="0"
+            controls-position="right"
+            placeholder="例如：131072"
+          />
+          <div class="field-tip">
+            填写模型实际支持的最大 Token 数；留空时聊天工具栏显示“未知”
+          </div>
+        </el-form-item>
         <el-form-item label="支持图片分析">
           <el-switch v-model="formData.supportsVision" />
           <span class="switch-tip">开启后，该模型允许在AI智能体中接收图片</span>
@@ -153,6 +189,13 @@ import { Delete, Edit, Plus } from '@element-plus/icons-vue'
 import { useAiProviderStore, PROVIDER_OPTIONS } from '@/store/modules/aiProvider'
 import { useUserStore } from '@/store/modules/user'
 
+const REASONING_EFFORT_OPTIONS = [
+  { label: '默认（不发送）', value: '' },
+  { label: '低', value: 'low' },
+  { label: '中', value: 'medium' },
+  { label: '高', value: 'high' }
+]
+
 function emptyForm() {
   return {
     name: '',
@@ -160,6 +203,8 @@ function emptyForm() {
     baseUrl: '',
     apiKey: '',
     model: '',
+    reasoningEffort: '',
+    contextWindow: null,
     supportsVision: false
   }
 }
@@ -177,6 +222,7 @@ export default {
       Edit: markRaw(Edit),
       Delete: markRaw(Delete),
       providerOptions: PROVIDER_OPTIONS,
+      reasoningEffortOptions: REASONING_EFFORT_OPTIONS,
       dialogVisible: false,
       editingId: null,
       submitting: false,
@@ -218,11 +264,25 @@ export default {
       }
       return '使用私有网关或代理服务时填写'
     },
+    reasoningEffortTip() {
+      if (!this.formData.reasoningEffort) {
+        return '不发送推理参数，由模型服务使用默认行为'
+      }
+      return this.formData.provider === 'anthropic'
+        ? '映射为思考预算：低 1024 / 中 2048 / 高 4096 tokens，需模型支持扩展思考'
+        : '发送 reasoning_effort 参数，需当前模型服务支持该参数'
+    },
     apiKeyRequired() {
       return ['openai', 'anthropic'].includes(this.formData.provider)
     }
   },
   methods: {
+    reasoningEffortLabel(value) {
+      if (!value) return '默认'
+      return this.reasoningEffortOptions.find(
+        item => item.value === value
+      )?.label || value
+    },
     providerLabel(provider) {
       return this.providerOptions.find(item => item.value === provider)?.label || provider
     },
@@ -271,6 +331,8 @@ export default {
         baseUrl: profile.baseUrl || '',
         apiKey: profile.apiKey || '',
         model: profile.model,
+        reasoningEffort: profile.reasoningEffort || '',
+        contextWindow: profile.contextWindow || null,
         supportsVision: !!profile.supportsVision
       }
       this.dialogVisible = true

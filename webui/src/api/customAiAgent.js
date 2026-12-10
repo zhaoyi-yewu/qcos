@@ -15,6 +15,15 @@
 
 const DEFAULT_OPENAI_URL = 'https://api.openai.com/v1'
 const DEFAULT_ANTHROPIC_URL = 'https://api.anthropic.com'
+const ANTHROPIC_REASONING_BUDGETS = {
+  low: 1024,
+  medium: 2048,
+  high: 4096
+}
+
+function normalizeReasoningEffort(value) {
+  return ['low', 'medium', 'high'].includes(value) ? value : ''
+}
 
 function normalizeBaseUrl(value) {
   return (value || '').trim().replace(/\/+$/, '')
@@ -66,6 +75,14 @@ function buildUserContent(message, attachments, provider) {
   return content
 }
 
+function requiresQcosJobExecution(message) {
+  const text = message || ''
+  const hasAction = /提交|执行|运行|submit|execute|run/i.test(text)
+  const hasTarget = /作业|线路|电路|qasm|job|circuit|quantum/i.test(text)
+  const isExcluded = /不要提交|不提交|无需提交|不用提交|不要执行|不执行|不要运行|如何提交|怎么提交|提交步骤|提交方法|do not submit|don't submit|how to submit/i.test(text)
+  return hasAction && hasTarget && !isExcluded
+}
+
 function buildMessages(provider, history, message, attachments) {
   const messages = []
   for (const item of history || []) {
@@ -97,7 +114,8 @@ function mapOpenAIUsage(usage) {
   return {
     input_tokens: usage.prompt_tokens || 0,
     output_tokens: usage.completion_tokens || 0,
-    total_tokens: usage.total_tokens || 0
+    total_tokens: usage.total_tokens || 0,
+    context_tokens: (usage.prompt_tokens || 0) + (usage.completion_tokens || 0)
   }
 }
 
@@ -247,6 +265,8 @@ async function consumeAnthropic(response, callbacks) {
         input_tokens: data.usage.input_tokens || 0,
         output_tokens: data.usage.output_tokens || 0,
         total_tokens:
+          (data.usage.input_tokens || 0) + (data.usage.output_tokens || 0),
+        context_tokens:
           (data.usage.input_tokens || 0) + (data.usage.output_tokens || 0)
       }
       : null
@@ -278,7 +298,8 @@ async function consumeAnthropic(response, callbacks) {
     ? {
       input_tokens: inputTokens,
       output_tokens: outputTokens,
-      total_tokens: inputTokens + outputTokens
+      total_tokens: inputTokens + outputTokens,
+      context_tokens: inputTokens + outputTokens
     }
     : null
   callbacks.onDone?.(undefined, usage)
@@ -303,6 +324,12 @@ export async function streamCustomChat({
 }) {
   const callbacks = { onChunk, onThinking, onDone }
   try {
+    if (requiresQcosJobExecution(message)) {
+      throw new Error(
+        '自定义模型使用浏览器直连，不具备 QCOS MCP 工具，无法真实提交或执行作业。' +
+        '请切换到内置视觉模型后重试；也可以先仅要求解析 QASM，不要要求提交。'
+      )
+    }
     if (!customModel?.provider || !customModel.model) {
       throw new Error('自定义模型配置不完整')
     }
@@ -310,6 +337,10 @@ export async function streamCustomChat({
     if (!['openai_compatible', 'openai', 'anthropic'].includes(provider)) {
       throw new Error(`不支持的自定义模型提供商：${provider}`)
     }
+    const reasoningEffort = normalizeReasoningEffort(
+      customModel.reasoning_effort
+    )
+    const thinkingBudget = ANTHROPIC_REASONING_BUDGETS[reasoningEffort]
     const messages = buildMessages(
       provider,
       history,
@@ -329,9 +360,16 @@ export async function streamCustomChat({
         },
         body: {
           model: customModel.model,
-          max_tokens: 4096,
+          max_tokens: thinkingBudget
+            ? Math.max(4096, thinkingBudget + 1024)
+            : 4096,
           messages,
-          stream: true
+          stream: true,
+          ...(thinkingBudget
+            ? {
+              thinking: { type: 'enabled', budget_tokens: thinkingBudget }
+            }
+            : {})
         },
         signal
       })
@@ -349,7 +387,8 @@ export async function streamCustomChat({
       body: {
         model: customModel.model,
         messages,
-        stream: true
+        stream: true,
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {})
       },
       signal
     })
