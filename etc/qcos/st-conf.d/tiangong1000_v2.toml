@@ -11,11 +11,9 @@ description = "玻色量子 天工(tiangong1000_v2)"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/tiangong1000_v2/tiangong1000_v2.log
-device_log_file = "/var/log/qcos/devices/tiangong1000_v2/tiangong1000_v2.log"
+# device_log_file = /var/log/qcos/devices/tiangong1000_v2/dev-tiangong1000_v2.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/tiangong1000_v2/mgr-tiangong1000_v2.log
@@ -33,9 +31,15 @@ device_log_file = "/var/log/qcos/devices/tiangong1000_v2/tiangong1000_v2.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
-# Backend configs
+# [Optional] max job wait time, default value is 604800 seconds (7 days)
+# max_job_wait_time = 604800
+
+# [Optional] job query interval, default value is 5 seconds
+# job_query_interval = 5
+
+# [Required] backend credentials
 # [Required] user id
 user_id = "000000000000001"
 # [Required] sdk code
@@ -43,13 +47,6 @@ password_sdk_code = ""
 
 # [Required] quota type
 quota_type = "CPQC-1000"
-
-# [Optional] max job wait time, default value is 604800 seconds (7 days)
-max_job_wait_time = 604800
-
-# [Optional] job query interval, default value is 5 seconds
-job_query_interval = 5
-
 domain_url_auth = "http://127.0.0.1:18600"
 domain_url_task = "http://127.0.0.1:18600"
 
@@ -58,7 +55,7 @@ domain_url_task = "http://127.0.0.1:18600"
 enable_device_monitor = false
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/tiangong1000_v2/monitor-tiangong1000_v2.log"
+# monitor_log_file = "/var/log/qcos/devices/tiangong1000_v2/mon-tiangong1000_v2.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
