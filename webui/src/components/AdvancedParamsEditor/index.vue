@@ -69,6 +69,7 @@
       destroy-on-close
       :close-on-click-modal="false"
       class="advanced-params-dialog"
+      @mousedown.capture="pinDialogForResize"
       @close="onDialogClose"
     >
       <el-alert
@@ -207,7 +208,7 @@
 import MonacoEditor from '@/components/MonacoEditor/index.vue'
 import SchemaFormNode from './SchemaFormNode.vue'
 import { queryVersion } from '@/api/version'
-import { normalizeJsonInput } from '@/common/library'
+import { normalizeJsonInput, pinDialogForResize } from '@/common/library'
 import {
   buildCombinedSchema,
   clearInputErrors,
@@ -432,6 +433,7 @@ export default {
   },
   methods: {
     formatPath,
+    pinDialogForResize,
     async ensureSchemas() {
       if (isPlainObject(this.schemaSource) && Object.keys(this.schemaSource).length) return
       if (this.schemaQueryAttempted) return
@@ -783,7 +785,7 @@ export default {
   min-height: 420px;
   max-width: 96vw;
   max-height: 92vh;
-  margin-bottom: 0;
+  margin: auto;
   overflow: hidden;
   resize: both;
 }
