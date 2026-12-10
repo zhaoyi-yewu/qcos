@@ -189,6 +189,62 @@ QCOS 的监控栈由 ``build-scripts/run-docker-metrics.sh`` 一键启动，
    │   └── parsers.conf            # 日志格式解析器
    └── victorialogs/               # VictoriaLogs 数据目录占位（无配置文件）
 
+作业告警规则
+------------
+
+默认告警规则位于 ``etc/prometheus/rules/qcos-default-alerts.yml``，首次部署时拷贝到
+``/etc/qcos/prometheus/rules/``。其中设备级作业告警包括：
+
+.. list-table::
+   :header-rows: 1
+   :widths: 32 25 43
+
+   * - 告警名称
+     - 级别与持续时间
+     - 触发条件
+   * - ``QcosDeviceJobConsecutiveFailures``
+     - ``warning``，持续 1 分钟
+     - 任一设备 ``qcos_device_job_count{status="consecutive_failed"} >= 10``，
+       即最近连续失败作业达到 10 个；后续作业成功后指标清零，告警自动恢复
+   * - ``QcosDeviceJobQueueBacklogHigh``
+     - ``warning``，持续 5 分钟
+     - 任一设备 ``qcos_device_job_count{status="queued"} >= 100``，
+       即该设备排队作业达到 100 个
+
+修改已部署环境中的 ``qcos-default-alerts.yml`` 后，可在告警配置页执行「导入默认
+规则」补充新增规则（已存在的规则保持不变）；仅修改源码树中的默认规则
+不会自动覆盖已有的 ``/etc/qcos`` 配置。运行时规则的启停与自定义规则请
+直接使用下节的 QCOS 在线告警配置。
+
+告警规则与通知目标管理（QCOS）
+------------------------------
+
+除手工编辑规则文件外，QCOS 提供在线告警配置能力（WebUI「系统监控 →
+告警配置」、JSON-RPC ``/v1/alerts`` 或 CLI ``create-alert-rule`` /
+``create-alert-target`` 等命令，详见 :doc:`../cli/alerts`）：
+
+- **规则管理**：数据库中一条规则都没有时，QCOS 启动会把
+  ``qcos-default-alerts.yml`` 中的内置默认规则导入数据库；用户自建规则同样保存在
+  数据库中。启动、每次规则变更以及手动「同步到 Prometheus」时，QCOS 将
+  数据库中启用中的规则覆盖写入
+  ``/etc/qcos/prometheus/rules/qcos-managed-alerts.yml`` 并调用
+  ``POST /-/reload`` 生效。Prometheus 的 ``rule_files`` 只加载该 managed
+  文件，原始 ``qcos-default-alerts.yml`` 仅作为导入来源，不会被修改或重命名。
+- **通知目标**：默认 ``alertmanager.yml`` 将所有告警（含 resolved）通过
+  webhook 推送到 ``http://127.0.0.1:18400/v1/alerts/webhook``，由 QCOS
+  向启用的目标（邮箱 / 钉钉 / 自定义 webhook）分发。在告警配置页配置
+  SMTP、钉钉机器人或 webhook 并启用即可，无需修改 Alertmanager 配置。
+- **webhook 安全**：默认仅接受本机调用；在 ``qcos.toml`` 的
+  ``[ALERTS]`` 节设置 ``WEBHOOK_TOKEN`` 后，Alertmanager 侧需配置
+  对应凭证（``http_config.authorization``）。
+
+升级已有环境时，初始化脚本不会覆盖已有的 ``/etc/qcos`` 配置；需要手工
+将 ``prometheus.yml`` 的 ``rule_files`` 改为只加载
+``/etc/qcos/prometheus/rules/qcos-managed-alerts.yml``（容器内路径
+``/etc/prometheus/rules/``），并参照源码树
+``etc/alertmanager/alertmanager.yml`` 中的 ``qcos-webhook`` receiver
+补充配置后重启 Prometheus 与 Alertmanager。
+
 常用运维操作
 ------------
 
