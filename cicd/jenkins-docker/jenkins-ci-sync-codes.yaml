@@ -135,10 +135,10 @@ pipeline {
                 git rm -rf . > /dev/null 2>&1
                 git remote remove gitee || true
                 git remote add gitee git@gitee.com:\${GITEE_SOURCE_OWNER}/qcos.git
-                git branch -D dev_gitee || true
-                git checkout --orphan dev_gitee || true
-                git pull origin dev_gitee --allow-unrelated-histories
-                git branch --set-upstream-to=origin/dev_gitee dev_gitee
+                git branch -D develop || true
+                git checkout --orphan develop || true
+                git pull origin develop --allow-unrelated-histories
+                git branch --set-upstream-to=origin/develop develop
 
                 git branch -D temp || true
                 git checkout --orphan temp || true
@@ -151,7 +151,7 @@ pipeline {
                 # merge codes
                 git config --global user.email "zhaoyi_yewu@cmss.chinamobile.com"
                 git config --global user.name "Zhao Yi"
-                git checkout dev_gitee
+                git checkout develop
                 # start_date=`date -d "2 week ago" +%Y-%m-%d`
                 start_date="2026-09-13"
                 # test if no conflicts with --dry-run

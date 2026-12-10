@@ -28,8 +28,8 @@ pip3 install --break-system-packages GitPython
 
 Examples:
 ./sync-forked-repo.py
-./sync-forked-repo.py --origin-repo WUYUEQbit --origin-branch qcos \
-    --forked-repo test --forked-branch qcos
+./sync-forked-repo.py --origin-repo WUYUEQbit --origin-branch develop \
+    --forked-repo test --forked-branch develop
 ./sync-forked-repo.py --dry-run  # Dry-run, clone+sync but no push
 """
 
