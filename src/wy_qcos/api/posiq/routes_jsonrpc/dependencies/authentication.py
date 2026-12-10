@@ -16,6 +16,7 @@
 # ----------------------------------------------------------------------
 
 import logging
+import uuid
 import jwt
 from jwt.exceptions import PyJWTError
 from uuid import UUID
@@ -81,6 +82,25 @@ def decode_jwt_token(token: str) -> dict | None:
     except PyJWTError as e:
         logger.warning(f"Invalid JWT token: {e}")
         return None
+
+
+def build_anonymous_user() -> user_schemas.User:
+    """Build the anonymous user used when ``AUTH_MODE`` is ``no``.
+
+    The terminal REST / WebSocket routes authenticate on their own
+    (they do not go through the JSON-RPC ``auth`` dependency), so they
+    share this helper to stay consistent with the no-auth behaviour of
+    the main API.
+
+    Returns:
+        Anonymous user object with the well-known anonymous user id.
+    """
+    return user_schemas.User(
+        id=uuid.UUID(Constant.ANONYMOUS_USER_ID),
+        user_name=Constant.ANONYMOUS_USERNAME,
+        hashed_password="",  # placeholder; never used in this path
+        password_expiry_days=None,
+    )
 
 
 def get_current_user_from_token(

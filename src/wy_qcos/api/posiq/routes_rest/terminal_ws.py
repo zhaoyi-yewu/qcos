@@ -45,12 +45,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import uuid
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from fastapi import status as http_status
 
 from wy_qcos.api.posiq.routes_jsonrpc.dependencies.authentication import (
+    build_anonymous_user,
     get_current_user_from_token,
 )
 from wy_qcos.api.schemas import user as user_schemas
@@ -112,12 +112,7 @@ def _authenticate_token(
     auth_mode = Config.DEFAULT.AUTH_MODE
     if auth_mode == Constant.AUTH_MODE_NO:
         logger.info("terminal ws: AUTH_MODE=no, using anonymous user")
-        return user_schemas.User(
-            id=uuid.UUID(Constant.ANONYMOUS_USER_ID),
-            user_name=Constant.ANONYMOUS_USERNAME,
-            hashed_password="",  # placeholder; never used in this path
-            password_expiry_days=None,
-        )
+        return build_anonymous_user()
     if not token:
         logger.warning("terminal ws: auth failed - empty token")
         return None
