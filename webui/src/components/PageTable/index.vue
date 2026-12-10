@@ -481,17 +481,43 @@ export default {
 :deep(.el-table th) {
   padding: 8px 0;
   font-size: 13px;
-  text-align: center;
+  text-align: left;
 }
 
-/* center only the .center-column cells (used for action buttons and
-   status indicators) so the .left-column cells (description etc.) remain
-   left-aligned as designed */
+/* center only the .center-column cells (selection/index/switch/action
+   columns); all data field columns are left-aligned by default */
 :deep(.el-table .center-column .cell) {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
+}
+
+/* ID columns are opted in by FilterableTableColumn. Long identifiers must
+   remain fully readable: left-align them and wrap instead of truncating. */
+:deep(.el-table .id-column) {
+  text-align: left;
+}
+
+:deep(.el-table .id-column .cell) {
+  display: block;
+  height: auto;
+  min-width: 0;
+  overflow: visible;
+  text-align: left;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+:deep(.el-table th.id-column-label) {
+  text-align: left;
+}
+
+:deep(.el-table th.id-column-label .cell) {
+  justify-content: flex-start;
 }
 
 /* keep the tooltip wrapper from breaking the flex layout */

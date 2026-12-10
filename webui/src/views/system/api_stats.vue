@@ -63,7 +63,6 @@
           prop="metric"
           label="指标"
           fixed="left"
-          class-name="center-column"
         >
           <template #default="scope">
             <el-icon class="metric-icon"><DataLine /></el-icon>
@@ -73,12 +72,10 @@
         <el-table-column
           prop="label"
           label="说明"
-          class-name="center-column"
         />
         <el-table-column
           prop="value"
           label="数值"
-          class-name="center-column"
           sortable
         >
           <template #default="scope">
@@ -243,7 +240,7 @@ export default {
 :deep(.el-table th) {
   padding: 12px 0;
   font-size: 16px;
-  text-align: center;
+  text-align: left;
 }
 
 :deep(.center-column) {

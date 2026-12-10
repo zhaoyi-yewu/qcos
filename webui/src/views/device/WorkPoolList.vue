@@ -28,7 +28,6 @@
         label="工作池名称"
         fixed="left"
         min-width="180"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -43,19 +42,16 @@
       <filterable-table-column
         prop="work_pool_type"
         label="工作池类型"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="work_pool_infra_type"
         label="设施类型"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="concurrency_limit"
         label="并发限制"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -65,7 +61,6 @@
       <filterable-table-column
         prop="status"
         label="状态"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -77,7 +72,6 @@
       <filterable-table-column
         prop="healthy"
         label="健康状态"
-        class-name="center-column"
       >
         <template #default="scope">
           <el-tag :type="getHealthTagType(scope.row.healthy)">
@@ -88,7 +82,6 @@
       <filterable-table-column
         prop="enable"
         label="启用状态"
-        class-name="center-column"
       >
         <template #default="scope">
           <el-tag :type="scope.row.enable ? 'success' : 'info'">

@@ -183,16 +183,15 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="80" fixed="right">
+        <el-table-column label="操作" width="70" fixed="right">
           <template #default="scope">
-            <el-button
-              size="small"
-              text
-              type="primary"
-              @click.stop="onRowClick(scope.row)"
-            >
-              详情
-            </el-button>
+            <el-tooltip content="查看详情" placement="top">
+              <el-button
+                link
+                :icon="View"
+                @click.stop="onRowClick(scope.row)"
+              />
+            </el-tooltip>
           </template>
         </el-table-column>
       </el-table>
@@ -245,7 +244,7 @@
 </template>
 
 <script>
-import { Refresh, Filter } from '@element-plus/icons-vue'
+import { Refresh, Filter, View } from '@element-plus/icons-vue'
 import { queryLogs, parseNdjson, formatLogTime } from '@/api/logs'
 
 const TIME_RANGE_OPTIONS = [
@@ -415,6 +414,7 @@ export default {
     return {
       Refresh,
       Filter,
+      View,
       TIME_RANGE_OPTIONS,
       timeRange: 30 * 60,
       keyword: '',

@@ -54,14 +54,12 @@
         prop="id"
         label="角色ID"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="role_name"
         label="角色名称"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column

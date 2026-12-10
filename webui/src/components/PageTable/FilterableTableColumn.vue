@@ -19,10 +19,11 @@
     :prop="prop"
     :label="label"
     :sortable="sortable"
-    :class-name="className"
+    :class-name="effectiveClassName"
     :fixed="fixed"
     :width="width"
-    :label-class-name="labelClassName"
+    :label-class-name="effectiveLabelClassName"
+    :show-overflow-tooltip="isIdColumn ? false : $attrs['show-overflow-tooltip']"
   >
     <!-- custom header: label + filter icon. Element Plus renders its own
          sort caret next to the #header slot when sortable is enabled, so
@@ -102,10 +103,12 @@ export default {
       type: [Boolean, String],
       default: false
     },
-    // css class name forwarded to el-table-column (applies to td cells)
+    // css class name forwarded to el-table-column (applies to td cells).
+    // empty by default so data cells stay left-aligned; opt into
+    // 'center-column' only for selection/index/switch/action cells
     className: {
       type: String,
-      default: 'center-column'
+      default: ''
     },
     // css class name forwarded to el-table-column th (header cell)
     labelClassName: {
@@ -142,6 +145,21 @@ export default {
     }
   },
   computed: {
+    isIdColumn() {
+      const field = this.prop.trim()
+      return field === 'id' || field.toLowerCase() === 'pid' ||
+        /(?:_id|Id|ID)$/.test(field) || /id/i.test(this.label)
+    },
+    effectiveClassName() {
+      return [this.className, this.isIdColumn ? 'id-column' : '']
+        .filter(Boolean)
+        .join(' ')
+    },
+    effectiveLabelClassName() {
+      return [this.labelClassName, this.isIdColumn ? 'id-column-label' : '']
+        .filter(Boolean)
+        .join(' ')
+    },
     effectiveFilterKey() {
       return this.filterKey || this.prop
     },

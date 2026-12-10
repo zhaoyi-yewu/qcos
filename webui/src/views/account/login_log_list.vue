@@ -37,38 +37,32 @@
         prop="user_name"
         label="用户名"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="user_id"
         label="用户ID"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="project_id"
         label="项目ID"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="login_time"
         label="登录时间"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="ip_address"
         label="IP地址"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="login_status"
         label="登录状态"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">

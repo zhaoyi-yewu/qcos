@@ -49,7 +49,6 @@
             prop="field"
             label="字段"
             fixed="left"
-            class-name="center-column"
           >
             <template #default="scope">
               <el-icon class="field-icon"><InfoFilled /></el-icon>
@@ -59,12 +58,10 @@
           <el-table-column
             prop="label"
             label="说明"
-            class-name="center-column"
           />
           <el-table-column
             prop="value"
             label="值"
-            class-name="center-column"
           >
             <template #default="scope">
               <span v-if="scope.row.isExpandable" class="field-value-text">
@@ -183,7 +180,6 @@
             prop="field"
             label="字段"
             fixed="left"
-            class-name="center-column"
           >
             <template #default="scope">
               <el-icon class="field-icon"><Cpu /></el-icon>
@@ -193,12 +189,10 @@
           <el-table-column
             prop="label"
             label="说明"
-            class-name="center-column"
           />
           <el-table-column
             prop="value"
             label="值"
-            class-name="center-column"
             sortable
           >
             <template #default="scope">
@@ -225,7 +219,8 @@ const VERSION_LABELS = {
   supported_api_versions: '支持的 API 版本列表',
   platform_version: '平台版本描述',
   auth_mode: '认证模式',
-  capabilities: '能力描述（内容较多，可展开查看）'
+  capabilities: '能力描述（内容较多，可展开查看）',
+  components: '各可选组件的开关状态（内容较多，可展开查看）'
 }
 
 // threshold: if JSON string length exceeds this, show as expandable
@@ -626,7 +621,7 @@ export default {
 :deep(.el-table th) {
   padding: 12px 0;
   font-size: 16px;
-  text-align: center;
+  text-align: left;
 }
 
 :deep(.center-column) {

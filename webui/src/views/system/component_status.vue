@@ -77,7 +77,6 @@
           prop="name"
           label="组件名称"
           fixed="left"
-          class-name="center-column"
           sortable
         >
           <template #default="scope">
@@ -88,7 +87,6 @@
         <el-table-column
           prop="status"
           label="状态"
-          class-name="center-column"
           sortable
         >
           <template #default="scope">
@@ -107,7 +105,6 @@
         <el-table-column
           prop="description"
           label="说明"
-          class-name="center-column"
         >
           <template #default="scope">
             {{ getComponentDescription(scope.row.name) }}
@@ -308,7 +305,7 @@ export default {
 :deep(.el-table th) {
   padding: 12px 0;
   font-size: 16px;
-  text-align: center;
+  text-align: left;
 }
 
 :deep(.center-column) {

@@ -72,7 +72,7 @@
           min-width="180"
           show-overflow-tooltip
         />
-        <el-table-column label="并发限制" width="110" align="center">
+        <el-table-column label="并发限制" width="110">
           <template #default="scope">
             {{ formatConcurrencyLimit(scope.row.concurrency_limit) }}
           </template>
@@ -81,23 +81,22 @@
           prop="priority"
           label="优先级"
           width="90"
-          align="center"
         />
-        <el-table-column label="状态" width="110" align="center">
+        <el-table-column label="状态" width="110">
           <template #default="scope">
             <el-tag :type="getStatusTagType(scope.row.status)">
               {{ scope.row.status || '未知' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="启用状态" width="100" align="center">
+        <el-table-column label="启用状态" width="100">
           <template #default="scope">
             <el-tag :type="scope.row.enable ? 'success' : 'info'">
               {{ scope.row.enable ? '启用' : '暂停' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="健康状态" width="100" align="center">
+        <el-table-column label="健康状态" width="100">
           <template #default="scope">
             <el-tag :type="getHealthTagType(scope.row.healthy)">
               {{ getHealthDisplay(scope.row.healthy) }}
@@ -108,7 +107,6 @@
           prop="late_runs_count"
           label="延迟运行数"
           width="120"
-          align="center"
         >
           <template #default="scope">
             {{ scope.row.late_runs_count ?? '-' }}

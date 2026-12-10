@@ -54,26 +54,22 @@
         prop="id"
         label="用户ID"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="user_name"
         label="用户名"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="project_id"
         label="所属项目ID"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="roles"
         label="角色"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -83,7 +79,6 @@
       <filterable-table-column
         prop="is_enabled"
         label="启用"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -95,7 +90,6 @@
       <filterable-table-column
         prop="is_locked"
         label="锁定"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -107,25 +101,21 @@
       <filterable-table-column
         prop="password_expiry_days"
         label="密码到期天数"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="last_login"
         label="最后登录"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="password_changed_at"
         label="密码修改时间"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="locked_until"
         label="锁定截止时间"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
@@ -137,13 +127,11 @@
       <filterable-table-column
         prop="created_at"
         label="创建时间"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="updated_at"
         label="更新时间"
-        class-name="center-column"
         sortable="custom"
       />
       <el-table-column
