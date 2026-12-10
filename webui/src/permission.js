@@ -54,7 +54,10 @@ router.beforeEach(async(to, from, next) => {
         next()
         return
       }
-      const hasGetUserInfo = userStore.name
+      // the profile is fetched when infoLoaded is false; do NOT use `name`
+      // here because login() also sets `name`, which would skip getInfo()
+      // forever and leave roles empty (admin menus would never appear)
+      const hasGetUserInfo = userStore.infoLoaded
       if (hasGetUserInfo) {
         next()
       } else {

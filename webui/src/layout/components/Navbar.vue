@@ -73,6 +73,11 @@
             <el-dropdown-item @click="goToProfile">
               用户信息
             </el-dropdown-item>
+            <a href="/docs/index.html" target="_blank" rel="noopener noreferrer">
+              <el-dropdown-item>
+                帮助文档
+              </el-dropdown-item>
+            </a>
             <el-dropdown-item divided @click="logout">
               <span style="display:block;">退出登录</span>
             </el-dropdown-item>
