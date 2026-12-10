@@ -59,12 +59,15 @@ python3 "${BASE_DIR}/check-docs-driver-compatibility.py" \
   -f "${TOP_DIR}/COMPATIBILITY.md"
 
 MD_FILES=$(find ${TOP_DIR} \
+  -not -path "*/docs/ai/*" \
   -not -path "*/build-scripts/*" \
   -not -path "*/samples/*" \
   -not -path "*/dist/*" \
   -not -path "*/.pytest_cache/*" \
   -not -path "*/.roo/*" \
   -not -path "*/.agents/*" \
+  -not -path "*/.kilo/*" \
+  -not -path "*/.claude/*" \
   -not -path "*/plans/*" \
   -not -path "*/webui/*" \
   -type f -name "*.md" \

@@ -90,9 +90,25 @@ WUYUEQbit量子计算操作系统：QCOS（Quantum Computing Operating System）
 QCOS开源代码遵循[MulanPSL-2.0](https://qcos.readthedocs.io/zh-cn/latest/other-docs/license.html)开源协议。
 samples/qasm下的代码遵循 Apache-2.0开源协议。
 
+`docs/ai/` 目录下收录的第三方文档遵循各自原始许可证，**仅作学习参考使用，不会被打包、编译或分发到 QCOS 项目中**（不进入源码发行版、Wheel 包、Docker 镜像及任何构建产物）：
+
+| 目录 | 上游项目 | 版权归属 | 许可证 |
+|:-----|:---------|:---------|:-------|
+| `docs/ai/PennyLaneAI/demos/` | [PennyLaneAI/demos](https://github.com/PennyLaneAI/demos) | PennyLaneAI / Xanadu Quantum Technologies Inc. | [Apache-2.0](./docs/ai/PennyLaneAI/demos/LICENSE) |
+| `docs/ai/Qiskit/textbook/` | [Qiskit/textbook](https://github.com/Qiskit/textbook) | Qiskit / IBM Quantum | [Apache-2.0](./docs/ai/Qiskit/textbook/LICENSE) |
+| `docs/ai/Quantum-programming-textbook/` | [OriginQ/Quantum-programming-textbook](https://github.com/OriginQ/Quantum-programming-textbook) | 本源量子（Origin Quantum） | [CDL-1.0](./docs/ai/Quantum-programming-textbook/LICENSE) |
+
 ## 7. 引用来源
 
 ### 7.1 QCOS中benchmark的公共测试集来源
 
 - [benchpress](https://github.com/Qiskit/benchpress)
 - [MQT QMAP](https://github.com/munich-quantum-toolkit/qmap)
+
+### 7.2 QCOS中量子开发参考文档来源
+
+以下第三方文档收录于 `docs/ai/` 目录，**仅供 QCOS 开发者学习与 AI 检索参考使用，不会被打包编译到 QCOS 项目中**，其著作权归原作者/原组织所有：
+
+- [PennyLaneAI/demos](https://github.com/PennyLaneAI/demos) — PennyLane 官方量子机器学习演示文档，Apache-2.0。
+- [Qiskit/textbook](https://github.com/Qiskit/textbook) — Qiskit 官方量子计算教科书，Apache-2.0。
+- [OriginQ/Quantum-programming-textbook](https://github.com/OriginQ/Quantum-programming-textbook) — 本源量子《量子计算与编程入门》，Common Documentation License 1.0。
