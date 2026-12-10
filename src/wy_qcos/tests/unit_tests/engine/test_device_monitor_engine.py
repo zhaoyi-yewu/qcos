@@ -438,6 +438,9 @@ class TestDeviceMonitorFlow:
 
         with pytest.raises(ValueError, match="init failed"):
             device_monitor_flow(device_monitor_info)
+        assert mock_init_logger.call_args.kwargs["log_file_path"] == (
+            "/var/log/qcos/devices/test_device/mon-test_device.log"
+        )
 
 
 class TestValidateDeviceInfo:

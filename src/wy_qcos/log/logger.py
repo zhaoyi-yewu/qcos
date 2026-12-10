@@ -113,7 +113,9 @@ class ThirdPartyDebugFilter:
     def filter(self, record):
         """Allow application logs and useful third-party records."""
         name = record.name.partition(".")[0]
-        if name == "httpx":
+        # openai 3.x ships httpx2 instead of httpx; both emit the
+        # same per-request INFO line that QCOS suppresses on console.
+        if name in ("httpx", "httpx2"):
             return record.levelno >= logging.WARNING
         if record.levelno >= logging.INFO:
             return 1
@@ -129,7 +131,8 @@ def suppress_prefect_third_party_debug():
         "httpcore.http11",
     ):
         logging.getLogger(name).setLevel(logging.INFO)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for name in ("httpx", "httpx2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
     for handler in logging.getLogger().handlers:
         if handler.__class__.__name__ != "PrefectConsoleHandler":

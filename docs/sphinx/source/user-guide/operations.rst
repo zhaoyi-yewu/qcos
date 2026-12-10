@@ -35,9 +35,9 @@
 ------------------------------------
 .. code-block:: shell
 
-    tail -f /var/log/qcos/devices/{设备名}/{设备名}.log
+    tail -f /var/log/qcos/devices/{设备名}/dev-{设备名}.log
     或者
-    cat /var/log/qcos/devices/{设备名}/{设备名}.log | grep ERROR
+    cat /var/log/qcos/devices/{设备名}/dev-{设备名}.log | grep ERROR
 
 数据库备份
 --------------------------------------

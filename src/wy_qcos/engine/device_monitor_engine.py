@@ -83,9 +83,9 @@ def device_monitor_flow(device_monitor_info):
     if "debug" in device_configs:
         debug = device_configs["debug"]
     # Default per-device log layout:
-    # /var/log/qcos/devices/<name>/monitor-<name>.log
+    # /var/log/qcos/devices/<name>/mon-<name>.log
     device_monitor_log_file = (
-        f"/var/log/qcos/devices/{device_name}/monitor-{device_name}.log"
+        f"/var/log/qcos/devices/{device_name}/mon-{device_name}.log"
     )
     # monitor_log_file now lives under the [device.device_monitor]
     # sub-table; fall back to the top-level key for backward

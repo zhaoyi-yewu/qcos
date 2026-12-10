@@ -117,6 +117,9 @@ class TestDeviceManagerFlow:
         result = device_manager_flow(device_mgr_info)
         assert result == "online"
         mock_init_logger.assert_called_once()
+        assert mock_init_logger.call_args.kwargs["log_file_path"] == (
+            "/var/log/qcos/devices/test_device/mgr-test_device.log"
+        )
         mock_init_driver.submit.assert_called_once()
 
     @patch("wy_qcos.engine.device_mgr_engine.init_logger")
