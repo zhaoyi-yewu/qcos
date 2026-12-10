@@ -60,7 +60,8 @@ RUN set -e && \
 # install basic rpms (nodejs is installed separately below because
 # the distro npm package is too old for vite 6)
     yum install -y hostname iputils iproute telnet net-tools openssl \
-      util-linux vim sudo npm nginx xz wget && \
+      util-linux vim sudo npm nginx xz wget make python3 python3-pip \
+      java graphviz librsvg2-tools && \
 # install modern nodejs >= 18: vite 6 uses top-level await which the
 # distro node 12 cannot parse. Download the official binary tarball
 # from NODE_BIN_MIRROR and put it ahead of PATH.
@@ -81,6 +82,21 @@ RUN set -e && \
     rm -rf ${app_dir}/dist ${app_dir}/node_modules && \
     npm cache clean --force && \
     if [ -n "${NPM_MIRROR}" ]; then npm config set registry ${NPM_MIRROR}; fi && \
+# install documentation build dependencies
+    npm install --no-audit -g plantuml && \
+    pip3 install --no-cache-dir tomlkit && \
+    python3 ${BUILD_CONTEXT}/requirements/export-requirements.py \
+      --extras docs ${BUILD_CONTEXT}/pyproject.toml \
+      ${BUILD_CONTEXT}/requirements-docs.txt && \
+    pip3 install --no-cache-dir -r ${BUILD_CONTEXT}/requirements-docs.txt && \
+# build HTML docs and expose them through Vite's public directory
+    cd ${BUILD_CONTEXT}/build-scripts && \
+    ./build-docs.sh -t html && \
+    mkdir -p ${app_dir}/public && \
+    rm -rf ${app_dir}/public/docs && \
+    cp -rf ${BUILD_CONTEXT}/docs/sphinx/dist/html ${app_dir}/public/docs && \
+    rm -f ${BUILD_CONTEXT}/requirements-docs.txt && \
+    cd ${app_dir} && \
     # install packages: dev build needs devDependencies
     # (e.g. vite/eslint for npm run dev)
     if [ "${DEV,,}" = "true" ]; then \

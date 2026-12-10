@@ -58,6 +58,8 @@ docs/openapi-docs/dist/
 
 # WEBUI
 webui/node_modules
+webui/public/docs/
+webui/vite.verify.config.mjs
 
 # build temp files
 build-scripts/.build-context/

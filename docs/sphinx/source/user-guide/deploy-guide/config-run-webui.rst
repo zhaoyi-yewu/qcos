@@ -34,8 +34,8 @@ WebUI 采用 **配置文件驱动** 的方式管理 QCOS API endpoint，支持�
 - ``QCOS_WEBUI_LISTEN_IP`` / ``QCOS_WEBUI_LISTEN_PORT`` （可选，默认 ``0.0.0.0:18401``）
 - 内网环境按需配置 ``NPM_MIRROR`` / ``NODE_BIN_MIRROR``
 
-配置文件 ``/etc/qcos/qcos-webui.toml``
---------------------------------------
+配置文件
+----------------
 
 WebUI 的配置文件采用 TOML 格式，与 QCOS API 的 ``qcos.toml`` 风格一致。
 容器启动时由 ``parse-webui-toml.py`` 解析并生成 nginx 反向代理、前端运行时 JSON。
