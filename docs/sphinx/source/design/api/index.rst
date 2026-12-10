@@ -24,8 +24,8 @@
    system
    workflows
    metrics
+   alerts
    mcp
    ai
    proxy
-   alerts
    error

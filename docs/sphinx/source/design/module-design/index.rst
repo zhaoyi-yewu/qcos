@@ -22,6 +22,7 @@
    qem
    user
    metrics
+   alerts
    background-tasks
    mcp
    reverse-proxy
