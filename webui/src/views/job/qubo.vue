@@ -1259,42 +1259,55 @@ export default {
       ].filter(Boolean)
     },
 
-    submitForm() {
-      const hasPendingChanges = this.getAdvancedParamEditors().some(
-        editor => editor.hasPendingChanges()
-      )
-      if (hasPendingChanges) {
-        this.$message.error('请先确认应用或重置尚未保存的高级参数修改！')
-        return
+    async submitForm() {
+      const requestData = await this.getSubmitRequestData()
+      if (requestData) {
+        this.doSubmit(requestData)
       }
-      this.$refs.taskForm.validate((valid) => {
-        if (!valid) {
-          this.$message.error('请完善作业提交信息！')
+    },
+
+    getSubmitRequestData() {
+      return new Promise((resolve) => {
+        const hasPendingChanges = this.getAdvancedParamEditors().some(
+          editor => editor.hasPendingChanges()
+        )
+        if (hasPendingChanges) {
+          this.$message.error('请先确认应用或重置尚未保存的高级参数修改！')
+          resolve(null)
           return
         }
-
-        const source_codes = []
-
-        if (this.taskData.quboTabs.length === 0) {
-          this.$message.error('QUBO源代码至少有1个！')
-          return
-        }
-
-        // add codes from qubo tabs only (in order)
-        this.taskData.quboTabs.forEach((tab, index) => {
-          if (tab.code && tab.code.trim()) {
-            source_codes.push(quboParser(tab.name || `tab_${index}.json`, tab.code))
+        this.$refs.taskForm.validate((valid) => {
+          if (!valid) {
+            this.$message.error('请完善作业提交信息！')
+            resolve(null)
+            return
           }
+
+          const source_codes = []
+
+          if (this.taskData.quboTabs.length === 0) {
+            this.$message.error('QUBO源代码至少有1个！')
+            resolve(null)
+            return
+          }
+
+          // add codes from qubo tabs only (in order)
+          this.taskData.quboTabs.forEach((tab, index) => {
+            if (tab.code && tab.code.trim()) {
+              source_codes.push(quboParser(tab.name || `tab_${index}.json`, tab.code))
+            }
+          })
+          if (source_codes.length === 0) {
+            this.$message.error('QUBO源代码至少有1个！')
+            resolve(null)
+            return
+          }
+          resolve(this.buildRequestData(source_codes))
         })
-        if (source_codes.length === 0) {
-          this.$message.error('QUBO源代码至少有1个！')
-          return
-        }
-        this.doSubmit(source_codes)
       })
     },
 
-    doSubmit(source_codes) {
+    buildRequestData(source_codes) {
       const driverOptions = this.taskData.driverOptions || null
       const transpilerOptions = this.taskData.transpilerOptions || null
 
@@ -1380,6 +1393,10 @@ export default {
         requestData.backend = this.taskData.taskBackend
       }
 
+      return requestData
+    },
+
+    doSubmit(requestData) {
       submitJob(requestData)
         .then((response) => {
           if (!response.error) {
