@@ -2371,6 +2371,15 @@ class SubmitJob(Command):
             default=None,
             help="Set qec options",
         )
+        parser.add_argument(
+            "--qem-options",
+            dest="qem_options",
+            type=str,
+            default=None,
+            help='Error mitigation options (JSON string), e.g. '
+            '\'{"zne": {"enabled": true, "scale_factors": [1, 2, 3]}}\'. '
+            "Techniques: readout, zne, dd",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -2398,6 +2407,7 @@ class SubmitJob(Command):
         profiling = parsed_args.profiling
         callbacks = parsed_args.callbacks
         qec_options = parsed_args.qec_options
+        qem_options = parsed_args.qem_options
         params = parsed_args.params
         options = parsed_args.options
 
@@ -2592,6 +2602,22 @@ class SubmitJob(Command):
                 )
             )
 
+        # Validate argument: qem_options
+        if qem_options:
+            try:
+                qem_options = json.loads(qem_options)
+            except json.decoder.JSONDecodeError as exc:
+                raise errors.InvalidArguments(
+                    "Invalid argument: qem_options"
+                ) from exc
+            CommandHelper.handle_invalid_arguments(
+                ClientLibrary.validate_schema(
+                    qem_options,
+                    args_schema.QEM_OPTIONS,
+                    allow_none=True,
+                )
+            )
+
         # Validate argument: callbacks
         callbacks_json = None
         if callbacks:
@@ -2632,6 +2658,7 @@ class SubmitJob(Command):
             callbacks=callbacks_json,
             dry_run=dry_run,
             qec_options=qec_options,
+            qem_options=qem_options,
             flavor_id=flavor_id,
             extra_specs=extra_specs_json,
             params=params_json,
