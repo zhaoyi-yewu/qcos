@@ -92,6 +92,8 @@ files=(
     "LICENSE|"
     "pyproject.toml|"
     "requirements/|"
+    "docs|--exclude=sphinx/dist/ --exclude=openapi-docs/dist/"
+    "build-scripts/build-docs.sh|"
     "build-scripts/qcos/entrypoint.sh|"
     "build-scripts/sandbox/entrypoint.sh|"
     "build-scripts/cli/|"
