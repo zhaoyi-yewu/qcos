@@ -1,7 +1,21 @@
+# PennyLaneAI / demos
+
+> **说明**：本目录内容来自第三方开源项目，**仅供 QCOS 开发者学习参考使用，不会被打包、编译或分发到 QCOS 项目中**。请遵守其原始许可证条款。
+
 ## Support
 
 - **Source Code:** https://github.com/PennyLaneAI/demos
+- **Online Reading:** https://pennylane.ai/qml/demonstrations
+
+## Copyright
+
+版权归属原作者 **PennyLaneAI / Xanadu Quantum Technologies Inc.** 所有。
+本仓库中的文件为该项目的镜像副本，未对其内容进行实质性修改。
 
 ## License
 
-The materials and demonstrations contained within this repository are **free** and **open-source**, released under the Apache License, Version 2.0.
+本作品采用 **Apache License, Version 2.0** 许可协议发布。
+
+- 协议全文见本目录下 [`LICENSE`](./LICENSE) 文件。
+- 该协议允许在保留版权与归属声明的前提下自由使用、修改与再分发。
+- QCOS 项目仅将该文档用作内部 AI/开发参考资料，**不将其打包进 QCOS 源码发行版、Wheel 包、Docker 镜像或任何构建产物中**。
