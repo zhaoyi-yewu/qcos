@@ -156,6 +156,24 @@ groups:
           summary: "任务队列堆积"
           description: "当前排队中的任务超过50个"
 
+      - alert: QcosDeviceJobConsecutiveFailures
+        expr: qcos_device_job_count{status="consecutive_failed"} >= 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "设备 {{ $labels.device }} 作业连续失败"
+          description: "设备 {{ $labels.device }} 已连续失败 {{ $value }} 个作业，达到10个的告警阈值并持续1分钟；作业成功后计数自动清零"
+
+      - alert: QcosDeviceJobQueueBacklogHigh
+        expr: qcos_device_job_count{status="queued"} >= 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "设备 {{ $labels.device }} 作业队列积压"
+          description: "设备 {{ $labels.device }} 当前有 {{ $value }} 个排队作业，达到100个的告警阈值并持续5分钟"
+
       - alert: JobsCancellingStuck
         expr: total{status="cancelling"} > 10
         for: 5m

@@ -4,7 +4,10 @@ global:
   scrape_timeout: 10s
 
 rule_files:
-  - '/etc/prometheus/rules/*.yml'
+  # QCOS manages all alert rules in its database and materializes the
+  # enabled rules into this single file. On startup (and after every
+  # rule change) QCOS rewrites the file and calls POST /-/reload.
+  - '/etc/prometheus/rules/qcos-managed-alerts.yml'
 
 alerting:
   alertmanagers:

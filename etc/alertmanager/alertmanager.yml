@@ -25,9 +25,23 @@ route:
   group_wait: 10s
   group_interval: 10s
   repeat_interval: 1h
-  receiver: "default-email"
+  receiver: "qcos-webhook"
 
 receivers:
+  # Default receiver: forward every alert (firing and resolved) to the
+  # QCOS API server. QCOS dispatches the notification to the enabled
+  # targets (email / DingTalk / webhook) configured via the /v1/alerts
+  # API group or the WebUI alert configuration page.
+  - name: "qcos-webhook"
+    webhook_configs:
+      - url: "http://127.0.0.1:18400/v1/alerts/webhook"
+        send_resolved: true
+        # When [ALERTS].WEBHOOK_TOKEN is set in qcos.toml, send the
+        # shared secret with every call:
+        # http_config:
+        #   authorization:
+        #     type: "X-Qcos-Alert-Token"
+        #     credentials: "<token>"
   - name: "default-email"
 #    email_configs:
 #      - to: "test@cmss.chinamobile.com"
