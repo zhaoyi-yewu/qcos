@@ -54,7 +54,7 @@
             <strong>{{ device.t1Avg }}</strong>
           </div>
           <div class="metric-item">
-            <span>单比特门保真度(Avg)</span>
+            <span title="单比特门保真度（平均）">单比特保真度</span>
             <strong>{{ device.fidelity1qAvg }}</strong>
           </div>
           <div class="metric-item">
@@ -62,7 +62,7 @@
             <strong>{{ device.t2Avg }}</strong>
           </div>
           <div class="metric-item">
-            <span>双比特门保真度(Avg)</span>
+            <span title="双比特门保真度（平均）">双比特保真度</span>
             <strong>{{ device.fidelity2qAvg }}</strong>
           </div>
         </div>
@@ -71,27 +71,44 @@
       <quantum-device-illustration :tech-type="device.techType" :device-name="device.name" />
     </div>
 
-    <button class="details-button" type="button" @click.stop="$emit('view-details', device)">
-      查看设备详情
-      <el-icon><ArrowRight /></el-icon>
-    </button>
+    <div class="card-actions">
+      <button class="details-button" type="button" @click.stop="$emit('view-details', device)">
+        <el-icon><InfoFilled /></el-icon>
+        量子硬件详情
+      </button>
+      <button
+        v-if="showCompose"
+        class="compose-button"
+        type="button"
+        @click.stop="$emit('compose', device)"
+      >
+        <el-icon><Grid /></el-icon>
+        图形化编程
+      </button>
+    </div>
   </article>
 </template>
 
 <script>
-import { ArrowRight } from '@element-plus/icons-vue'
+import { Grid, InfoFilled } from '@element-plus/icons-vue'
 import QuantumDeviceIllustration from './QuantumDeviceIllustration.vue'
 
 export default {
   name: 'QuantumDeviceCard',
-  components: { ArrowRight, QuantumDeviceIllustration },
+  components: { Grid, InfoFilled, QuantumDeviceIllustration },
   props: {
     device: {
       type: Object,
       required: true
+    },
+    // Whether the graphical composer button is shown; the parent hides it
+    // for devices whose driver does not support quantum-circuit jobs
+    showCompose: {
+      type: Boolean,
+      default: true
     }
   },
-  emits: ['view-details']
+  emits: ['view-details', 'compose']
 }
 </script>
 
@@ -137,7 +154,7 @@ export default {
   .device-identity,
   .device-meta,
   .card-content,
-  .details-button {
+  .card-actions {
     filter: grayscale(1);
     opacity: 0.72;
   }
@@ -151,6 +168,11 @@ export default {
   }
 
   .details-button {
+    background: var(--el-text-color-placeholder);
+    box-shadow: none;
+  }
+
+  .compose-button {
     background: var(--el-text-color-placeholder);
     box-shadow: none;
   }
@@ -277,8 +299,10 @@ export default {
 
 .qubit-count {
   display: flex;
+  width: fit-content;
   padding-left: 2px;
   flex-direction: column;
+  align-items: flex-end;
   justify-content: center;
   color: var(--el-text-color-secondary);
   font-size: 13px;
@@ -339,13 +363,45 @@ export default {
   pointer-events: none;
 }
 
-.details-button {
+.card-actions {
   position: relative;
   z-index: 2;
   display: flex;
-  width: 100%;
-  min-height: 42px;
   margin-top: 20px;
+  align-items: center;
+  gap: 10px;
+}
+
+.compose-button {
+  display: flex;
+  min-height: 42px;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: linear-gradient(100deg, #1f9e8e, #35bda8);
+  box-shadow: 0 5px 14px rgba(31, 158, 142, 0.2);
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+  white-space: nowrap;
+  transition: filter 0.2s ease;
+
+  &:hover,
+  &:focus-visible {
+    filter: brightness(1.08);
+    outline: none;
+  }
+}
+
+.details-button {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 42px;
+  flex: 1;
   align-items: center;
   justify-content: center;
   gap: 8px;
@@ -356,6 +412,7 @@ export default {
   color: #fff;
   cursor: pointer;
   font-size: 14px;
+  white-space: nowrap;
   transition: filter 0.2s ease;
 
   &:hover,
