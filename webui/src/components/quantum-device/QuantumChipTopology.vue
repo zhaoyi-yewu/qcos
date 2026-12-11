@@ -15,10 +15,10 @@
 
 <template>
   <div class="chip-topology">
-    <div class="topology-toolbar">
-      <div class="metric-selector">
-        <span>Qubit:</span>
-        <el-select v-model="selectedMetric" style="width: 220px" size="default">
+    <div class="metric-panels">
+      <section class="metric-panel">
+        <span class="metric-panel-title">比特性能项</span>
+        <el-select v-model="selectedMetric" aria-label="比特性能项">
           <el-option
             v-for="option in metricOptions"
             :key="option.value"
@@ -26,16 +26,41 @@
             :value="option.value"
           />
         </el-select>
-      </div>
-      <div class="topology-actions">
-        <el-button :icon="Plus" circle title="放大" @click="changeZoom(0.2)" />
-        <el-button :icon="Minus" circle title="缩小" @click="changeZoom(-0.2)" />
-        <el-button :icon="Refresh" circle title="重置缩放" @click="resetZoom" />
-        <el-button :icon="Download" @click="downloadTopology">下载</el-button>
-      </div>
+        <div class="metric-range">
+          <span>{{ formatMetric(qubitRange.min) }}</span>
+          <div class="gradient-bar" />
+          <span>{{ formatMetric(qubitRange.max) }}</span>
+        </div>
+      </section>
+      <section class="metric-panel">
+        <span class="metric-panel-title">耦合器性能项</span>
+        <el-select v-model="selectedCouplerMetric" aria-label="耦合器性能项">
+          <el-option
+            v-for="option in couplerMetricOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </el-select>
+        <div class="metric-range">
+          <span>{{ formatMetric(couplerRange.min, selectedCouplerMetric) }}</span>
+          <div class="gradient-bar" />
+          <span>{{ formatMetric(couplerRange.max, selectedCouplerMetric) }}</span>
+        </div>
+      </section>
     </div>
 
-    <div v-if="layout.nodes.length" class="topology-canvas">
+    <div
+      v-if="layout.nodes.length"
+      ref="canvas"
+      class="topology-canvas"
+      :class="{ 'is-dragging': isDragging }"
+      @wheel.prevent="handleWheel"
+      @pointerdown="startPan"
+      @pointermove="panCanvas"
+      @pointerup="endPan"
+      @pointercancel="endPan"
+    >
       <svg
         ref="topologySvg"
         xmlns="http://www.w3.org/2000/svg"
@@ -57,7 +82,7 @@
             :stroke-width="link.width"
             stroke-linecap="round"
           >
-            <title>{{ link.label }}，双比特门保真度：{{ formatMetric(link.fidelity, 'cz_fidelity') }}</title>
+            <title>{{ link.label }} · {{ selectedCouplerMetricLabel }}：{{ formatMetric(link.fidelity, selectedCouplerMetric) }}</title>
           </line>
         </g>
         <g
@@ -66,11 +91,11 @@
           class="qubit-node"
           :transform="`translate(${node.x}, ${node.y})`"
         >
-          <title>Q{{ node.id }}，{{ selectedMetricLabel }}：{{ formatMetric(node.value) }}</title>
+          <title>Q{{ node.id }} · {{ selectedMetricLabel }}：{{ formatMetric(node.value) }}</title>
           <circle
             :r="node.radius"
             :fill="node.color"
-            stroke="rgba(255, 255, 255, 0.85)"
+            stroke="rgba(255, 255, 255, 0.9)"
             :stroke-width="node.radius > 15 ? 2 : 1"
           />
           <text
@@ -82,48 +107,30 @@
           >{{ node.id }}</text>
         </g>
       </svg>
+      <div class="topology-actions" @pointerdown.stop>
+        <el-button :icon="Plus" circle title="放大" aria-label="放大" @click="changeZoom(0.2)" />
+        <el-button :icon="Minus" circle title="缩小" aria-label="缩小" @click="changeZoom(-0.2)" />
+        <el-button :icon="Refresh" circle title="重置视图" aria-label="重置视图" @click="resetZoom" />
+      </div>
+      <span class="interaction-tip">滚轮缩放 · 拖拽平移</span>
     </div>
     <el-empty v-else description="暂无拓扑数据" :image-size="90" />
 
-    <div v-if="layout.nodes.length" class="topology-legend">
-      <div class="legend-block">
-        <div class="legend-title">
-          <span>{{ selectedMetricLabel }}</span>
-          <strong>平均 {{ formatMetric(qubitRange.avg) }}</strong>
-        </div>
-        <div class="gradient-bar" />
-        <div class="legend-values">
-          <span>最小 {{ formatMetric(qubitRange.min) }}</span>
-          <span>最大 {{ formatMetric(qubitRange.max) }}</span>
-        </div>
-      </div>
-      <div class="legend-block">
-        <div class="legend-title">
-          <span>双比特门保真度</span>
-          <strong>平均 {{ formatMetric(couplerRange.avg, 'cz_fidelity') }}</strong>
-        </div>
-        <div class="gradient-bar" />
-        <div class="legend-values">
-          <span>最小 {{ formatMetric(couplerRange.min, 'cz_fidelity') }}</span>
-          <span>最大 {{ formatMetric(couplerRange.max, 'cz_fidelity') }}</span>
-        </div>
-      </div>
-      <div class="unavailable-legend">
-        <div><span class="unavailable-node" />不可用（或空值）比特</div>
-        <div><span class="unavailable-link" />不可用双比特门</div>
-      </div>
+    <div v-if="layout.nodes.length" class="unavailable-legend">
+      <div><span class="unavailable-node" />不可用（或空值）比特</div>
+      <div><span class="unavailable-link" />不可用耦合器</div>
     </div>
   </div>
 </template>
 
 <script>
 import { markRaw } from 'vue'
-import { Download, Minus, Plus, Refresh } from '@element-plus/icons-vue'
+import { Minus, Plus, Refresh } from '@element-plus/icons-vue'
 
 const COLOR_STOPS = [
-  { offset: 0, color: [45, 212, 191] },
-  { offset: 0.52, color: [37, 99, 235] },
-  { offset: 1, color: [124, 58, 237] }
+  { offset: 0, color: [55, 28, 91] },
+  { offset: 0.5, color: [34, 151, 136] },
+  { offset: 1, color: [235, 228, 55] }
 ]
 const UNAVAILABLE_COLOR = '#a8abb2'
 
@@ -149,16 +156,26 @@ export default {
   },
   data() {
     return {
-      selectedMetric: 'xeb_fidelity',
+      selectedMetric: 't1',
+      selectedCouplerMetric: 'cz_fidelity',
       zoom: 1,
+      panX: 0,
+      panY: 0,
+      dragState: null,
+      isDragging: false,
       Plus: markRaw(Plus),
       Minus: markRaw(Minus),
       Refresh: markRaw(Refresh),
-      Download: markRaw(Download),
       metricOptions: [
-        { label: '单比特门保真度', value: 'xeb_fidelity' },
         { label: 'T1 (μs)', value: 't1' },
-        { label: 'T2 (μs)', value: 't2' }
+        { label: 'T2E (μs)', value: 't2' },
+        { label: 'T2* (μs)', value: 't2_star' },
+        { label: 'XEB 保真度', value: 'xeb_fidelity' },
+        { label: 'F₀₀', value: 'readout_fidelity_0' },
+        { label: 'F₁₁', value: 'readout_fidelity_1' }
+      ],
+      couplerMetricOptions: [
+        { label: 'CZ 保真度', value: 'cz_fidelity' }
       ]
     }
   },
@@ -167,12 +184,23 @@ export default {
       const option = this.metricOptions.find(item => item.value === this.selectedMetric)
       return option ? option.label : this.selectedMetric
     },
+    selectedCouplerMetricLabel() {
+      const option = this.couplerMetricOptions.find(item => item.value === this.selectedCouplerMetric)
+      return option ? option.label : this.selectedCouplerMetric
+    },
     normalizedQubits() {
       const qubitMap = new Map()
       this.qubits.forEach((item, index) => {
         if (!item || typeof item !== 'object') return
         const id = this.normalizeId(item.qubit_id ?? item.id ?? index)
-        if (id !== null) qubitMap.set(String(id), { ...item, qubit_id: id })
+        if (id !== null) {
+          qubitMap.set(String(id), {
+            ...item,
+            qubit_id: id,
+            t2: item.t2 ?? item.t2_echo ?? item.t2e,
+            t2_star: item.t2_star ?? item.t2star
+          })
+        }
       })
       this.couplers.forEach(item => {
         const pair = this.getCouplerPair(item)
@@ -202,7 +230,7 @@ export default {
       return this.getValueRange(this.normalizedQubits, this.selectedMetric)
     },
     couplerRange() {
-      return this.getValueRange(this.normalizedCouplers, 'cz_fidelity')
+      return this.getValueRange(this.normalizedCouplers, this.selectedCouplerMetric)
     },
     isSurfaceCodeTopology() {
       if (!String(this.deviceName).toLowerCase().includes('surface')) return false
@@ -228,7 +256,7 @@ export default {
         const source = positions.map.get(String(item.pair[0]))
         const target = positions.map.get(String(item.pair[1]))
         if (!source || !target) return null
-        const fidelity = this.toNumber(item.cz_fidelity)
+        const fidelity = this.toNumber(item[this.selectedCouplerMetric])
         return {
           key: `${item.pair.join('-')}-${index}`,
           source,
@@ -236,7 +264,7 @@ export default {
           fidelity,
           color: this.getMetricColor(fidelity, this.couplerRange),
           width: positions.radius > 15 ? 5 : 2,
-          label: `Q${item.pair[0]} — Q${item.pair[1]}`
+          label: `C${item.pair[0]}_${item.pair[1]}`
         }
       }).filter(Boolean)
       return { nodes, links, width: positions.width, height: positions.height }
@@ -244,8 +272,8 @@ export default {
     viewBox() {
       const width = this.layout.width / this.zoom
       const height = this.layout.height / this.zoom
-      const x = (this.layout.width - width) / 2
-      const y = (this.layout.height - height) / 2
+      const x = (this.layout.width - width) / 2 + this.panX
+      const y = (this.layout.height - height) / 2 + this.panY
       return `${x} ${y} ${width} ${height}`
     },
     canvasHeight() {
@@ -340,27 +368,47 @@ export default {
     formatMetric(value, metric = this.selectedMetric) {
       const number = this.toNumber(value)
       if (number === null) return '-'
-      return ['t1', 't2'].includes(metric) ? number.toFixed(2) : number.toFixed(5)
+      if (['t1', 't2', 't2_star'].includes(metric)) return number.toFixed(2)
+      if (['xeb_fidelity', 'cz_fidelity'].includes(metric)) return `${(number * 100).toFixed(3)}%`
+      return number.toFixed(3)
     },
     changeZoom(step) {
       this.zoom = Math.max(0.6, Math.min(2.4, Number((this.zoom + step).toFixed(1))))
     },
+    handleWheel(event) {
+      this.changeZoom(event.deltaY < 0 ? 0.1 : -0.1)
+    },
     resetZoom() {
       this.zoom = 1
+      this.panX = 0
+      this.panY = 0
     },
-    downloadTopology() {
-      if (!this.$refs.topologySvg) return
-      const source = new XMLSerializer().serializeToString(this.$refs.topologySvg)
-      const blob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' })
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      const filename = String(this.deviceName).replace(/[\\/:*?"<>|]/g, '_')
-      link.href = url
-      link.download = `${filename}-chip-topology.svg`
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    startPan(event) {
+      if (event.button !== 0) return
+      this.dragState = {
+        startX: event.clientX,
+        startY: event.clientY,
+        panX: this.panX,
+        panY: this.panY
+      }
+      this.isDragging = true
+      event.currentTarget.setPointerCapture(event.pointerId)
+    },
+    panCanvas(event) {
+      if (!this.dragState || !this.$refs.canvas) return
+      const rect = this.$refs.canvas.getBoundingClientRect()
+      if (!rect.width) return
+      const scale = this.layout.width / this.zoom / rect.width
+      this.panX = this.dragState.panX - (event.clientX - this.dragState.startX) * scale
+      this.panY = this.dragState.panY - (event.clientY - this.dragState.startY) * scale
+    },
+    endPan(event) {
+      if (!this.dragState) return
+      this.dragState = null
+      this.isDragging = false
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }
     }
   }
 }
@@ -371,43 +419,79 @@ export default {
   min-width: 0;
 }
 
-.topology-toolbar {
-  display: flex;
-  margin-bottom: 14px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+.metric-panels {
+  display: grid;
+  margin-bottom: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
 }
 
-.metric-selector {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.metric-panel {
+  min-width: 0;
+  padding: 14px 16px 13px;
+  border: 1px solid var(--el-border-color-extra-light);
+  border-radius: 9px;
+  background: var(--el-bg-color);
+}
+
+.metric-panel-title {
+  display: block;
+  margin-bottom: 10px;
   color: var(--el-text-color-secondary);
   font-size: 13px;
 }
 
-.topology-actions {
+.metric-panel :deep(.el-select) {
+  width: 100%;
+}
+
+.metric-range {
   display: flex;
+  margin-top: 12px;
   align-items: center;
-  gap: 0;
+  gap: 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+
+  > span {
+    min-width: 44px;
+  }
+
+  > span:last-child {
+    text-align: right;
+  }
+}
+
+.gradient-bar {
+  height: 8px;
+  flex: 1;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #371c5b, #229788 50%, #ebe437);
 }
 
 .topology-canvas {
+  position: relative;
   display: flex;
   overflow: hidden;
   align-items: center;
   justify-content: center;
   border: 1px solid var(--el-border-color-extra-light);
-  border-radius: 8px;
+  border-radius: 9px;
   background:
-    radial-gradient(circle at 50% 45%, rgba(52, 120, 212, 0.06), transparent 58%),
+    radial-gradient(circle at 50% 45%, rgba(52, 120, 212, 0.05), transparent 58%),
     var(--el-fill-color-extra-light);
+  cursor: grab;
+  touch-action: none;
+
+  &.is-dragging {
+    cursor: grabbing;
+  }
 
   svg {
     display: block;
     width: 100%;
     max-width: 100%;
+    user-select: none;
   }
 }
 
@@ -420,41 +504,36 @@ export default {
   }
 }
 
-.topology-legend {
-  display: grid;
-  margin-top: 16px;
-  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) auto;
-  gap: 28px;
-}
-
-.legend-title,
-.legend-values {
+.topology-actions {
+  position: absolute;
+  right: 12px;
+  bottom: 42px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
+  flex-direction: column;
+  gap: 8px;
 
-  strong {
-    color: var(--el-text-color-primary);
-    font-weight: 500;
+  .el-button {
+    margin: 0;
+    background: var(--el-bg-color);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   }
 }
 
-.gradient-bar {
-  height: 7px;
-  margin: 9px 0 7px;
-  border-radius: 10px;
-  background: linear-gradient(90deg, #2dd4bf, #2563eb 52%, #7c3aed);
+.interaction-tip {
+  position: absolute;
+  bottom: 12px;
+  left: 14px;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  pointer-events: none;
 }
 
 .unavailable-legend {
   display: flex;
-  min-width: 150px;
-  flex-direction: column;
-  justify-content: center;
-  gap: 12px;
+  margin-top: 12px;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 22px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
 
@@ -466,40 +545,28 @@ export default {
 }
 
 .unavailable-node {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: #a8abb2;
 }
 
 .unavailable-link {
-  width: 25px;
+  width: 24px;
   height: 3px;
   background: #a8abb2;
 }
 
-@media (max-width: 760px) {
-  .topology-toolbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .metric-selector {
-    width: 100%;
-  }
-
-  .metric-selector :deep(.el-select) {
-    flex: 1;
-  }
-
-  .topology-legend {
+@media (max-width: 700px) {
+  .metric-panels {
     grid-template-columns: 1fr;
-    gap: 16px;
+    gap: 12px;
   }
 
   .unavailable-legend {
-    flex-direction: row;
-    flex-wrap: wrap;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
   }
 }
 </style>
