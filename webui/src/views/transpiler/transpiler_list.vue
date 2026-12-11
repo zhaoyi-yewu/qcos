@@ -28,20 +28,17 @@
         prop="name"
         label="转译器名称"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="alias_name"
         label="转译器别名"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="enable"
         label="启用"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -53,7 +50,6 @@
       <filterable-table-column
         prop="supported_code_types"
         label="支持的代码类型"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">

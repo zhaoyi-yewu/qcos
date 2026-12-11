@@ -28,20 +28,17 @@
         prop="name"
         label="设备名称"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="alias_name"
         label="设备别名"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="driver_name"
         label="设备驱动"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -56,7 +53,6 @@
       <filterable-table-column
         prop="enable"
         label="启用"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -66,7 +62,6 @@
       <filterable-table-column
         prop="status"
         label="状态"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -78,7 +73,6 @@
       <filterable-table-column
         prop="version"
         label="驱动版本"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -88,7 +82,6 @@
       <filterable-table-column
         prop="tech_type"
         label="技术路线"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -98,7 +91,6 @@
       <filterable-table-column
         prop="max_qubits"
         label="量子比特数"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -108,7 +100,6 @@
       <filterable-table-column
         prop="transpiler"
         label="默认转译器"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -128,7 +119,6 @@
       <filterable-table-column
         prop="availability"
         label="可用率"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">

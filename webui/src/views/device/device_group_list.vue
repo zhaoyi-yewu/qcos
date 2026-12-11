@@ -54,20 +54,17 @@
         prop="name"
         label="设备组名称"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="id"
         label="设备组ID"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="project_id"
         label="所属项目ID"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
@@ -103,7 +100,6 @@
       <filterable-table-column
         prop="is_public"
         label="是否公开"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -115,13 +111,11 @@
       <filterable-table-column
         prop="created_at"
         label="创建时间"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="updated_at"
         label="更新时间"
-        class-name="center-column"
         sortable="custom"
       />
       <el-table-column

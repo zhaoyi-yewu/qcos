@@ -434,7 +434,6 @@
                       prop="severity"
                       label="级别"
                       width="120"
-                      class-name="center-column"
                       sortable="custom"
                       label-class-name="col-nowrap"
                     >
@@ -448,7 +447,6 @@
                       prop="status"
                       label="状态"
                       width="100"
-                      class-name="center-column"
                       sortable="custom"
                       label-class-name="col-nowrap"
                     >
@@ -469,7 +467,6 @@
                       prop="startsAt"
                       label="开始时间"
                       width="160"
-                      class-name="center-column"
                       sortable="custom"
                       label-class-name="col-nowrap"
                     />
@@ -477,7 +474,6 @@
                       prop="endsAt"
                       label="结束时间"
                       width="160"
-                      class-name="center-column"
                       sortable="custom"
                       label-class-name="col-nowrap"
                     />
@@ -782,7 +778,6 @@
               prop="severity"
               label="级别"
               width="140"
-              class-name="center-column"
               sortable="custom"
               label-class-name="col-nowrap"
             >
@@ -796,7 +791,6 @@
               prop="status"
               label="状态"
               width="100"
-              class-name="center-column"
               sortable="custom"
               label-class-name="col-nowrap"
             >
@@ -817,7 +811,6 @@
               prop="startsAt"
               label="开始时间"
               width="160"
-              class-name="center-column"
               sortable="custom"
               label-class-name="col-nowrap"
             />
@@ -825,7 +818,6 @@
               prop="endsAt"
               label="结束时间"
               width="160"
-              class-name="center-column"
               sortable="custom"
               label-class-name="col-nowrap"
             />

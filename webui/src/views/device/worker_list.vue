@@ -28,13 +28,11 @@
         prop="worker_name"
         label="工作器名称"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="work_pool"
         label="工作池"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -49,13 +47,11 @@
       <filterable-table-column
         prop="device_name"
         label="设备名称"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="worker_status"
         label="工作器状态"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -67,7 +63,6 @@
       <filterable-table-column
         prop="pid"
         label="进程ID"
-        class-name="center-column"
         sortable="custom"
       />
       <el-table-column

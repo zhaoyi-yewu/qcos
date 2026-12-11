@@ -28,26 +28,22 @@
         prop="name"
         label="驱动名称"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="alias_name"
         label="驱动别名"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="version"
         label="驱动版本"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="tech_type"
         label="技术路线"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">
@@ -57,13 +53,11 @@
       <filterable-table-column
         prop="max_qubits"
         label="量子比特数"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="transpiler"
         label="默认转译器"
-        class-name="center-column"
         sortable="custom"
       >
         <template #default="scope">

@@ -54,14 +54,12 @@
         prop="id"
         label="项目ID"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="name"
         label="项目名称"
         fixed="left"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
@@ -73,13 +71,11 @@
       <filterable-table-column
         prop="created_at"
         label="创建时间"
-        class-name="center-column"
         sortable="custom"
       />
       <filterable-table-column
         prop="updated_at"
         label="更新时间"
-        class-name="center-column"
         sortable="custom"
       />
       <el-table-column
