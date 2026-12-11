@@ -330,6 +330,8 @@ qiskit-transpiler = "wy_qcos.transpiler.qiskit.transpiler_qiskit_cmd:main"
 
 [tool.setuptools]
 include-package-data = true
+# Standalone maintenance tools shipped in the wheel scripts directory
+script-files = ["bin/qcos-backup.py", "bin/qcos-diagnose.py"]
 
 [tool.setuptools.package-data]
 wy_qcos = ["**/*.lark"]
