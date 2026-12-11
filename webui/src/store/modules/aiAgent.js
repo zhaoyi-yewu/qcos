@@ -35,6 +35,15 @@ function normalizeDiagramLang(text) {
   return text.replace(/^([ \t]*)```puml([ \t]*)$/gim, '$1```plantuml')
 }
 
+function emptyTokenUsage() {
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    contextTokens: null,
+    contextWindow: 0
+  }
+}
+
 function loadPersisted() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -106,16 +115,11 @@ export const useAiAgentStore = defineStore('aiAgent', {
       enableRag: persisted.enableRag !== undefined ? persisted.enableRag : true,
       pendingToolCall: null,
       pendingAttachments: [],
-      // Cumulative token counters across the current session. Each
-      // ``RUN_FINISHED`` event from the backend carries an optional
-      // ``usage`` payload; we accumulate it here so the status bar
-      // can display total input/output tokens and a context-window
-      // capacity hint. Reset when switching sessions.
-      tokenUsage: {
-        inputTokens: 0,
-        outputTokens: 0,
-        contextWindow: 0,
-      },
+      // ``RUN_FINISHED`` carries optional token usage. Input/output are
+      // cumulative session consumption; contextTokens is replaced by the
+      // latest model response so the donut never double-counts history.
+      // contextWindow comes from the selected model's explicit metadata.
+      tokenUsage: emptyTokenUsage(),
       // Pending user messages queued while streaming. When the user
       // hits send mid-stream, the new message is appended here instead
       // of being dropped or interrupting the in-flight request; the
@@ -132,6 +136,9 @@ export const useAiAgentStore = defineStore('aiAgent', {
       // Explicitly selected model id; null means "follow the session
       // / server default" and no model_id is sent with requests.
       selectedModelId: null,
+      // Per-model, in-memory reasoning overrides for subsequent messages.
+      // Empty/absent values follow the built-in TOML or custom profile.
+      reasoningEffortByModel: {},
       modelsLoaded: false,
       modelsUnavailable: false,
       // In-flight fetch promise so the panel open and session restore
@@ -179,6 +186,24 @@ export const useAiAgentStore = defineStore('aiAgent', {
      * to true when no model info is available so the legacy
      * components.vision flag stays authoritative on old servers.
      */
+    /** Current model's per-request override or configured default. */
+    currentReasoningEffort(state) {
+      const id = state.selectedModelId || state.defaultModelId || '__default__'
+      // Direct index access goes through the reactive proxy's get trap so
+      // Vue tracks the key; adding/removing the key later invalidates this
+      // computed. Object.prototype.hasOwnProperty.call() resolves through
+      // the getOwnPropertyDescriptor trap, which Vue does NOT track, so the
+      // cached value stayed stale after setReasoningEffort added the key
+      // (the reasoning-effort dropdown appeared to never change selection).
+      const override = state.reasoningEffortByModel[id]
+      if (override !== undefined) {
+        return override
+      }
+      const model = this.currentModel
+      return model?.reasoning_effort
+        || model?.customConfig?.reasoning_effort
+        || ''
+    },
     currentModelSupportsVision(state) {
       const id = state.selectedModelId || state.defaultModelId
       if (!id) return null
@@ -337,6 +362,18 @@ export const useAiAgentStore = defineStore('aiAgent', {
       if (!target) return
       if (!this.allModels.some(m => m.id === target)) return
       this.selectedModelId = target
+      this.tokenUsage.contextTokens = null
+      this.tokenUsage.contextWindow = 0
+    },
+
+    setReasoningEffort(value) {
+      if (!['', 'low', 'medium', 'high'].includes(value)) return
+      const id = this.selectedModelId || this.defaultModelId || '__default__'
+      if (value) {
+        this.reasoningEffortByModel[id] = value
+      } else {
+        delete this.reasoningEffortByModel[id]
+      }
     },
 
     async _restoreActiveSession(sessionId) {
@@ -378,7 +415,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
         this.activeSessionId = sessionId
         persist(this)
         // Reset cumulative token counters - they are per-session.
-        this.tokenUsage = { inputTokens: 0, outputTokens: 0, contextWindow: 0 }
+        this.tokenUsage = emptyTokenUsage()
         this.messages = (res.messages || []).map(m => ({
           role: m.role,
           content: m.content,
@@ -418,7 +455,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
           this.sessions = this.sessions.filter(
             s => s.session_id !== sessionId
           )
-          this.tokenUsage = { inputTokens: 0, outputTokens: 0, contextWindow: 0 }
+          this.tokenUsage = emptyTokenUsage()
           persist(this)
         }
       }
@@ -430,7 +467,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
       if (this.currentModel?.source === 'custom') {
         this.activeSessionId = null
         persist(this)
-        this.tokenUsage = { inputTokens: 0, outputTokens: 0, contextWindow: 0 }
+        this.tokenUsage = emptyTokenUsage()
         this.messages = []
         this.chatItems = []
         return null
@@ -441,7 +478,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
         persist(this)
         // Reset cumulative token counters - new conversation starts
         // from zero.
-        this.tokenUsage = { inputTokens: 0, outputTokens: 0, contextWindow: 0 }
+        this.tokenUsage = emptyTokenUsage()
         this.messages = []
         this.chatItems = []
         // New sessions start on the configured default model.
@@ -539,7 +576,14 @@ export const useAiAgentStore = defineStore('aiAgent', {
         // hide the actual failure text from the bubble, which is
         // exactly what users reported (log shows the error, the chat
         // bubble shows nothing).
-        status: m.aborted ? 'stop' : '',
+        // Aborted answers also keep status ''. TDesign Chat 0.7.0's
+        // chat-list maps ANY truthy item.status to "pending" (its
+        // `item.status || textLoading && ... ? 'pending' : null`
+        // expression binds `||` tighter than `?:`), and t-chat-item
+        // renders "pending" as a skeleton that hides the content, so
+        // a 'stop' status would show a loading skeleton instead of
+        // the '已停止生成' text.
+        status: '',
         _raw: m
       }
     },
@@ -661,7 +705,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
           }))
         }
         this._rebuildChatItems()
-        this.tokenUsage = { inputTokens: 0, outputTokens: 0, contextWindow: 0 }
+        this.tokenUsage = emptyTokenUsage()
 
         // sendMessage consumes pendingAttachments synchronously. Swap in
         // the original question's attachments, start the stream, then
@@ -718,7 +762,8 @@ export const useAiAgentStore = defineStore('aiAgent', {
       // switch cannot rewrite already-queued messages.
       this.sendMessage(next.text, {
         modelId: next.modelId,
-        customModel: next.customModel
+        customModel: next.customModel,
+        reasoningEffort: next.reasoningEffort
       }).catch(err => {
         console.error('Failed to flush queued message:', err)
       })
@@ -731,6 +776,19 @@ export const useAiAgentStore = defineStore('aiAgent', {
     removeQueuedMessage(id) {
       const idx = this.messageQueue.findIndex(m => m.id === id)
       if (idx >= 0) this.messageQueue.splice(idx, 1)
+    },
+
+    _settleRunningToolCalls(detail = '工具调用已中断') {
+      const last = this.messages[this.messages.length - 1]
+      if (!last || last.role !== 'assistant' || !last.toolCalls) return
+      for (const call of last.toolCalls) {
+        if (call.status !== 'running') continue
+        call.status = 'error'
+        call.error = detail
+        call.endedAt = Date.now()
+        call.durationMs = call.endedAt - call.startedAt
+      }
+      this.pendingToolCall = null
     },
 
     async sendMessage(text, options = {}) {
@@ -757,6 +815,12 @@ export const useAiAgentStore = defineStore('aiAgent', {
       const customModel = options.customModel !== undefined
         ? options.customModel
         : (requestModel?.customConfig ? { ...requestModel.customConfig } : null)
+      const requestReasoningEffort = options.reasoningEffort !== undefined
+        ? options.reasoningEffort
+        : (this.reasoningEffortByModel[requestModelId || '__default__'] || null)
+      if (customModel && requestReasoningEffort) {
+        customModel.reasoning_effort = requestReasoningEffort
+      }
       const customHistory = customModel
         ? this.messages.map(item => ({
           role: item.role,
@@ -792,7 +856,8 @@ export const useAiAgentStore = defineStore('aiAgent', {
           text,
           attachments: [...this.pendingAttachments],
           modelId: requestModelId,
-          customModel
+          customModel,
+          reasoningEffort: requestReasoningEffort
         })
         this.clearPendingAttachments()
         return
@@ -815,8 +880,12 @@ export const useAiAgentStore = defineStore('aiAgent', {
         content: '',
         thinkingContent: '',
         createdAt: Date.now() / 1000,
+        modelId: requestModelId || null,
+        model: requestModel?.model || null,
+        modelName: requestModel?.display_name || null,
         streaming: true,
         thinking: true, // Mark as waiting for first chunk
+        toolCalls: [],
         // Wall-clock start time so the action bar can show "X.Xs"
         // after the run finishes.
         startedAt: Date.now()
@@ -824,6 +893,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
       this.addMessage(assistantMsg)
       this.streaming = true
       this.waitingForResponse = true
+      this.tokenUsage.contextTokens = null
 
       const attachments = this.pendingAttachments.map(a => ({
         kind: 'image',
@@ -837,9 +907,9 @@ export const useAiAgentStore = defineStore('aiAgent', {
       this.currentAbortController = abortController
 
       return new Promise((resolve, reject) => {
-        // Typewriter queue: accumulate incoming deltas and flush
-        // them one character at a time so the UI shows a true
-        // typewriter effect instead of instant block updates.
+        // Typewriter queue: render small batches each frame and speed up
+        // when incoming deltas outpace rendering, so long answers do not
+        // fall noticeably behind the stream.
         this._typewriterQueue = []
         this._typewriterTimer = null
         this._typewriterDone = false
@@ -858,8 +928,13 @@ export const useAiAgentStore = defineStore('aiAgent', {
             return
           }
 
-          // Take the next character(s) from the queue.
-          const next = this._typewriterQueue.shift()
+          // Render at least two characters per frame. A growing backlog
+          // increases the batch size so large bursts catch up quickly.
+          const charsPerTick = Math.max(
+            2,
+            Math.ceil(this._typewriterQueue.length / 6)
+          )
+          const next = this._typewriterQueue.splice(0, charsPerTick).join('')
           if (last.thinking) {
             last.thinking = false
             last.content = next
@@ -887,7 +962,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
 
         const startTypewriter = () => {
           if (this._typewriterTimer) return
-          this._typewriterTimer = setInterval(flushTypewriter, 30)
+          this._typewriterTimer = setInterval(flushTypewriter, 16)
         }
 
         const stopTypewriter = () => {
@@ -913,12 +988,12 @@ export const useAiAgentStore = defineStore('aiAgent', {
           enableRag: effectiveEnableRag,
           attachments,
           modelId: requestModelId,
+          reasoningEffort: requestReasoningEffort,
           customModel,
           signal: abortController.signal,
           onChunk: (delta) => {
             this.waitingForResponse = false
-            // Push each character of the delta into the typewriter
-            // queue. The timer will flush them one by one.
+            // Queue Unicode characters for smooth batched rendering.
             for (const ch of delta) {
               this._typewriterQueue.push(ch)
             }
@@ -963,14 +1038,83 @@ export const useAiAgentStore = defineStore('aiAgent', {
             // Force Vue re-render for reasoning updates too.
             this.chatItems = [...this.chatItems]
           },
-          onToolCall: (tool, args) => {
-            this.pendingToolCall = { tool, args }
+          onToolCall: (tool, args, toolCallId) => {
+            const last = this.messages[this.messages.length - 1]
+            if (!last || last.role !== 'assistant') return
+            if (!last.toolCalls) last.toolCalls = []
+            const callId = toolCallId || `${tool}-${Date.now()}`
+            let call = last.toolCalls.find(item => item.id === callId)
+            if (!call) {
+              call = {
+                id: callId,
+                tool,
+                args: args || {},
+                status: 'running',
+                startedAt: Date.now(),
+                endedAt: null,
+                durationMs: 0,
+                result: null,
+                error: ''
+              }
+              last.toolCalls.push(call)
+            } else {
+              call.args = args || {}
+              call.status = 'running'
+              call.startedAt = Date.now()
+            }
+            this.pendingToolCall = call
+            this.chatItems = [...this.chatItems]
           },
-          onToolResult: () => {
+          onToolResult: (tool, result, toolCallId) => {
+            const last = this.messages[this.messages.length - 1]
+            if (!last || last.role !== 'assistant') return
+            if (!last.toolCalls) last.toolCalls = []
+            let call = toolCallId
+              ? last.toolCalls.find(item => item.id === toolCallId)
+              : null
+            if (!call) {
+              call = [...last.toolCalls].reverse().find(
+                item => item.status === 'running' && (!tool || item.tool === tool)
+              )
+            }
+            if (!call) {
+              call = {
+                id: toolCallId || `${tool}-${Date.now()}`,
+                tool: tool || 'unknown_tool',
+                args: {},
+                startedAt: Date.now(),
+                status: 'running'
+              }
+              last.toolCalls.push(call)
+            }
+            let decoded = result
+            for (let i = 0; i < 2 && typeof decoded === 'string'; i++) {
+              try {
+                decoded = JSON.parse(decoded)
+              } catch {
+                break
+              }
+            }
+            const failed = decoded && typeof decoded === 'object' && (
+              Boolean(decoded.error) || decoded.success === false ||
+              decoded.status === 'error' || decoded.outcome === 'failure'
+            )
+            call.status = failed ? 'error' : 'success'
+            call.result = result
+            call.error = failed
+              ? String(decoded.error || decoded.message || decoded.status)
+              : ''
+            call.endedAt = Date.now()
+            call.durationMs = call.endedAt - call.startedAt
             this.pendingToolCall = null
+            this.chatItems = [...this.chatItems]
           },
           onDone: (messageId, usage, responseSessionId) => {
+            // Ignore the reader's stream-end fallback after RUN_FINISHED so
+            // cumulative usage is never added twice for the same response.
+            if (!this.streaming && !this.waitingForResponse) return
             stopTypewriter()
+            this._settleRunningToolCalls('工具流已结束，但未收到返回结果')
             // Wall-clock elapsed time from message creation to
             // RUN_FINISHED; attached to the last assistant message so
             // the action bar can display it (e.g. "8.2s").
@@ -989,6 +1133,10 @@ export const useAiAgentStore = defineStore('aiAgent', {
             if (usage) {
               this.tokenUsage.inputTokens += usage.input_tokens || 0
               this.tokenUsage.outputTokens += usage.output_tokens || 0
+              this.tokenUsage.contextTokens = usage.context_tokens ?? null
+              // Zero means the backend does not know the window (the
+              // model has no CONTEXT_WINDOW configured); it must not
+              // clobber a previously reported non-zero value.
               if (usage.context_window) {
                 this.tokenUsage.contextWindow = usage.context_window
               }
@@ -998,13 +1146,6 @@ export const useAiAgentStore = defineStore('aiAgent', {
               if (last && last.role === 'assistant') {
                 last.usage = usage
               }
-            }
-            // Guard against double-invocation: the SSE client may call
-            // onDone once for the RUN_FINISHED event and once more from
-            // the reader's stream-end fallback. Only the first call
-            // performs the cleanup; subsequent calls are no-ops.
-            if (!this.streaming && !this.waitingForResponse) {
-              return
             }
             const last = this.messages[this.messages.length - 1]
             const lastItem = this.chatItems[this.chatItems.length - 1]
@@ -1067,6 +1208,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
             }
             console.error('AI chat stream error:', err)
             stopTypewriter()
+            this._settleRunningToolCalls('工具调用因流式请求失败而中断')
             const last = this.messages[this.messages.length - 1]
             const lastItem = this.chatItems[this.chatItems.length - 1]
             if (last && last.role === 'assistant') {
@@ -1127,6 +1269,7 @@ export const useAiAgentStore = defineStore('aiAgent', {
       }
       this._typewriterQueue = []
       this._typewriterDone = true
+      this._settleRunningToolCalls('用户停止了工具调用')
 
       const last = this.messages[this.messages.length - 1]
       const lastItem = this.chatItems[this.chatItems.length - 1]
@@ -1134,9 +1277,14 @@ export const useAiAgentStore = defineStore('aiAgent', {
         last.streaming = false
         last.thinking = false
         last.aborted = true
-        if (!last.content) last.content = '[已停止生成]'
+        // Plain text without brackets: the markdown renderer would
+        // parse '[...]' as link syntax and render it as a hyperlink.
+        if (!last.content) last.content = '已停止生成'
         if (lastItem) {
-          lastItem.status = 'stop'
+          // Use '' instead of 'stop': chat-list 0.7.0 turns any truthy
+          // status into "pending", which renders a skeleton and hides
+          // this answer's text (see _buildChatItem for details).
+          lastItem.status = ''
           const answerBlock = lastItem.content.find(
             b => b.type === 'markdown'
           )

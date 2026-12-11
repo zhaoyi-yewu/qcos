@@ -15,6 +15,7 @@
 
 <template>
   <div
+    ref="chatRootRef"
     class="ai-agent-chat"
     @dragenter="onDragEnter"
     @dragover="onDragOver"
@@ -58,7 +59,7 @@
       <div v-if="chatData.length === 0" class="ai-agent-empty">
         <t-empty description="开始对话吧">
           <template #image>
-            <svg-icon icon-class="ai-robot" class="empty-icon" />
+            <AiAgentAnimatedAvatar state="idle" :size="96" />
           </template>
         </t-empty>
       </div>
@@ -77,10 +78,80 @@
         animation="skeleton"
         layout="both"
       >
+        <template #avatar="{ item, index }">
+          <AiAgentAnimatedAvatar
+            v-if="item.role === 'assistant'"
+            :state="getAssistantAvatarState(item, index)"
+          />
+          <img
+            v-else
+            :src="item.avatar"
+            class="ai-agent-user-avatar"
+            alt="我的头像"
+          >
+        </template>
+        <template #name="{ item }">
+          <span v-if="item.role === 'assistant'" class="assistant-message-name">
+            量子AI智能体
+            <span
+              class="assistant-message-model"
+              style="margin-left: 2px; font-size: 0.85em; font-weight: 400; opacity: 0.72"
+            >({{ getMessageModelName(item) }})</span>
+          </span>
+          <span v-else>{{ item.name }}</span>
+        </template>
         <!-- Per-message action bar (Cherry Studio style):
              copy / retry (assistant only) / delete + token usage.
              Subtle grey icons that highlight on hover. -->
         <template #actions="{ item }">
+          <details
+            v-if="item.role === 'assistant' && item._raw?.toolCalls?.length"
+            class="mcp-tool-trace"
+            @click.stop
+          >
+            <summary class="mcp-tool-trace-summary">
+              <span>MCP 工具调用</span>
+              <t-tag size="small" variant="light">
+                {{ item._raw.toolCalls.length }} 次
+              </t-tag>
+            </summary>
+            <div class="mcp-tool-list">
+              <details
+                v-for="call in item._raw.toolCalls"
+                :key="call.id"
+                class="mcp-tool-item"
+                :class="`is-${call.status}`"
+                :open="call.status === 'running'"
+              >
+                <summary class="mcp-tool-summary">
+                  <span class="mcp-tool-status-dot" :class="`is-${call.status}`" />
+                  <code class="mcp-tool-name">{{ call.tool }}</code>
+                  <t-tag
+                    size="small"
+                    variant="light"
+                    :theme="toolStatusTheme(call.status)"
+                  >
+                    {{ toolStatusText(call.status) }}
+                  </t-tag>
+                  <span class="mcp-tool-duration">
+                    {{ formatToolDuration(call) }}
+                  </span>
+                </summary>
+                <div class="mcp-tool-details">
+                  <div class="mcp-tool-call-id">调用 ID：{{ call.id }}</div>
+                  <div class="mcp-tool-section-title">调用参数</div>
+                  <pre class="mcp-tool-payload">{{ formatToolPayload(call.args) }}</pre>
+                  <template v-if="call.result !== null && call.result !== undefined">
+                    <div class="mcp-tool-section-title">返回结果</div>
+                    <pre class="mcp-tool-payload">{{ formatToolPayload(call.result) }}</pre>
+                  </template>
+                  <div v-else-if="call.error" class="mcp-tool-error">
+                    {{ call.error }}
+                  </div>
+                </div>
+              </details>
+            </div>
+          </details>
           <!-- Two-container layout: left = icon buttons, right =
                duration + token chip. The outer flex uses
                justify-content: space-between so the right block is
@@ -191,11 +262,6 @@
           </div>
         </template>
       </t-chat-list>
-      <div v-if="pendingToolCall" class="ai-agent-tool-call">
-        <t-tag theme="default" variant="light" size="small">
-          正在调用工具: {{ pendingToolCall.tool }}
-        </t-tag>
-      </div>
       <!-- Custom scroll controls: stack "回到顶部" + "回到底部"
            on the right edge of the messages area. TDesign only
            ships a built-in to-bottom button; we add a twin for
@@ -382,6 +448,35 @@
               <ChevronDownIcon class="model-chevron" />
             </t-button>
           </t-dropdown>
+          <!-- Per-model reasoning override for subsequent messages.
+                Uses the same wide-popup treatment as the model
+                dropdown so longer option labels stay fully visible. -->
+          <t-dropdown
+            class="reasoning-effort-dropdown"
+            :options="reasoningEffortOptions"
+            :max-column-width="480"
+            trigger="click"
+            placement="top-left"
+            :popup-props="{
+              overlayClassName: 'reasoning-effort-dropdown-popup',
+              overlayInnerStyle: {
+                width: 'max-content',
+                maxWidth: '480px'
+              }
+            }"
+            @click="onReasoningEffortSelect"
+          >
+            <t-button
+              size="small"
+              variant="text"
+              class="reasoning-effort-selector"
+              title="动态设置当前模型的推理强度，仅影响后续消息"
+              aria-label="推理强度"
+            >
+              <span>推理强度·{{ currentReasoningEffortLabel }}</span>
+              <ChevronDownIcon class="model-chevron" />
+            </t-button>
+          </t-dropdown>
           <!-- Queued-send indicator: visible only while messages are
                waiting in the store's sequential send queue. -->
           <t-tooltip content="排队中的消息会按顺序在 AI 回答完成后发送" placement="top">
@@ -404,11 +499,11 @@
           <t-tooltip placement="top">
             <template #content>
               <div class="token-usage-tooltip">
-                <div>输入 Tokens: {{ tokenUsage.inputTokens }}</div>
-                <div>输出 Tokens: {{ tokenUsage.outputTokens }}</div>
-                <div>合计: {{ totalUsedTokens }}</div>
-                <div>上下文窗口: {{ effectiveContextWindow }}</div>
-                <div>已用占比: {{ contextUsedPercent }}%</div>
+                <div>会话累计输入 Tokens: {{ tokenUsage.inputTokens }}</div>
+                <div>会话累计输出 Tokens: {{ tokenUsage.outputTokens }}</div>
+                <div>最近一轮上下文 Tokens: {{ currentContextTokens ?? '未知' }}</div>
+                <div>上下文窗口: {{ effectiveContextWindow || '未知' }}</div>
+                <div>最近一轮占比: {{ hasContextPercentage ? `${contextUsedPercent}%` : '未知' }}</div>
               </div>
             </template>
             <span class="token-usage-donut">
@@ -416,7 +511,7 @@
                 class="donut-svg"
                 viewBox="0 0 32 32"
                 role="img"
-                :aria-label="`上下文已用 ${contextUsedPercent}%`"
+                :aria-label="hasContextPercentage ? `最近一轮上下文已用 ${contextUsedPercent}%` : '最近一轮上下文占比未知'"
               >
                 <circle
                   class="donut-track"
@@ -438,29 +533,31 @@
                   x="16" y="19"
                   text-anchor="middle"
                 >
-                  {{ contextUsedPercent }}%
+                  {{ hasContextPercentage ? `${contextUsedPercent}%` : '--' }}
                 </text>
               </svg>
               <span class="donut-numbers">
-                {{ formatTokens(totalUsedTokens) }}
+                {{ hasContextUsage ? formatTokens(currentContextTokens) : '未知' }}
                 <span class="donut-divider">/</span>
-                {{ formatTokens(effectiveContextWindow) }}
+                {{ hasContextWindow ? formatTokens(effectiveContextWindow) : '未知' }}
               </span>
             </span>
           </t-tooltip>
         </div>
         <div class="toolbar-right">
-          <!-- Stop button shown only while a stream is in flight.
-               Sends are NOT blocked - the user can keep typing and
-               hit send to enqueue the next message; it will be sent
-               automatically once the current stream finishes (see
-               store.messageQueue). -->
-          <t-tooltip v-if="streaming" content="停止生成" placement="top">
+          <!-- Stop button ALWAYS occupies its slot; while idle it is only
+                made invisible (visibility, not v-if) so the context
+                donut in .toolbar-center never shifts when a run starts
+                or ends (per UX feedback the readout must stay put).
+                Hidden elements receive no pointer events, so the
+                tooltip cannot fire and handleStop cannot be hit. -->
+          <t-tooltip content="停止生成" placement="top">
             <t-button
               size="small"
               theme="danger"
               shape="square"
               aria-label="停止生成"
+              :style="{ visibility: streaming ? 'visible' : 'hidden' }"
               @click="handleStop"
             >
               <template #icon><StopIcon /></template>
@@ -537,22 +634,29 @@
 </template>
 
 <script setup>
-import { ref, computed, inject, onMounted, onUnmounted, watch, h } from 'vue'
+import { ref, computed, inject, nextTick, onMounted, onUnmounted, watch, h } from 'vue'
 import { MessagePlugin, Tooltip as TTooltip } from 'tdesign-vue-next'
 import { CloseIcon, ImageIcon, CopyIcon, EditIcon, BookIcon, SendIcon, StopIcon, ClearIcon, ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon, DeleteIcon, RefreshIcon, ArrowUpIcon, ArrowDownIcon, CpuIcon } from 'tdesign-icons-vue-next'
 import { useAiAgentStore } from '@/store/modules/aiAgent'
 import { useUserStore } from '@/store/modules/user'
 import { useComponentsStore } from '@/store/modules/components'
 import { compressImage } from '@/utils/imageCompress'
+import { enableAiAgentVisualPanZoom } from './visualPanZoom'
+import AiAgentAnimatedAvatar from './AiAgentAnimatedAvatar.vue'
 // Default avatars shown in the chat bubbles. The user avatar comes
 // from the user store (falls back to the bundled default if the user
-// hasn't uploaded one). The assistant avatar reuses the same robot
-// SVG shown in the navbar AI-agent button so the chat bubbles are
-// visually consistent with the rest of the app.
+// hasn't uploaded one). The original static robot SVG stays unchanged
+// as the assistant fallback; the avatar slot renders the animated twin.
 import defaultUserAvatar from '@/assets/avatar/default_avatar.png'
 import aiRobotSvgRaw from '@/icons/svg/ai-robot.svg?raw'
 
 const AI_AVATAR_SVG = 'data:image/svg+xml;utf8,' + encodeURIComponent(aiRobotSvgRaw)
+const REASONING_EFFORT_OPTIONS = [
+  { value: '', label: '默认' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' }
+]
 
 const store = useAiAgentStore()
 const userStore = useUserStore()
@@ -562,12 +666,11 @@ const componentsStore = useComponentsStore()
 const userAvatar = computed(() => userStore.avatar || defaultUserAvatar)
 
 const fileInputRef = ref(null)
+const chatRootRef = ref(null)
 // Per-message character cap for the question input. TDesign textarea
 // renders the "current/max" counter at the bottom-right automatically
-// once `maxcharacter` is set. 8000 chars (~8K tokens for Chinese) takes
-// only ~6% of the default 128K context window, leaving plenty of room
-// for RAG excerpts (topK 8 x 2000 chars), history and the 4096-token
-// completion budget.
+// once `maxcharacter` is set. 8000 chars bounds each individual question;
+// the actual context capacity is configured per model with CONTEXT_WINDOW.
 const MAX_MESSAGE_CHARS = 8000
 const draft = ref('')
 // Controls the visibility of the "clear current session" t-dialog.
@@ -586,7 +689,6 @@ const draftBackup = ref('')
 const streaming = computed(() => store.streaming)
 const historyMutating = computed(() => store.historyMutating)
 const waitingForResponse = computed(() => store.waitingForResponse)
-const pendingToolCall = computed(() => store.pendingToolCall)
 
 // Elapsed-time display next to "思考中" while a request is in flight.
 // A 100ms interval ticks a reactive ref; the computed below formats it
@@ -646,14 +748,20 @@ watch(
   { immediate: true }
 )
 
+let _visualPanZoomCleanup = null
+
 onMounted(() => {
   if (store.waitingForResponse) _startThinkingTimer()
   _initActionbarSync()
+  const messagesHost = chatRootRef.value?.querySelector('.ai-agent-messages')
+  _visualPanZoomCleanup = enableAiAgentVisualPanZoom(messagesHost)
 })
 
 onUnmounted(() => {
   _stopThinkingTimer()
   _teardownActionbarSync()
+  _visualPanZoomCleanup?.()
+  _visualPanZoomCleanup = null
 })
 
 /*
@@ -764,29 +872,37 @@ const tokenUsage = computed(() => store.tokenUsage)
 // no longer consulted from the template.
 const hasTokenUsage = computed(() => store.messages.length > 0)
 
-// Total tokens consumed in this session = input + output. Used by
-// the donut readout in the toolbar.
-const totalUsedTokens = computed(
-  () => (tokenUsage.value.inputTokens || 0) + (tokenUsage.value.outputTokens || 0)
+// Tokens occupied by the latest provider response, including its actual
+// prompt history and generated output. It is never a session-wide sum.
+const currentContextTokens = computed(
+  () => tokenUsage.value.contextTokens
+)
+const hasContextUsage = computed(
+  () => Number.isFinite(tokenUsage.value.contextTokens)
+    && tokenUsage.value.contextTokens >= 0
 )
 
-// Effective context-window size: prefer the value reported by the
-// backend; fall back to 128k (a common default for GLM / Qwen /
-// Doubao-class models) so the donut never shows "0 / 0" before the
-// first response comes back. The backend value overwrites the
-// default as soon as it arrives.
-const DEFAULT_CONTEXT_WINDOW = 128 * 1024
-const effectiveContextWindow = computed(
-  () => tokenUsage.value.contextWindow > 0
-    ? tokenUsage.value.contextWindow
-    : DEFAULT_CONTEXT_WINDOW
+// The selected model's explicit metadata is authoritative. The latest
+// response is a fallback for legacy model-list responses; zero means unknown.
+const effectiveContextWindow = computed(() => {
+  const model = store.currentModel
+  return Number(
+    model?.context_window
+    || model?.customConfig?.context_window
+    || tokenUsage.value.contextWindow
+    || 0
+  )
+})
+const hasContextWindow = computed(() => effectiveContextWindow.value > 0)
+const hasContextPercentage = computed(
+  () => hasContextWindow.value && hasContextUsage.value
 )
 
-// Used percentage of the context window, clamped to [0, 100].
+// Latest-response context occupancy, clamped to [0, 100].
 const contextUsedPercent = computed(() => {
+  if (!hasContextPercentage.value) return 0
   const win = effectiveContextWindow.value
-  if (win <= 0) return 0
-  const pct = (totalUsedTokens.value / win) * 100
+  const pct = (currentContextTokens.value / win) * 100
   // Round to integer for display; clamp at 100 so the ring never
   // overflows visually even when the actual usage exceeds the
   // reported window.
@@ -798,14 +914,18 @@ const contextUsedPercent = computed(() => {
 // visible arc.
 const donutArc = computed(() => ((contextUsedPercent.value / 100) * 87.96).toFixed(2))
 /**
- * Format a token count for the status bar. Always uses the `k`
- * suffix (per UX spec) so the context-window readout stays compact
- * and consistent - e.g. 128k for a 128k-token window, 92.4k for
- * 92,400 tokens consumed. Values below 1000 are shown verbatim.
+ * Format a token count for the status bar. Uses the `k` / `M` suffixes
+ * (per UX spec) so the context-window readout stays compact and
+ * consistent - e.g. 128k for a 128k-token window, 1M for a
+ * million-token window, 92.4k for 92,400 tokens consumed. Values
+ * below 1000 are shown verbatim.
  */
 function formatTokens(n) {
   if (!n || n <= 0) return '0'
   if (n < 1000) return String(n)
+  if (n >= 1000000) {
+    return (n / 1000000).toFixed(1).replace(/\.0$/, '') + 'M'
+  }
   return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
 }
 // Vision support is per model: once the model list is loaded, the
@@ -821,8 +941,7 @@ const visionEnabled = computed(() => {
 
 // ===== Model selector =====
 function formatModelLabel(model) {
-  const sourceLabel = model.source === 'custom' ? '(自定义)' : '(内置)'
-  return `${model.display_name} ${sourceLabel}`
+  return model.source === 'custom' ? `${model.display_name} (自定义)` : model.display_name
 }
 
 function formatModelTooltip(model) {
@@ -845,6 +964,17 @@ const currentModelTooltip = computed(() => {
   if (!model) return '使用服务端默认模型'
   return formatModelTooltip(model)
 })
+
+// Resolve the model that produced each answer so historical messages do
+// not change their label when the user selects another model.
+function getMessageModelName(item) {
+  const raw = item?._raw || {}
+  const matched = store.allModels.find(model =>
+    (raw.modelId && model.id === raw.modelId) ||
+    (raw.model && (model.model === raw.model || model.display_name === raw.model))
+  )
+  return raw.modelName || matched?.display_name || raw.model || store.currentModel?.display_name || '默认模型'
+}
 
 // Dropdown items show the display name and source. Custom models owned
 // by the current browser user are returned first by the store getter.
@@ -886,6 +1016,27 @@ function onModelSelect(item) {
   // selection back to the default model.
   store.setSelectedModel(item?.value ?? item)
 }
+
+const currentReasoningEffort = computed(() => store.currentReasoningEffort)
+const currentReasoningEffortLabel = computed(() => {
+  return REASONING_EFFORT_OPTIONS.find(
+    option => option.value === currentReasoningEffort.value
+  )?.label || '默认'
+})
+const reasoningEffortOptions = computed(() => REASONING_EFFORT_OPTIONS.map(
+  option => ({
+    content: option.value === ''
+      ? '默认（跟随模型配置）'
+      : `${option.label}（${option.value}）`,
+    value: option.value,
+    active: option.value === currentReasoningEffort.value
+  })
+))
+
+function onReasoningEffortSelect(item) {
+  store.setReasoningEffort(item?.value ?? '')
+}
+
 const enableRag = computed({
   get: () => store.enableRag && ragAvailable.value,
   set: v => store.setEnableRag(v)
@@ -943,6 +1094,15 @@ const chatData = computed(() => {
   return [...items.slice(0, -1), waitingItem]
 })
 
+// Only the active assistant row changes expression. Historical answers
+// settle into the subtle idle animation instead of all talking at once.
+function getAssistantAvatarState(item, index) {
+  if (index !== chatData.value.length - 1) return 'idle'
+  if (waitingForResponse.value || item?._raw?.thinking) return 'thinking'
+  if (item?._raw?.streaming) return 'speaking'
+  return 'idle'
+}
+
 function formatDatetime(unixSeconds) {
   // Prefix the time with MM/DD (e.g. "11/06 14:32") for intraday
   // messages, and "YYYY-MM-DD HH:MM" for older ones. The month/day
@@ -975,27 +1135,51 @@ function onKeydown(_value, context) {
     })
     return
   }
-  // Up/down arrow history navigation (like shell history)
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+  // Preserve native selection, word-jump and IME behaviour.
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return
+  const textarea = e.target
+  if (!(textarea instanceof HTMLTextAreaElement)) return
+  const selStart = textarea.selectionStart ?? 0
+  const selEnd = textarea.selectionEnd ?? selStart
+  if (selStart !== selEnd) return
+  const textBeforeCursor = textarea.value.slice(0, selStart)
+  const textAfterCursor = textarea.value.slice(selEnd)
+
+  function moveCaret(position) {
+    nextTick(() => textarea.setSelectionRange(position, position))
+  }
+
   if (e.key === 'ArrowUp') {
+    // History is only entered from the first line. Put the caret at the
+    // start after every recall so repeated Up presses keep moving older,
+    // including when a recalled entry contains multiple lines.
+    if (textBeforeCursor.includes('\n')) return
+    if (historyIndex.value === -1 && inputHistory.value.length === 0) return
     e.preventDefault()
     if (historyIndex.value === -1) {
-      // Save current draft before entering history
       draftBackup.value = draft.value
     }
     if (historyIndex.value < inputHistory.value.length - 1) {
       historyIndex.value += 1
       draft.value = inputHistory.value[inputHistory.value.length - 1 - historyIndex.value]
     }
-  } else if (e.key === 'ArrowDown') {
+    moveCaret(0)
+  } else {
+    // Down moves towards newer entries only from the last line. Put the
+    // caret at the end after every recall so repeated Down presses keep
+    // moving newer and finally restore the draft saved on entry.
+    if (textAfterCursor.includes('\n') || historyIndex.value === -1) return
     e.preventDefault()
     if (historyIndex.value > 0) {
       historyIndex.value -= 1
       draft.value = inputHistory.value[inputHistory.value.length - 1 - historyIndex.value]
-    } else if (historyIndex.value === 0) {
-      // Restore the draft that was saved when entering history
+    } else {
       historyIndex.value = -1
       draft.value = draftBackup.value
+      draftBackup.value = ''
     }
+    moveCaret(draft.value.length)
   }
 }
 
@@ -1006,6 +1190,9 @@ function toggleRag() {
 
 /** Stop the currently streaming AI response. */
 function handleStop() {
+  // The button is visibility-hidden while idle, but guard anyway so a
+  // stray keyboard/programmatic trigger cannot cancel a non-run.
+  if (!store.streaming && !store.waitingForResponse) return
   store.cancelStreaming()
   MessagePlugin.info('已停止生成')
 }
@@ -1028,6 +1215,14 @@ async function onSend() {
   historyIndex.value = -1
   draftBackup.value = ''
   draft.value = ''
+  // Jump to the newest exchange as soon as the message is handed to
+  // the store. Direct sends only resolve their promise after the whole
+  // stream finishes, and queued sends (while a stream is in flight)
+  // never flip `store.streaming`, so the auto-scroll watch alone would
+  // cover neither path at send time.
+  nextTick(() => {
+    requestAnimationFrame(() => scrollToBottom('auto'))
+  })
   try {
     await store.sendMessage(text)
   } catch (err) {
@@ -1154,6 +1349,7 @@ async function onConfirmClear() {
     if (store.tokenUsage) {
       store.tokenUsage.inputTokens = 0
       store.tokenUsage.outputTokens = 0
+      store.tokenUsage.contextTokens = null
       store.tokenUsage.contextWindow = 0
     }
     // The chat list keeps a cached scroll position keyed off the
@@ -1213,6 +1409,53 @@ function getMessageDurationText(item) {
   return `${m}m ${s}s`
 }
 
+const SENSITIVE_TOOL_KEY_RE = /password|passcode|token|secret|api[_-]?key|credential|authorization/i
+
+function sanitizeToolValue(value) {
+  if (Array.isArray(value)) return value.map(sanitizeToolValue)
+  if (!value || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+    key,
+    SENSITIVE_TOOL_KEY_RE.test(key) ? '******' : sanitizeToolValue(item)
+  ]))
+}
+
+function formatToolPayload(value) {
+  if (value === undefined || value === null) return '（无）'
+  let decoded = value
+  for (let i = 0; i < 2 && typeof decoded === 'string'; i++) {
+    try {
+      decoded = JSON.parse(decoded)
+    } catch {
+      break
+    }
+  }
+  decoded = sanitizeToolValue(decoded)
+  if (typeof decoded === 'string') return decoded || '（空字符串）'
+  return JSON.stringify(decoded, null, 2)
+}
+
+function toolStatusTheme(status) {
+  if (status === 'success') return 'success'
+  if (status === 'error') return 'danger'
+  if (status === 'running') return 'primary'
+  return 'default'
+}
+
+function toolStatusText(status) {
+  return {
+    running: '执行中',
+    success: '成功',
+    error: '失败'
+  }[status] || '未知'
+}
+
+function formatToolDuration(call) {
+  if (!call.startedAt) return ''
+  const end = call.endedAt || Date.now()
+  return `${((end - call.startedAt) / 1000).toFixed(1)}s`
+}
+
 const chatListRef = ref(null)
 
 /**
@@ -1264,11 +1507,15 @@ function _findScrollableChatEl() {
   return uniq.find(el => el.scrollHeight > el.clientHeight) || uniq[0] || null
 }
 
-function scrollToBottom() {
+function scrollToBottom(behavior = 'smooth') {
+  // Normalize the argument so the template binding `@click="scrollToBottom"`
+  // (which passes a MouseEvent) and any unexpected value fall back to the
+  // historical smooth behaviour instead of an invalid ScrollOptions enum.
+  if (behavior !== 'auto' && behavior !== 'smooth') behavior = 'smooth'
   const inst = chatListRef.value
   if (inst && typeof inst.scrollToBottom === 'function') {
     try {
-      inst.scrollToBottom({ behavior: 'smooth' })
+      inst.scrollToBottom({ behavior })
       return
     } catch {
       // fall through to DOM path
@@ -1277,11 +1524,33 @@ function scrollToBottom() {
   const el = _findScrollableChatEl()
   if (!el) return
   if (typeof el.scrollTo === 'function') {
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    el.scrollTo({ top: el.scrollHeight, behavior })
   } else {
     el.scrollTop = el.scrollHeight
   }
 }
+
+/*
+ * Jump to the newest exchange whenever a new run starts. TDesign Chat
+ * disables its built-in follow-scroll once the user scrolls up through
+ * history, so a freshly sent question (plus its streaming answer) can
+ * land outside the viewport. Watch `store.streaming`, which flips to
+ * true right after the user prompt and the assistant placeholder are
+ * appended - covering direct sends, queue flushes and edit/retry
+ * regenerations alike. An instant ('auto') jump is used on purpose:
+ * landing exactly at the bottom re-arms TDesign's follow-scroll (it
+ * only resumes within 50px of the bottom), so the streaming answer
+ * keeps tracking the bottom edge afterwards.
+ */
+watch(
+  () => store.streaming,
+  (streaming) => {
+    if (!streaming) return
+    nextTick(() => {
+      requestAnimationFrame(() => scrollToBottom('auto'))
+    })
+  }
+)
 
 function scrollToTop() {
   const el = _findScrollableChatEl()
@@ -1410,6 +1679,8 @@ async function onCopyMessage(item) {
     "Noto Sans CJK SC", sans-serif;
   --font-size-sm: 14px;
   --line-height-normal: 1.5;
+  --font-family-mono: "Consolas", "Liberation Mono", "Courier New", monospace;
+  --td-chat-item-think-gap-p: 2px 0;
   /* Match the global TDesign text color. Hard-coding `red` here was a
      debugging leftover that turned every chat bubble bright red. */
   --base-font-color: var(--td-text-color-primary, rgba(0, 0, 0, 0.9));
@@ -1509,19 +1780,42 @@ async function onCopyMessage(item) {
   margin: 8px 0 4px !important;
 }
 
+/* Code blocks and ASCII diagrams require fixed-width glyphs and preserved
+   whitespace; otherwise their columns cannot line up. */
 .t-chat__text .cherry pre,
 .t-chat__text__markdown .cherry pre {
   margin: 6px 0 !important;
+  font-family: var(--font-family-mono) !important;
+  white-space: pre;
 }
 
-/* Reasoning panel font - keep one step smaller than the answer. */
-.t-chat__think__inner,
-.t-chat__reasoning__text,
-.t-chat__think__header__content {
+.t-chat__text .cherry pre code,
+.t-chat__text__markdown .cherry pre code {
+  font-family: var(--font-family-mono) !important;
+  white-space: pre;
+}
+
+/* Reasoning text and stage progress share the same compact typography.
+   The gap variable reaches paragraphs inside Shadow DOM; exported parts
+   cover both the reasoning container and its header. */
+.t-chat__item__think__inner,
+.t-chat__item__reasoning__text,
+.t-chat__item__think__header__content,
+t-chat-item::part(t-chat__item__think__inner),
+t-chat-item::part(t-chat__item__reasoning__text),
+t-chat-item::part(t-chat__item__think__header__content) {
   font-family: "SimHei", "Heiti SC", "Microsoft YaHei",
     "PingFang SC", "Hiragino Sans GB", sans-serif !important;
-  font-size: 13px !important;
-  line-height: 1.5 !important;
+  font-size: 12px !important;
+  line-height: 1.4 !important;
+}
+
+/* Keep the reasoning panel header ("思考中") at the same font size as
+   the markdown placeholder text ("正在思考...") so both labels read
+   at a consistent visual size. */
+.t-chat__item__think__header__content,
+t-chat-item::part(t-chat__item__think__header__content) {
+  font-size: 14px !important;
 }
 
 /* ===== Typewriter cursor effect =====
@@ -1925,15 +2219,158 @@ async function onCopyMessage(item) {
   height: 100%;
 }
 
-.empty-icon {
-  font-size: 48px;
-  color: var(--td-text-color-placeholder);
+.ai-agent-user-avatar {
+  display: block;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
 }
 
-.ai-agent-tool-call {
-  padding: 8px 16px;
-  text-align: center;
-  border-top: 1px dashed var(--td-component-border);
+/* MCP tool execution trace attached to each assistant answer. */
+.mcp-tool-trace {
+  width: 100%;
+  max-width: 640px;
+  margin: 4px 0 8px;
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
+  text-align: left;
+}
+
+.mcp-tool-trace > summary,
+.mcp-tool-item > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.mcp-tool-trace > summary::-webkit-details-marker,
+.mcp-tool-item > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mcp-tool-trace > summary::before,
+.mcp-tool-item > summary::before {
+  content: '▸';
+  color: var(--td-text-color-placeholder);
+  transition: transform 0.15s;
+}
+
+.mcp-tool-trace[open] > summary::before,
+.mcp-tool-item[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.mcp-tool-trace-summary {
+  width: max-content;
+  padding: 2px 0;
+}
+
+.mcp-tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.mcp-tool-item {
+  overflow: hidden;
+  border: 1px solid var(--td-component-border);
+  border-radius: 8px;
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.mcp-tool-summary {
+  min-width: 0;
+  padding: 7px 9px;
+}
+
+.mcp-tool-status-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--td-text-color-placeholder);
+}
+
+.mcp-tool-status-dot.is-running {
+  background: var(--td-brand-color);
+  animation: mcp-tool-pulse 1.2s infinite;
+}
+
+.mcp-tool-status-dot.is-success {
+  background: var(--td-success-color);
+}
+
+.mcp-tool-status-dot.is-error {
+  background: var(--td-error-color);
+}
+
+.mcp-tool-name {
+  min-width: 0;
+  color: var(--td-text-color-primary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  text-align: left;
+}
+
+.mcp-tool-duration {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--td-text-color-placeholder);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mcp-tool-details {
+  padding: 0 9px 9px 29px;
+}
+
+.mcp-tool-call-id {
+  margin-bottom: 6px;
+  color: var(--td-text-color-placeholder);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.mcp-tool-section-title {
+  margin: 6px 0 3px;
+  color: var(--td-text-color-secondary);
+  font-weight: 600;
+}
+
+.mcp-tool-payload {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--td-component-border);
+  border-radius: 6px;
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: left;
+}
+
+.mcp-tool-error {
+  color: var(--td-error-color);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@keyframes mcp-tool-pulse {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 /*
@@ -2219,9 +2656,20 @@ async function onCopyMessage(item) {
   font-size: 12px;
 }
 
-.model-selector .model-chevron {
+.model-selector .model-chevron,
+.reasoning-effort-selector .model-chevron {
   margin-left: 2px;
   font-size: 12px;
+}
+
+.reasoning-effort-dropdown {
+  flex-shrink: 0;
+}
+
+.reasoning-effort-selector {
+  padding: 0 4px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 /* The dropdown popup is teleported to <body>, so its rules must be
@@ -2254,9 +2702,30 @@ async function onCopyMessage(item) {
   white-space: nowrap;
 }
 
+/* Same wide-popup treatment for the reasoning-effort dropdown so
+   option labels like "默认（跟随模型配置）" are never clipped by
+   TDesign's default 100px maxColumnWidth. */
+:global(.reasoning-effort-dropdown-popup .t-dropdown__menu) {
+  width: max-content;
+  max-width: 480px;
+}
+
+:global(.reasoning-effort-dropdown-popup .t-dropdown__item) {
+  white-space: nowrap;
+}
+
+:global(.reasoning-effort-dropdown-popup .t-dropdown__item-text) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .toolbar-right {
   display: flex;
   align-items: center;
+  gap: 8px;
   flex-shrink: 0;
 }
 
