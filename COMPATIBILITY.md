@@ -39,8 +39,8 @@
 | 中科酷原-汉原1-Pulse 中性原子驱动 | 中科酷原 | DriverHanyuan1Pulse | 0.0.1 | 中性原子 | 100 | cmss | √ | 中科酷原-汉原1-Pulse 中性原子驱动 |
 | 北京量子院-夸父-Baihua 超导驱动 | 北京量子院 | DriverQuafuBaihua | 0.0.1 | 超导 | 156 | cmss | √ | 北京量子院-夸父-Baihua 超导驱动 |
 | 北京量子院-夸父-Dongling 超导驱动 | 北京量子院 | DriverQuafuDongling | 0.0.1 | 超导 | 84 | cmss | √ | 北京量子院-夸父-Dongling 超导驱动 |
-| 北京量子院-夸父-Hongluo 超导驱动 | 北京量子院 | DriverQuafuHongluo | 0.0.1 | 超导 | 84 | cmss | √ | 北京量子院-夸父-Hongluo 超导驱动 |
 | 北京量子院-夸父-Haituo 超导驱动 | 北京量子院 | DriverQuafuHaituo | 0.0.1 | 超导 | 84 | cmss | √ | 北京量子院-夸父-Haituo 超导驱动 |
+| 北京量子院-夸父-Hongluo 超导驱动 | 北京量子院 | DriverQuafuHongluo | 0.0.1 | 超导 | 84 | cmss | √ | 北京量子院-夸父-Hongluo 超导驱动 |
 | 北京量子院-夸父-Ling 超导驱动 | 北京量子院 | DriverQuafuLing | 0.0.1 | 超导 | 112 | cmss | √ | 北京量子院-夸父-Ling 超导驱动 |
 | 北京量子院-夸父-Shenglian 超导驱动 | 北京量子院 | DriverQuafuShenglian | 0.0.1 | 超导 | 84 | cmss | √ | 北京量子院-夸父-Shenglian 超导驱动 |
 | 启科量子 AbaQu100 离子阱驱动 | 启科量子 | DriverQudoorAbaQu100 | 0.0.1 | 离子阱 | 20 | cmss | √ | 启科量子 AbaQu100 离子阱驱动 |
@@ -56,7 +56,7 @@
 | 逻辑比特 QZ01-repetition_code 超导驱动 | 逻辑比特 | DriverLqQZ01RepetitionCode | 0.0.1 | 超导 | 17 | cmss | √ | 逻辑比特 QZ01-repetition_code 超导驱动 |
 | 逻辑比特 QZ01-surface_code 超导驱动 | 逻辑比特 | DriverLqQZ01SurfaceCode | 0.0.1 | 超导 | 17 | cmss | √ | 逻辑比特 QZ01-surface_code 超导驱动 |
 | 逻辑比特 QZ02 超导驱动 | 逻辑比特 | DriverLqQZ02 | 0.0.1 | 超导 | 20 | cmss | × | 逻辑比特 QZ02 超导驱动 |
-| 逻辑比特 QZ03 超导驱动 | 逻辑比特 | DriverLqQZ03 | 0.0.1 | 超导 | 34 | cmss | √ | 逻辑比特 QZ03 超导驱动 |
+| 逻辑比特 QZ03 超导驱动 | 逻辑比特 | DriverLqQZ03 | 0.0.1 | 超导 | 35 | cmss | √ | 逻辑比特 QZ03 超导驱动 |
 | 量旋科技 SQC-25 云平台超导驱动 | 量旋科技 | DriverSpinqSqc25 | 0.0.1 | 超导 | 25 | cmss | √ | 量旋科技 SQC-25 云平台超导驱动 |
 | 量旋科技 三角座 核磁量子计算机驱动 | 量旋科技 | DriverSpinQTriangulum | 0.0.1 | 核磁共振 | 3 | cmss | √ | 量旋科技 三角座 核磁量子计算机驱动 |
 | 量旋科技 双子座 核磁驱动 | 量旋科技 | DriverSpinQGemini | 0.0.1 | 核磁共振 | 2 | cmss | √ | 量旋科技 双子座 核磁驱动 |

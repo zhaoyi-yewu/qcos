@@ -47,6 +47,7 @@ class DriverDummy(DriverGateBase):
             Constant.TWO_QUBIT_GATE_CZ,
         ]
         self.supported_transpilers = [
+            Constant.TRANSPILER_DUMMY,
             Constant.TRANSPILER_CMSS,
             Constant.TRANSPILER_HIGH_PERFORMANCE_CMSS,
         ]

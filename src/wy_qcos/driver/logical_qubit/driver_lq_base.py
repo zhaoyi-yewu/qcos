@@ -391,6 +391,7 @@ class DriverLogicalQubitBase(DriverGateBase):
             single_fidelity = qubit.get("xeb_fidelity", 0.0)
             t1_time = qubit.get("t1", 0.0)
             t2_time = qubit.get("t2", 0.0)
+            t2_star_time = qubit.get("t2_star", 0.0)
             readout_fidelity_0 = qubit.get("measure_f0", 0.0)
             readout_fidelity_1 = qubit.get("measure_f1", 0.0)
             qubit_data = {
@@ -398,6 +399,7 @@ class DriverLogicalQubitBase(DriverGateBase):
                 "xeb_fidelity": single_fidelity,
                 "t1": t1_time,
                 "t2": t2_time,
+                "t2_star": t2_star_time,
                 "readout_fidelity_0": readout_fidelity_0,
                 "readout_fidelity_1": readout_fidelity_1,
             }
@@ -418,7 +420,6 @@ class DriverLogicalQubitBase(DriverGateBase):
             device_running_info["details"]["calibration"][
                 "last_updated_at"
             ] = result
-
         api_key = self.token
         headers = {
             "X-API-Key": api_key,

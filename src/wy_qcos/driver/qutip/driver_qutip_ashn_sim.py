@@ -86,7 +86,11 @@ class DriverQutipAshnSim(DriverQutipSim):
             Constant.TWO_QUBIT_GATE_RXX,
             Constant.TWO_QUBIT_GATE_RZZ,
         ]
-        self.supported_transpilers = [Constant.TRANSPILER_CMSS]
+        self.supported_transpilers = [
+            Constant.TRANSPILER_DUMMY,
+            Constant.TRANSPILER_CMSS,
+            Constant.TRANSPILER_HIGH_PERFORMANCE_CMSS,
+        ]
         self.enable_circuit_aggregation = True
         self.max_qubits = 10
         self.driver_options_schema.update({

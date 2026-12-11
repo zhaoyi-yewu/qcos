@@ -500,6 +500,7 @@ class DriverLqMQ02Pulse(DriverPulseBase):
             single_fidelity = qubit.get("xeb_fidelity", 0.0)
             t1_time = qubit.get("t1", 0.0)
             t2_time = qubit.get("t2", 0.0)
+            t2_star_time = qubit.get("t2_star", 0.0)
             readout_fidelity_0 = qubit.get("measure_f0", 0.0)
             readout_fidelity_1 = qubit.get("measure_f1", 0.0)
             qubit_data = {
@@ -507,6 +508,7 @@ class DriverLqMQ02Pulse(DriverPulseBase):
                 "xeb_fidelity": single_fidelity,
                 "t1": t1_time,
                 "t2": t2_time,
+                "t2_star": t2_star_time,
                 "readout_fidelity_0": readout_fidelity_0,
                 "readout_fidelity_1": readout_fidelity_1,
             }
@@ -516,11 +518,15 @@ class DriverLqMQ02Pulse(DriverPulseBase):
         device_running_info["details"]["calibration"] = {}
         qpu_update_time = cfg["properties"].get("last_update", None)
         if qpu_update_time:
-            dt_obj = datetime.strptime(qpu_update_time, "%Y-%m-%d %H:%M:%S")
-            target_str = dt_obj.strftime("%Y-%m-%d %H:%M:%S.%f")
-            target_str = datetime.strptime(target_str, "%Y-%m-%d %H:%M:%S.%f")
-            result = Library.to_iso(target_str.timestamp())
-            result = result + ".000000"
+            # Support both the legacy "YYYY-MM-DD HH:MM:SS" local time
+            # and ISO 8601 with timezone, e.g.
+            # "2026-11-30T07:19:18.106797+00:00".
+            dt_obj = datetime.fromisoformat(
+                qpu_update_time.replace("Z", "+00:00")
+            )
+            result = Library.to_iso(dt_obj.timestamp())
+            if "." not in result:
+                result = result + ".000000"
             device_running_info["details"]["calibration"][
                 "last_updated_at"
             ] = result
