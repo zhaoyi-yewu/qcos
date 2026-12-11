@@ -25,7 +25,10 @@ The four routes map to ``plans/terminal.md`` §4.4:
 * ``DELETE /v1/terminal/files``          — delete a file or empty dir
 
 All endpoints require a QCOS JWT in the ``Authorization: Bearer ...``
-header. Operations are scoped to the caller's own sandbox directory.
+header when ``AUTH_MODE`` is ``jwt``. With ``AUTH_MODE = "no"`` the
+caller is treated as the anonymous user, matching the terminal
+WebSocket route. Operations are scoped to the caller's own sandbox
+directory.
 """
 
 from __future__ import annotations
@@ -46,11 +49,13 @@ from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from wy_qcos.api.posiq.routes_jsonrpc.dependencies.authentication import (
+    build_anonymous_user,
     get_current_user_from_token,
     get_user_manager,
 )
 from wy_qcos.api.schemas import user as user_schemas
 from wy_qcos.common.config import Config
+from wy_qcos.common.constant import Constant
 from wy_qcos.terminal import (
     FileNotFoundErrorInSandbox,
     FileService,
@@ -87,7 +92,19 @@ def get_current_terminal_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     user_manager: UserManager = Depends(get_user_manager),
 ) -> user_schemas.User:
-    """Resolve the caller from the ``Authorization: Bearer`` header."""
+    """Resolve the caller from the ``Authorization: Bearer`` header.
+
+    Follows the global ``Config.DEFAULT.AUTH_MODE``:
+
+    - ``no``: no JWT required. Returns the anonymous user immediately,
+      mirroring both the JSON-RPC ``auth`` dependency and the terminal
+      WebSocket route. The WebUI stores the literal placeholder token
+      ``no-auth`` in this mode, which is not a JWT and must not be
+      validated as one.
+    - other modes: validate the bearer token as a JWT and load the user.
+    """
+    if Config.DEFAULT.AUTH_MODE == Constant.AUTH_MODE_NO:
+        return build_anonymous_user()
     if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
