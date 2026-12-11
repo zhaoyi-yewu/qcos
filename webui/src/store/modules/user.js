@@ -27,7 +27,12 @@ export const useUserStore = defineStore('user', {
     userId: '',
     avatar: '',
     roles: [],
-    authMode: ''
+    authMode: '',
+    // true once the profile (roles/userId) has been fetched via getInfo()
+    // or restored from a session that already carries roles; the route guard
+    // relies on this instead of `name` because login() also sets `name`,
+    // which used to skip getInfo() and leave roles empty forever
+    infoLoaded: false
   }),
   getters: {
     // true when the user has the `admin` role; used by sidebar to filter
@@ -62,6 +67,7 @@ export const useUserStore = defineStore('user', {
         this.token = 'no-auth'
         this.name = 'anonymous'
         this.roles = ['admin']
+        this.infoLoaded = true
         saveSession(cfg.activeEndpointName, {
           token: 'no-auth',
           name: 'anonymous',
@@ -111,6 +117,9 @@ export const useUserStore = defineStore('user', {
         this.roles = sess.roles || []
         this.authMode = sess.authMode || ''
         this.avatar = sess.avatar || ''
+        // a session that already carries roles has a fetched profile; skip
+        // the /v1/auth/me round-trip on the first navigation after reload
+        this.infoLoaded = Array.isArray(this.roles) && this.roles.length > 0
         return true
       }
       this._clearAuthState({ keepSessions: true })
@@ -119,6 +128,7 @@ export const useUserStore = defineStore('user', {
 
     // get user info
     getInfo() {
+      const cfg = useConfigStore()
       return new Promise((resolve, reject) => {
         getInfo()
           .then(response => {
@@ -134,6 +144,14 @@ export const useUserStore = defineStore('user', {
             this.roles = result.roles || []
             // persist user id so non-admin users can clear only their own logs
             this.userId = result.id || ''
+            // mark the profile as fetched so the route guard stops calling
+            // /v1/auth/me on every navigation, and persist roles so a page
+            // refresh restores the admin menu without a new round-trip
+            this.infoLoaded = true
+            saveSession(cfg.activeEndpointName, {
+              roles: this.roles,
+              userId: this.userId
+            })
             resolve(result)
           })
           .catch(error => {
@@ -174,6 +192,7 @@ export const useUserStore = defineStore('user', {
       this.avatar = ''
       this.roles = []
       this.authMode = ''
+      this.infoLoaded = false
       // 3. clear potentially sensitive localStorage entries (last picked
       // file paths, cached form state, etc.); failures are ignored since
       // storage may be disabled in private browsing
