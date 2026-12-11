@@ -180,9 +180,9 @@ def test_console_third_party_debug_filter():
         info_record = make_record(name, logging.INFO)
         assert not console_filter.filter(debug_record)
         assert console_filter.filter(info_record)
-    httpx_info_record = make_record("httpx", logging.INFO)
-    assert not console_filter.filter(httpx_info_record)
-    assert console_filter.filter(make_record("httpx", logging.WARNING))
+    for name in ("httpx", "httpx2"):
+        assert not console_filter.filter(make_record(name, logging.INFO))
+        assert console_filter.filter(make_record(name, logging.WARNING))
     assert console_filter.filter(make_record("wy_qcos.api", logging.DEBUG))
 
 
@@ -198,7 +198,7 @@ def test_suppress_prefect_third_party_debug(monkeypatch):
     monkeypatch.setattr(
         root_logger, "handlers", [prefect_handler, other_handler]
     )
-    for name in ("websockets.client", "httpcore.http11", "httpx"):
+    for name in ("websockets.client", "httpcore.http11", "httpx", "httpx2"):
         named_logger = logging.getLogger(name)
         monkeypatch.setattr(named_logger, "level", logging.DEBUG)
 
@@ -207,7 +207,8 @@ def test_suppress_prefect_third_party_debug(monkeypatch):
 
     assert logging.getLogger("websockets.client").level == logging.INFO
     assert logging.getLogger("httpcore.http11").level == logging.INFO
-    assert logging.getLogger("httpx").level == logging.WARNING
+    for name in ("httpx", "httpx2"):
+        assert logging.getLogger(name).level == logging.WARNING
     matching_filters = [
         handler_filter
         for handler_filter in prefect_handler.filters

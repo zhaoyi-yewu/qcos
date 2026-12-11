@@ -1185,8 +1185,9 @@ def job_flow(job_info):
     debug = global_configs.get("DEBUG", False)
     if "debug" in device_configs:
         debug = device_configs["debug"]
-    # Default per-device log layout: /var/log/qcos/devices/<name>/<name>.log
-    device_log_file = f"/var/log/qcos/devices/{backend}/{backend}.log"
+    # Default per-device log layout:
+    # /var/log/qcos/devices/<name>/dev-<name>.log
+    device_log_file = f"/var/log/qcos/devices/{backend}/dev-{backend}.log"
     if "device_log_file" in device_configs:
         device_log_file = device_configs["device_log_file"]
 

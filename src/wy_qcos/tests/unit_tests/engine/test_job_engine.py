@@ -1660,6 +1660,9 @@ class TestJobEngine:
         }
         self.job_info["device"] = {"configs": {}}
         job_results_list = raw_job_flow_func(self.job_info)
+        assert mock_init_logger.call_args.kwargs["log_file_path"] == (
+            "/var/log/qcos/devices/dummy/dev-dummy.log"
+        )
         assert len(job_results_list) == len(
             self.job_info["data"]["source_code"]
         )
