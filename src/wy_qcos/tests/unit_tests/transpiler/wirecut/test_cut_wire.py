@@ -29,6 +29,7 @@ from wy_qcos.transpiler.common.wirecut.cut_wire import (
     simple_subcircuit_dict,
     reconstruct_probability_distribution_wire_cut,
 )
+from wy_qcos.transpiler.common.wirecut.mip_model import MIPModel
 from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit
 from wy_qcos.common.cmss.gate_operation import H, CX
 
@@ -63,7 +64,7 @@ class TestCutWire(unittest.TestCase):
         "wy_qcos.transpiler.common.wirecut.cut_wire.open",
         side_effect=lambda *args, **kwargs: MagicMock(),
     )
-    @patch("wy_qcos.transpiler.common.wirecut.mip_model.MIPModel")
+    @patch("wy_qcos.transpiler.common.wirecut.cut_wire.MIPModel")
     def test_cutwire_init_success(self, mock_mip_model, mock_open):
         """Test CutWire successfully initialized."""
         mock_mip_instance = MagicMock()
@@ -89,11 +90,10 @@ class TestCutWire(unittest.TestCase):
             with patch(
                 "wy_qcos.transpiler.common.wirecut.cut_wire.Cut"
             ) as mock_cut:
-                qc = QuantumCircuit(4)
+                qc = QuantumCircuit(3)
                 qc.append(H([0]))
                 qc.append(CX([0, 1]))
                 qc.append(CX([1, 2]))
-                qc.append(CX([2, 3]))
                 mock_cut_instance = MagicMock()
                 mock_cut_instance.cut_circuit.return_value = (
                     [qc, qc],
@@ -125,7 +125,7 @@ class TestCutWire(unittest.TestCase):
         "wy_qcos.transpiler.common.wirecut.cut_wire.open",
         side_effect=lambda *args, **kwargs: MagicMock(),
     )
-    @patch("wy_qcos.transpiler.common.wirecut.mip_model.MIPModel")
+    @patch("wy_qcos.transpiler.common.wirecut.cut_wire.MIPModel")
     def test_cutwire_init_failure(self, mock_mip_model, mock_open):
         """Test CutWire initialization failed."""
         mock_mip_instance = MagicMock()
@@ -140,7 +140,7 @@ class TestCutWire(unittest.TestCase):
                 [[0, 1], [1, 2]],
             )
             mock_dag.return_value = mock_dag_instance
-            with self.assertRaises(IndexError):
+            with self.assertRaisesRegex(ValueError, "cannot be cut"):
                 CutWire(
                     max_subcircuit_width=self.max_subcircuit_width,
                     qasm=self.qasm,
@@ -149,6 +149,41 @@ class TestCutWire(unittest.TestCase):
                     is_complete_reconstruction=False,
                     max_cuts=self.max_cuts,
                 )
+
+    def test_mip_solution_matches_constructed_widths(self):
+        """MIP widths should match the constructed subcircuit widths."""
+        qasm = """OPENQASM 2.0;
+include "qelib1.inc";
+qreg q[4];
+creg c[4];
+h q[0];
+cx q[0],q[1];
+cx q[1],q[2];
+cx q[2],q[3];
+measure q -> c;"""
+
+        cut_wire = CutWire(
+            max_subcircuit_width=3,
+            qasm=qasm,
+            is_complete_reconstruction=False,
+            max_cuts=3,
+        )
+
+        assert isinstance(cut_wire.mip_model, MIPModel)
+        actual_widths = [
+            circuit.num_qubits for circuit in cut_wire.subcircuits
+        ]
+        model_widths = [
+            round(counter["d"].value())
+            for counter in cut_wire.mip_model.subcircuit_counter
+        ]
+        assert actual_widths == model_widths
+        assert all(width <= 3 for width in actual_widths)
+        segment_count = sum(
+            len(path)
+            for path in cut_wire.prepare_data.qubit_allocation_map.values()
+        )
+        assert segment_count == 4 + cut_wire.num_cuts
 
     def test_simple_subcircuit_dict(self):
         """Test the simple_subcircuit_dict method."""
