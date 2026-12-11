@@ -617,3 +617,86 @@ class TestGenerateDdSequenceEdges:
         ops = generate_dd_sequence(2.0, "XY8", gate_times, 0)
         gate_names = [op.name for op in ops if op.name in ("x", "y")]
         assert gate_names == XY8_PULSES
+
+
+class TestDdDelayQuantization:
+    """Cover the hardware delay-grid quantisation behaviour.
+
+    quafu rejects sub-grid free-evolution delays with
+    ``delay duration has reached the hardeare limit``. Every emitted
+    delay must be at least one grid unit, and windows too small to fit
+    grid-sized delays must be skipped (empty sequence).
+    """
+
+    def test_sub_grid_window_is_skipped(self):
+        # A 0.06us CPMG window yields 5/10/5ns delays pre-quantisation;
+        # with a 20ns grid these are sub-grid and the window must be
+        # skipped entirely (no hardware-rejectable delays emitted).
+        gate_times = {"x": 0.02, "y": 0.02, "delay_grid": 0.02}
+        ops = generate_dd_sequence(0.06, "CPMG", gate_times, 0)
+        assert ops == []
+
+    def test_large_window_emits_grid_aligned_delays(self):
+        # A 0.5us CPMG window comfortably holds the pulses plus grid-sized
+        # delays; every emitted delay must be a multiple of the grid.
+        gate_times = {"x": 0.02, "y": 0.02, "delay_grid": 0.02}
+        ops = generate_dd_sequence(0.5, "CPMG", gate_times, 0)
+        delays = [op.duration for op in ops if op.name == "delay"]
+        assert delays, "expected DD delays on a 0.5us window"
+        assert all(d >= 0.02 - 1e-12 for d in delays)
+        assert all(abs(d / 0.02 - round(d / 0.02)) < 1e-9 for d in delays)
+
+    def test_default_grid_quantises_fractional_delays(self):
+        # Without an explicit delay_grid, the module default applies.
+        # A delay that would be 0.004999...us rounds to the default grid.
+        from wy_qcos.qem.dd_mitigation import (
+            MIN_DELAY_DURATION,
+        )
+
+        gate_times = {"x": 0.02, "y": 0.02}
+        ops = generate_dd_sequence(0.06, "CPMG", gate_times, 0)
+        delays = [op.duration for op in ops if op.name == "delay"]
+        if delays:
+            assert all(d >= MIN_DELAY_DURATION - 1e-12 for d in delays)
+
+    def test_insert_dd_skips_small_windows_no_failure(self):
+        # qft_N002-like circuit: idle windows of 20/60ns are too small
+        # for a 20ns-grid CPMG sequence. insert_dd_into_circuit must skip
+        # (dd_applied False) rather than emit rejectable delays.
+        qc = QuantumCircuit(2)
+        qc.append(
+            GateOperation(
+                "ry",
+                targets=[1],
+                operation_type=OperationType.SINGLE_QUBIT_OPERATION.value,
+            )
+        )
+        qc.append(
+            GateOperation(
+                "rx",
+                targets=[1],
+                operation_type=OperationType.SINGLE_QUBIT_OPERATION.value,
+            )
+        )
+        qc.append(
+            GateOperation(
+                "rz",
+                targets=[1],
+                operation_type=OperationType.SINGLE_QUBIT_OPERATION.value,
+            )
+        )
+        qc.append(
+            GateOperation(
+                "cx",
+                targets=[1, 0],
+                operation_type=OperationType.DOUBLE_QUBIT_OPERATION.value,
+            )
+        )
+        gate_times = {
+            "x": 0.02,
+            "y": 0.02,
+            "cx": 0.2,
+            "delay_grid": 0.02,
+        }
+        _, meta = insert_dd_into_circuit(qc, "CPMG", gate_times)
+        assert meta["dd_applied"] is False
