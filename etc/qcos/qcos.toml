@@ -87,9 +87,9 @@ ACCESS_CONTROL_MODEL_FILE = "/etc/qcos/roles/casbin_model.conf"
 # access control policy file
 ACCESS_CONTROL_POLICY_FILE = "/etc/qcos/roles/policy.conf"
 # default admin user password (hashed with PASSWORD_SALT)
-DEFAULT_ADMIN_PASSWORD = "P*ssword1"
+DEFAULT_ADMIN_PASSWORD = ${DEFAULT_ADMIN_PASSWORD}
 # jwt secret key for authentication
-JWT_AUTH_SECRET_KEY = "47pW_6k8A4iU1Z8-r8G2j4_xN9M5V3L7Q9p2X1Y4Z0A"
+JWT_AUTH_SECRET_KEY = ${JWT_AUTH_SECRET_KEY}
 # jwt auth algorithm
 JWT_AUTH_ALGORITHM = "HS256"
 # jwt access token expire minutes
@@ -99,7 +99,7 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 [VIRT]
 # salt for password/encryption
-PASSWORD_SALT = "123456"
+PASSWORD_SALT = ${PASSWORD_SALT}
 
 [DATABASE]
 # QCOS database connection URL (sqlite or postgresql)
@@ -206,6 +206,32 @@ ALERTMANAGER_BASE_URL = "http://127.0.0.1:9093"
 # Set to "" to disable both the proxy endpoint and periodic log audit.
 VICTORIALOGS_BASE_URL = "http://127.0.0.1:9428"
 
+[ALERTS]
+# Built-in default alert rules YAML. Imported into the QCOS database at
+# startup ONLY when the database contains no alert rules at all; it can
+# also be imported manually (idempotent). Imported default rules are
+# read-only except for the enable switch. When the deployed file does
+# not exist, the source-tree copy (etc/prometheus/rules/qcos-default-alerts.yml)
+# is used. This file is never modified or renamed by QCOS.
+DEFAULT_RULES_FILE = "/etc/qcos/prometheus/rules/qcos-default-alerts.yml"
+# Generated rule file containing all ENABLED rules (default + user).
+# Prometheus loads ONLY this file (rule_files in prometheus.yml), so it
+# must stay at the path referenced there (/etc/prometheus/rules/ in the
+# container, backed by /etc/qcos/prometheus on the host).
+# On startup, on every rule change and on manual "sync" requests, QCOS
+# rewrites this file from the database and calls Prometheus /-/reload.
+RULES_OUTPUT_FILE = "/etc/qcos/prometheus/rules/qcos-managed-alerts.yml"
+# Write RULES_OUTPUT_FILE and call Prometheus POST /-/reload after
+# every rule change. Requires Prometheus --web.enable-lifecycle
+# (already enabled in docker-compose-metrics.yaml).
+PROMETHEUS_SYNC_ENABLED = true
+# Only accept Alertmanager webhook calls (POST /v1/alerts/webhook)
+# from loopback addresses.
+WEBHOOK_LOCAL_ONLY = true
+# Optional shared secret. When non-empty, Alertmanager webhook calls
+# must carry header "X-Qcos-Alert-Token: <value>".
+WEBHOOK_TOKEN = ""
+
 [AI]
 # Global master switch for the whole AI feature family.
 # When false, both the MCP server endpoint (/v1/ai/mcp) and the AI
@@ -225,10 +251,14 @@ ENABLED = false
 ENABLED = false
 # Shared default sampling parameters; each [[AI.AGENT.MODELS]] entry
 # may override them with TEMPERATURE / MAX_TOKENS /
-# MODEL_SETTINGS_ENABLED / TIMEOUT / SYSTEM_PROMPT /
+# REASONING_EFFORT / MODEL_SETTINGS_ENABLED / TIMEOUT / SYSTEM_PROMPT /
 # VISION_SYSTEM_PROMPT.
 LLM_TEMPERATURE = 0.3
 LLM_MAX_TOKENS = 4096
+# Reasoning effort: "" (provider default), "low", "medium", or "high".
+# OpenAI-compatible requests use reasoning_effort; Anthropic maps this to
+# thinking.budget_tokens. Empty keeps the request body unchanged.
+LLM_REASONING_EFFORT = ""
 # Keep false for providers with strict or fixed sampling parameters.
 # Set true only when the model accepts temperature and max_tokens.
 LLM_MODEL_SETTINGS_ENABLED = false
@@ -261,16 +291,18 @@ RAG_TOP_K = 8
 # API_KEY / MODEL). VISION_ENABLED=true allows image attachments;
 # unset VISION_* fields fall back to the entry's own connection.
 # Optional per-entry overrides: TEMPERATURE / MAX_TOKENS /
-# MODEL_SETTINGS_ENABLED / TIMEOUT / SYSTEM_PROMPT /
-# VISION_SYSTEM_PROMPT (unset means inherit the shared default above).
+# REASONING_EFFORT / CONTEXT_WINDOW / MODEL_SETTINGS_ENABLED / TIMEOUT /
+# SYSTEM_PROMPT / VISION_SYSTEM_PROMPT (unset means inherit the shared
+# default above where available). CONTEXT_WINDOW is the model's actual
+# capacity in tokens; leave unset when unknown instead of guessing.
 # Both TOML forms are accepted: an inline-table array (shown here; it
 # may sit anywhere in [AI.AGENT]) or [[AI.AGENT.MODELS]] tables (which
 # must come after all other [AI.AGENT] keys).
 MODELS = [
   # eg. BASE_URL = "http://vllm:8000/v1"
-  # { ID = "kimi-k3", DISPLAY_NAME = "Kimi-K3", PROVIDER = "openai_compatible", BASE_URL = "http://gateway-a.example/v1", API_KEY = "", MODEL = "moma/kimi-k3", VISION_ENABLED = true, VISION_MODEL = "", TEMPERATURE = 0.2, MAX_TOKENS = 2048, TIMEOUT = 45.0 },
+  # { ID = "kimi-k3", DISPLAY_NAME = "Kimi-K3", PROVIDER = "openai_compatible", BASE_URL = "http://gateway-a.example/v1", API_KEY = "", MODEL = "moma/kimi-k3", VISION_ENABLED = true, VISION_MODEL = "", TEMPERATURE = 0.2, MAX_TOKENS = 2048, CONTEXT_WINDOW = 1000000, TIMEOUT = 45.0 },
   # Example of a second model with its own gateway and vision support:
-  # { ID = "glm-m5.3", DISPLAY_NAME = "GLM-5.3", PROVIDER = "openai_compatible", BASE_URL = "http://gateway-b.example/v1", API_KEY = "", MODEL = "glm/glm-5.3", VISION_ENABLED = false },
+  # { ID = "glm-m5.3", DISPLAY_NAME = "GLM-5.3", PROVIDER = "openai_compatible", BASE_URL = "http://gateway-b.example/v1", API_KEY = "", MODEL = "glm/glm-5.3", VISION_ENABLED = false, CONTEXT_WINDOW = 1000000 },
 ]
 
 [TERMINAL]
