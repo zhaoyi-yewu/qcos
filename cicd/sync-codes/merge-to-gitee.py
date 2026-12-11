@@ -409,7 +409,7 @@ def sanitize_message(message):
     Returns:
         Desensitized commit message
     """
-    key_to_remove = {"Jira:", "Code Source From", "市场项目", "AI Co-author:", "Add #CMSS"}
+    key_to_remove = {"Jira:", "Code Source From", "市场项目", "AI Co-author:", "Add #CMSS", "Add: #CMSS"}
     new_messages = []
     for line in message.split("\n"):
         # Check whether contains keywords that need to be removed
