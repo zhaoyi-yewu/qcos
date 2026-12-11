@@ -173,7 +173,8 @@ class UserManager:
             Returns:
                 None. Created role is stored internally in roles_db.
             """
-            if not self.get_role(role_name):
+            existing_role = self.get_role(role_name)
+            if not existing_role:
                 self.create_role(
                     role_name,
                     permissions=self.get_permissions_list(
@@ -181,6 +182,36 @@ class UserManager:
                     ),
                     description=description,
                 )
+            elif role_name == Constant.ROLE_USER:
+                # Upgrade path: the builtin "user" role may have been
+                # created by an older release whose default permission
+                # list did not include endpoints later opened to regular
+                # users (e.g. /v1/metrics/get_system_health). Merge ONLY
+                # the new default permissions into the stored role so
+                # existing deployments pick them up without manual admin
+                # action. Existing permissions are never removed.
+                default_perms = set(
+                    self.get_permissions_list(
+                        self.get_default_policies(role_name)
+                    )
+                )
+                current_perms = set(existing_role.permissions or [])
+                new_perms = default_perms - current_perms
+                if new_perms:
+                    try:
+                        self.update_role(
+                            str(existing_role.id),
+                            permissions=sorted(current_perms | new_perms),
+                        )
+                        logger.info(
+                            f"Role '{role_name}' granted new default "
+                            f"permissions: {sorted(new_perms)}"
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to grant new default permissions to "
+                            f"builtin role '{role_name}': {e}"
+                        )
 
         def init_users(
             user_name,
