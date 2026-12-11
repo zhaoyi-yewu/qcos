@@ -22,6 +22,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from schema import Optional
+
 from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit
 from wy_qcos.qem.mitigation_base import MitigationBase
 from wy_qcos.qem.mitigation_factory import MitigationFactory
@@ -48,32 +50,66 @@ class MitigationManager:
         6. Clifford (observable correction)
     """
 
+    # Legacy alias -> canonical technique name. Older configs (and the
+    # EM E2E test script) key readout mitigation as "rem"; the factory
+    # only registers the canonical "readout".
+    TECHNIQUE_ALIASES = {"rem": "readout"}
+
+    @classmethod
+    def build_qem_options_schema(cls) -> dict[str, Any]:
+        """Build the strict validation schema for job ``qem_options``.
+
+        Top-level keys are the factory's registered technique names
+        plus the legacy aliases (each optional, unknown names are
+        rejected); each technique's value is validated against its
+        declarative ``qem_options_schema``. The job-submission route
+        validates ``qem_options`` against this so invalid technique
+        names or fields are rejected at submission time (HTTP 400)
+        instead of being silently skipped at execution time.
+
+        Returns:
+            A schema-lib dict schema for ``qem_options``.
+        """
+        factory = MitigationFactory()
+        available = factory.list_available()
+        merged: dict[Any, Any] = {}
+        for name in available:
+            merged[Optional(name)] = factory.create(
+                name
+            ).get_qem_options_schema()
+        for alias, canonical in cls.TECHNIQUE_ALIASES.items():
+            if canonical in available:
+                merged[Optional(alias)] = merged[Optional(canonical)]
+        return merged
+
     def __init__(self) -> None:
         self._factory = MitigationFactory()
         self._techniques: dict[str, MitigationBase] = {}
         self._calibration_data: dict[str, Any] = {}
 
-    def configure(self, error_mitigation_config: dict[str, Any]) -> None:
+    def configure(self, qem_config: dict[str, Any]) -> None:
         """Configure mitigation techniques from user request.
 
         Args:
-            error_mitigation_config: The "qem" field from
+            qem_config: The "qem" field from
                 the job submission request.
         """
         self._techniques.clear()
 
-        for name, config in error_mitigation_config.items():
+        for name, config in qem_config.items():
             if not isinstance(config, dict):
                 continue
             if not config.get("enabled", False):
                 continue
+            canonical = self.TECHNIQUE_ALIASES.get(name, name)
             try:
                 technique = self._factory.create(
-                    name, **{k: v for k, v in config.items() if k != "enabled"}
+                    canonical,
+                    **{k: v for k, v in config.items() if k != "enabled"}
                 )
                 technique.set_config(config)
-                self._techniques[name] = technique
-                logger.info("Enabled mitigation: %s", name)
+                self._techniques[canonical] = technique
+                logger.info("Enabled mitigation: %s", canonical)
             except (ValueError, TypeError) as exc:
                 logger.warning(
                     "Failed to create mitigation '%s': %s", name, exc
@@ -106,7 +142,8 @@ class MitigationManager:
 
     def get_technique(self, name: str) -> MitigationBase | None:
         """Get a specific technique by name."""
-        return self._techniques.get(name)
+        canonical = self.TECHNIQUE_ALIASES.get(name, name)
+        return self._techniques.get(canonical)
 
     def get_enabled_names(self) -> list[str]:
         """Get names of all enabled techniques."""
@@ -154,6 +191,128 @@ class MitigationManager:
         """
         self._calibration_data[technique_name] = data
 
+    def plan_readout_calibration(
+        self,
+        measured_phy: list[int],
+        num_qubits: int,
+        chip_name: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Confirm which physical qubits have confusion matrices.
+
+        Given the transpiled circuit's measured PHYSICAL qubits, consults
+        the REM cache and returns a calibration plan: fresh matrices from
+        cache, the qubits still missing, and calibration circuits to run
+        for those. Callers submit the circuits to hardware, then feed the
+        counts back via ``complete_readout_calibration``.
+
+        Args:
+            measured_phy: Physical qubit indices measured by the
+                transpiled circuit (sorted physical numbering).
+            num_qubits: Register width of the transpiled circuit.
+            chip_name: Chip name for cache scoping.
+
+        Returns:
+            Plan dict (see ``ReadoutMitigation.plan_calibration``), or
+            None when REM is not enabled.
+        """
+        rem = self._techniques.get("readout") or self._techniques.get("rem")
+        if not (rem and isinstance(rem, ReadoutMitigation) and rem.enabled):
+            return None
+        return rem.plan_calibration(measured_phy, num_qubits, chip_name)
+
+    def complete_readout_calibration(
+        self,
+        plan: dict[str, Any],
+        counts_by_state: dict[str, dict[str, int]],
+        measured_phy: list[int],
+        chip_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Turn calibration counts into matrices and store them.
+
+        Extracts per-qubit marginals from the plan's calibration counts,
+        builds confusion matrices, merges fresh matrices with the plan's
+        cached ones, persists them to the cache, and stores the combined
+        calibration data for ``postprocess_results``.
+
+        Args:
+            plan: A previously returned ``plan_readout_calibration``
+                plan dict.
+            counts_by_state: {"0"|"1": counts} measured counts of the
+                calibration circuits keyed by prepared state (may be
+                empty when the plan was fully cached).
+            measured_phy: Physical qubit indices to store matrices for.
+            chip_name: Chip name for cache scoping.
+
+        Returns:
+            The stored calibration data dict.
+        """
+        rem = self._techniques.get("readout") or self._techniques.get("rem")
+        if not (rem and isinstance(rem, ReadoutMitigation)):
+            return {}
+        missing = plan.get("missing", [])
+        cal_res = rem.extract_calibration_marginals(
+            counts_by_state, missing, plan.get("bit_pos", {})
+        )
+        per_qubit_cm = dict(plan.get("cached", {}))
+        if cal_res:
+            fresh = rem.process_calibration_results(cal_res, missing).get(
+                "per_qubit_confusion", {}
+            )
+            per_qubit_cm.update(fresh)
+            if getattr(rem, "save_calibration_cache", None):
+                rem.save_calibration_cache(fresh, chip_name)
+        cal_data = {
+            "per_qubit_confusion": per_qubit_cm,
+            "target_qubits": list(measured_phy),
+        }
+        self._calibration_data["readout"] = cal_data
+        return cal_data
+
+    def plan_chip_calibration(
+        self,
+        measured_sets: list[list[int]],
+        num_qubits: list[int],
+        chip_name: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Plan calibration for several qubit sets at once.
+
+        One plan per DISTINCT (measured set, register width): sets are
+        deduplicated exactly, never unioned. Calibration circuits mirror
+        the workload circuit's register width and measure order, so the
+        returned counts' bit order is unambiguous. Designed for a
+        submit-everything-then-collect flow: the caller submits the
+        returned circuits once per chip BEFORE the workload, feeds the
+        counts back via ``complete_readout_calibration``, and every
+        workload ``plan_readout_calibration`` afterwards hits the cache.
+
+        Args:
+            measured_sets: Per-circuit measured physical qubit index
+                lists (sorted, physical numbering).
+            num_qubits: Per-circuit register width, parallel to
+                ``measured_sets``.
+            chip_name: Chip name for cache scoping.
+
+        Returns:
+            List of plan dicts, one per distinct (set, width) that still
+            has missing qubits (each plan's ``circuits`` is non-empty).
+            Fully cached (set, width) pairs yield no entry.
+        """
+        rem = self._techniques.get("readout") or self._techniques.get("rem")
+        if not (rem and isinstance(rem, ReadoutMitigation) and rem.enabled):
+            return []
+
+        plans: list[dict[str, Any]] = []
+        seen: set[tuple[tuple[int, ...], int]] = set()
+        for measured_phy, nq in zip(measured_sets, num_qubits):
+            key = (tuple(measured_phy), nq)
+            if key in seen:
+                continue
+            seen.add(key)
+            plan = rem.plan_calibration(list(measured_phy), nq, chip_name)
+            if plan.get("circuits"):
+                plans.append(plan)
+        return plans
+
     def transform_circuit(
         self, circuit: QuantumCircuit
     ) -> list[dict[str, Any]]:
@@ -177,9 +336,25 @@ class MitigationManager:
             for variant in current_variants:
                 dd_variants = dd.transform_circuit(variant["circuit"])
                 for dv in dd_variants:
-                    dv["label"] = variant["label"]
-                    dv["scale_factor"] = variant.get("scale_factor", 1)
                     dd_meta = dv.get("dd_metadata", {})
+                    # When DD actually inserted pulses, keep the unmodified
+                    # circuit as a separate "dd_raw" baseline variant so
+                    # callers can compare DD vs raw. DD that was a no-op
+                    # (no idle windows) collapses to a single "original"
+                    # variant identical to the input. The "dd_raw" label is
+                    # chosen so ZNE's _parse_scale skips it (returns None),
+                    # keeping the raw baseline out of noise extrapolation.
+                    if dd_meta.get("dd_applied"):
+                        applied_variants.append({
+                            "label": "dd_raw",
+                            "circuit": variant["circuit"],
+                            "scale_factor": variant.get("scale_factor", 1),
+                            "dd_raw": True,
+                        })
+                        dv["label"] = "dd_applied"
+                    else:
+                        dv["label"] = variant["label"]
+                    dv["scale_factor"] = variant.get("scale_factor", 1)
                     if dd_meta:
                         dv.setdefault("dd_metadata", dd_meta)
                     applied_variants.append(dv)
@@ -189,11 +364,17 @@ class MitigationManager:
         if zne and isinstance(zne, ZNEMitigation) and zne.enabled:
             expanded: list[dict[str, Any]] = []
             for variant in current_variants:
+                # The DD raw baseline is a reference circuit (no DD, no
+                # folding); ZNE must not fold it or its label would clash
+                # with the DD-applied circuit's scale-1 variant.
+                if variant.get("dd_raw"):
+                    expanded.append(variant)
+                    continue
                 zne_variants = zne.transform_circuit(variant["circuit"])
-                for zv in zne_variants:
-                    sf = zv.get("scale_factor", 1)
-                    zv["label"] = "original" if sf == 1 else "scaled"
-                    expanded.append(zv)
+                # Preserve the technique's native ``zne_s<achieved>`` labels.
+                # Flattening them to "scaled" collides scale-2 and scale-3
+                # under one pool key, starving the extrapolation of points.
+                expanded.extend(zne_variants)
             current_variants = expanded
 
         return current_variants
@@ -206,7 +387,7 @@ class MitigationManager:
     ) -> dict[str, Any]:
         """Apply result-level post-processing in cascade order.
 
-        Order: REM -> ZNE -> Clifford.
+        Order: DD (result passthrough) -> REM -> ZNE.
 
         Args:
             variant_results: {label: counts} from hardware execution.
