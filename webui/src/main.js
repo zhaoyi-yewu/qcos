@@ -17,7 +17,7 @@ import { createApp } from 'vue'
 
 import 'normalize.css/normalize.css' // A modern alternative to CSS resets
 
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage, ElNotification } from 'element-plus'
 import 'element-plus/dist/index.css'
 // dark mode CSS variables: activates when <html> has the `dark` class.
 // element-plus remaps all --el-* variables under html.dark, so toggling
@@ -66,6 +66,13 @@ async function bootstrap() {
   // the core library first.
   app.use(TDesign)
   app.use(TDesignChat)
+
+  // Restore Element Plus message/notification after TDesign registration,
+  // because TDesign overrides $message/$notify with its own plugins whose
+  // payload shape differs (content/theme vs message/type). All existing
+  // Element Plus style calls in the codebase expect the Element Plus API.
+  app.config.globalProperties.$message = ElMessage
+  app.config.globalProperties.$notify = ElNotification
 
   const pinia = createPinia()
   app.use(pinia)
