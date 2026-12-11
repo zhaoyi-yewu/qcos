@@ -43,6 +43,8 @@ class TaskScheduler:
         self._auto_scheduler = None
         self._flavor_manager = None
         self._device_group_manager = None
+        self._alert_rule_manager = None
+        self._notification_manager = None
 
     def start_taskmanager(self):
         """Start TaskManager."""
@@ -130,6 +132,45 @@ class TaskScheduler:
 
         self._device_group_manager = DeviceGroupManager(self._db_engine)
         logger.info("Device group manager initialized")
+
+    def init_alert_rule_manager(self):
+        """Initialize alert rule manager (independent component).
+
+        Must be called after set_db_engine. Imports the default
+        alert rules and syncs enabled rules to Prometheus.
+        """
+        from wy_qcos.alerts.alert_manager import AlertRuleManager
+
+        self._alert_rule_manager = AlertRuleManager(self._db_engine)
+        logger.info("Alert rule manager initialized")
+
+    def init_notification_manager(self):
+        """Initialize alert notification manager.
+
+        Must be called after set_db_engine.
+        """
+        from wy_qcos.alerts.notification_manager import (
+            NotificationManager,
+        )
+
+        self._notification_manager = NotificationManager(self._db_engine)
+        logger.info("Alert notification manager initialized")
+
+    def get_alert_rule_manager(self):
+        """Get alert rule manager.
+
+        Returns:
+            alert rule manager instance
+        """
+        return self._alert_rule_manager
+
+    def get_notification_manager(self):
+        """Get alert notification manager.
+
+        Returns:
+            notification manager instance
+        """
+        return self._notification_manager
 
     def init_auto_scheduler(self):
         """Initialize auto scheduler.

@@ -295,6 +295,8 @@ class Server:
             scheduler.set_device_repo(device_repo)
             scheduler.init_device_group_manager()
             scheduler.init_flavor_manager()
+            scheduler.init_alert_rule_manager()
+            scheduler.init_notification_manager()
             scheduler.init_auto_scheduler()
             scheduler.start_taskmanager()
             # Prefect may add its console handler during worker startup.

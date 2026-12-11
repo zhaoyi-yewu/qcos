@@ -30,6 +30,9 @@ from wy_qcos.api.fastapi_coroutine import app_lifespan
 from wy_qcos.api.mcp.mcp_server import mcp as mcp_server, _MCP_VERSION
 from wy_qcos.api.mcp.mcp_server import get_mcp_http_app
 from wy_qcos.api.posiq.routes_jsonrpc.routes import all_api, BASE_ENDPOINT
+from wy_qcos.api.posiq.routes_rest.alerts import (
+    router as alerts_router,
+)
 from wy_qcos.api.posiq.routes_rest.jwt_utils import (
     check_jwt,
     send_unauthorized,
@@ -150,6 +153,11 @@ app.add_middleware(MetricsMiddleware)
 # bind entrypoint
 for api_entrypoint in all_api:
     app.bind_entrypoint(api_entrypoint)
+
+# Alertmanager webhook receiver (plain REST, not JSON-RPC). The route
+# itself enforces loopback origin and the optional shared token; the
+# notification manager availability is checked per request.
+app.include_router(alerts_router)
 
 # NOTE: MCP server mounting and AI agent route registration are NOT
 # done at module import time. Config.initialize() has not run yet when
