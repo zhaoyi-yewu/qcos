@@ -66,6 +66,7 @@ export const useAiProviderStore = defineStore('aiProvider', {
           model: profile.model,
           provider: profile.provider,
           supports_vision: !!profile.supportsVision,
+          context_window: Number(profile.contextWindow) || 0,
           source: 'custom',
           customConfig: {
             id,
@@ -74,6 +75,8 @@ export const useAiProviderStore = defineStore('aiProvider', {
             base_url: profile.baseUrl || '',
             api_key: profile.apiKey || '',
             model: profile.model,
+            reasoning_effort: profile.reasoningEffort || '',
+            context_window: Number(profile.contextWindow) || 0,
             vision_enabled: !!profile.supportsVision
           }
         }
