@@ -15,12 +15,87 @@
 
 <template>
   <div class="monaco-editor-wrapper">
+    <div v-if="showEditActions" class="monaco-edit-actions">
+      <button
+        type="button"
+        class="monaco-action-button"
+        title="打开 .qasm 文件"
+        aria-label="打开"
+        @click="$refs.qasmFileInput.click()"
+      ><FolderOpenIcon /></button>
+      <button
+        type="button"
+        class="monaco-action-button"
+        title="保存草稿 (Ctrl+S)"
+        aria-label="保存草稿"
+        @click="onSave"
+      ><SaveIcon /></button>
+      <button
+        type="button"
+        class="monaco-action-button"
+        title="另存为 .qasm 文件"
+        aria-label="另存为"
+        @click="onSaveAs"
+      ><FileDownloadIcon /></button>
+      <span class="monaco-action-divider" />
+      <button
+        type="button"
+        class="monaco-action-button"
+        title="复制选中内容或当前行 (Ctrl+C)"
+        aria-label="复制"
+        @click="onCopy"
+      ><CopyIcon /></button>
+      <button
+        type="button"
+        class="monaco-action-button"
+        title="粘贴到当前位置 (Ctrl+V)"
+        aria-label="粘贴"
+        @click="onPaste"
+      ><PasteIcon /></button>
+      <button
+        type="button"
+        class="monaco-action-button"
+        title="剪切选中内容或当前行 (Ctrl+X)"
+        aria-label="剪切"
+        @click="onCut"
+      ><CutIcon /></button>
+      <button
+        type="button"
+        class="monaco-action-button"
+        title="复制全部代码"
+        aria-label="全部复制"
+        @click="onCopyAll"
+      ><FileCopyIcon /></button>
+      <span class="monaco-action-divider" />
+      <button
+        type="button"
+        class="monaco-action-button"
+        title="撤销 (Ctrl+Z)"
+        aria-label="撤销"
+        @click="onUndo"
+      ><RollbackIcon /></button>
+      <button
+        type="button"
+        class="monaco-action-button"
+        title="恢复 (Ctrl+Y)"
+        aria-label="恢复"
+        @click="onRedo"
+      ><RollfrontIcon /></button>
+    </div>
+    <input
+      v-if="showEditActions"
+      ref="qasmFileInput"
+      type="file"
+      accept=".qasm"
+      class="monaco-file-input"
+      @change="onOpenFile"
+    >
     <vue-monaco-editor
       ref="vueMonacoEditor"
       class="monaco-editor-inner"
       :value="value"
       :language="language"
-      :theme="theme"
+      :theme="effectiveTheme"
       :options="mergedOptions"
       :path="modelPath"
       @change="onChange"
@@ -64,7 +139,19 @@
 
 <script>
 import { markRaw } from 'vue'
+import {
+  SaveIcon,
+  FileDownloadIcon,
+  FolderOpenIcon,
+  RollbackIcon,
+  RollfrontIcon,
+  CopyIcon,
+  PasteIcon,
+  CutIcon,
+  FileCopyIcon
+} from 'tdesign-icons-vue-next'
 import { VueMonacoEditor, loader } from '@guolao/vue-monaco-editor'
+import { useSettingsStore } from '@/store/modules/settings'
 import { registerQasmLanguage } from './qasm-language'
 import { runLint, LINT_OWNER, SCHEMA_OWNER } from './lint'
 // Use editor.api instead of monaco-editor to avoid loading all built-in language
@@ -113,10 +200,31 @@ if (!qasmRegistered) {
 // Configure the loader to use the already-imported monaco
 loader.config({ monaco })
 
+// Theme families known to have both light and dark variants. The
+// `theme` prop may name either variant; the editor picks the one
+// matching the global color mode so every Monaco instance follows
+// the 白天/夜晚 switch (light: white background, dark: black
+// background). Unknown theme names pass through unchanged.
+const THEME_VARIANTS = {
+  'qasm-light': { light: 'qasm-light', dark: 'qasm-dark' },
+  'qasm-dark': { light: 'qasm-light', dark: 'qasm-dark' },
+  vs: { light: 'vs', dark: 'vs-dark' },
+  'vs-dark': { light: 'vs', dark: 'vs-dark' }
+}
+
 export default {
   name: 'MonacoEditor',
   components: {
-    VueMonacoEditor
+    VueMonacoEditor,
+    SaveIcon,
+    FileDownloadIcon,
+    FolderOpenIcon,
+    RollbackIcon,
+    RollfrontIcon,
+    CopyIcon,
+    PasteIcon,
+    CutIcon,
+    FileCopyIcon
   },
   props: {
     value: {
@@ -145,6 +253,11 @@ export default {
       type: Boolean,
       default: true
     },
+    // Show save/save-as/undo/redo actions above the editor.
+    showEditActions: {
+      type: Boolean,
+      default: false
+    },
     // JSON lint mode: matrix preserves the QUBO behavior, object accepts
     // a plain JSON object without applying matrix-specific semantics.
     lintMode: {
@@ -152,7 +265,11 @@ export default {
       default: 'matrix'
     }
   },
-  emits: ['change', 'mount', 'blur'],
+  emits: ['change', 'mount', 'blur', 'save', 'save-as', 'open'],
+  setup() {
+    const settingsStore = useSettingsStore()
+    return { settingsStore }
+  },
   data() {
     return {
       // NOTE: editorInstance holds the monaco editor instance. If
@@ -226,6 +343,16 @@ export default {
     },
     languageLabel() {
       return (this.language || 'plain text').toUpperCase()
+    },
+    /**
+     * Resolve the monaco theme from the ``theme`` prop and the global
+     * color mode. Known theme families (qasm/vs) follow the 白天/夜晚
+     * switch; unknown names are used as-is in both modes.
+     */
+    effectiveTheme() {
+      const variants = THEME_VARIANTS[this.theme]
+      if (!variants) return this.theme
+      return this.settingsStore.colorMode === 'dark' ? variants.dark : variants.light
     }
   },
   watch: {
@@ -262,6 +389,14 @@ export default {
       this._clearSchemaMarkers()
       this._refreshDocStats()
       this._refreshCursor(editor)
+      if (this.showEditActions) {
+        editor.addAction({
+          id: 'qcos-save-draft',
+          label: 'Save draft',
+          keybindings: [monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS],
+          run: () => this.onSave()
+        })
+      }
       // NO lint on mount. Calling model.getValue() during mount
       // deadlocks monaco (empirically verified via the "add tab"
       // and "import qasm file" freeze stack traces). The user
@@ -282,6 +417,146 @@ export default {
       if (!editor) return this.value
       const model = editor.getModel()
       return model ? model.getValue() : this.value
+    },
+    onSave() {
+      this.$emit('save', this.getValue())
+    },
+    onSaveAs() {
+      this.$emit('save-as', this.getValue())
+    },
+    onOpenFile(event) {
+      const input = event.target
+      const file = input.files && input.files[0]
+      if (!file) return
+      // Allow selecting the same file again after an edit or parse failure.
+      input.value = ''
+      if (!file.name.toLowerCase().endsWith('.qasm')) {
+        this.$message.error('只能打开 .qasm 格式的文件')
+        return
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        this.$message.error('打开的文件大小不能超过 10MB')
+        return
+      }
+      const reader = new FileReader()
+      reader.onload = () => {
+        this.$emit('open', { code: String(reader.result || ''), fileName: file.name })
+      }
+      reader.onerror = () => this.$message.error('文件读取失败，请重新选择')
+      reader.readAsText(file, 'utf-8')
+    },
+    onUndo() {
+      if (this.editorInstance) this.editorInstance.trigger('toolbar', 'undo', null)
+    },
+    onRedo() {
+      if (this.editorInstance) this.editorInstance.trigger('toolbar', 'redo', null)
+    },
+    getClipboardTarget() {
+      const editor = this.editorInstance
+      const model = editor && editor.getModel()
+      if (!editor || !model) return null
+      const selection = editor.getSelection()
+      if (selection && !selection.isEmpty()) {
+        return { text: model.getValueInRange(selection), range: selection }
+      }
+      // Match Monaco's native behavior: an empty selection copies/cuts the
+      // current line instead of silently copying an empty string.
+      const line = selection ? selection.startLineNumber : this.cursorLine
+      const safeLine = Math.max(1, Math.min(line, model.getLineCount()))
+      const range = {
+        startLineNumber: safeLine,
+        startColumn: 1,
+        endLineNumber: safeLine,
+        endColumn: model.getLineMaxColumn(safeLine)
+      }
+      if (safeLine < model.getLineCount()) {
+        range.endLineNumber = safeLine + 1
+        range.endColumn = 1
+      } else if (safeLine > 1) {
+        range.startLineNumber = safeLine - 1
+        range.startColumn = model.getLineMaxColumn(safeLine - 1)
+      }
+      return { text: model.getValueInRange(range), range }
+    },
+    async writeClipboard(text) {
+      if (window.isSecureContext && navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {
+          // Fall through to the legacy copy path.
+        }
+      }
+      const activeElement = document.activeElement
+      const textarea = document.createElement('textarea')
+      textarea.value = text
+      textarea.setAttribute('readonly', '')
+      textarea.style.position = 'fixed'
+      textarea.style.top = '-1000px'
+      textarea.style.opacity = '0'
+      try {
+        document.body.appendChild(textarea)
+        textarea.select()
+        textarea.setSelectionRange(0, text.length)
+        return document.execCommand('copy')
+      } catch {
+        return false
+      } finally {
+        textarea.remove()
+        if (activeElement && typeof activeElement.focus === 'function') activeElement.focus()
+      }
+    },
+    async onCopy() {
+      const target = this.getClipboardTarget()
+      if (!target) return
+      if (await this.writeClipboard(target.text)) this.$message.success('已复制选中内容')
+      else this.$message.error('复制失败，请使用 Ctrl+C')
+    },
+    async onCopyAll() {
+      if (await this.writeClipboard(this.getValue())) this.$message.success('已复制全部代码')
+      else this.$message.error('复制失败，请全选后使用 Ctrl+C')
+    },
+    async onCut() {
+      const target = this.getClipboardTarget()
+      if (!target) return
+      // Never delete source text when the clipboard write failed.
+      if (!await this.writeClipboard(target.text)) {
+        this.$message.error('剪切失败：无法写入剪贴板，请使用 Ctrl+X')
+        return
+      }
+      const editor = this.editorInstance
+      editor.pushUndoStop()
+      editor.executeEdits('toolbar-cut', [{ range: target.range, text: '' }])
+      editor.pushUndoStop()
+      editor.focus()
+      this.$message.success('已剪切选中内容')
+    },
+    async onPaste() {
+      const editor = this.editorInstance
+      if (!editor || !editor.getModel()) return
+      if (!window.isSecureContext || !navigator.clipboard ||
+        typeof navigator.clipboard.readText !== 'function') {
+        this.$message.warning('当前环境无法直接读取剪贴板，请使用 Ctrl+V 粘贴')
+        return
+      }
+      try {
+        const text = await navigator.clipboard.readText()
+        if (!text) {
+          this.$message.info('剪贴板中没有可粘贴的文本')
+          return
+        }
+        const selection = editor.getSelection() || new monaco.Range(
+          this.cursorLine, this.cursorColumn, this.cursorLine, this.cursorColumn
+        )
+        editor.pushUndoStop()
+        editor.executeEdits('toolbar-paste', [{ range: selection, text }])
+        editor.pushUndoStop()
+        editor.focus()
+        this.$message.success('已粘贴到当前位置')
+      } catch {
+        this.$message.warning('剪贴板读取权限被拒绝，请使用 Ctrl+V 粘贴')
+      }
     },
     // ==================== status bar ====================
     _attachListeners(editor) {
@@ -551,6 +826,50 @@ export default {
   height: 100%;
   /* Wrapper joins the parent layout; the inner editor div gets flex:1
      so the status bar is pinned to the bottom without shrinking. */
+}
+
+.monaco-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+  padding: 1px 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-light);
+}
+
+.monaco-file-input {
+  display: none;
+}
+
+.monaco-action-button {
+  display: inline-flex;
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.monaco-action-button:hover,
+.monaco-action-button:focus-visible {
+  background: var(--el-fill-color);
+  color: var(--el-color-primary);
+  outline: none;
+}
+
+.monaco-action-divider {
+  width: 1px;
+  height: 12px;
+  margin: 0 4px;
+  background: var(--el-border-color);
 }
 
 /* vue-monaco-editor renders its own root div; make it fill remaining
