@@ -48,6 +48,7 @@ class JobMetrics:
             "total",
             "completed",
             "failed",
+            "consecutive_failed",
             "running",
             "queued",
             "cancelling",
@@ -64,6 +65,7 @@ class JobMetrics:
             total: int = 0,
             completed: int = 0,
             failed: int = 0,
+            consecutive_failed: int = 0,
             running: int = 0,
             queued: int = 0,
             cancelling: int = 0,
@@ -77,6 +79,7 @@ class JobMetrics:
             self.total = total
             self.completed = completed
             self.failed = failed
+            self.consecutive_failed = consecutive_failed
             self.running = running
             self.queued = queued
             self.cancelling = cancelling
@@ -92,6 +95,7 @@ class JobMetrics:
                 f"JobMetricsData(total={self.total}, "
                 f"completed={self.completed}, "
                 f"failed={self.failed}, "
+                f"consecutive_failed={self.consecutive_failed}, "
                 f"running={self.running}, "
                 f"queued={self.queued}, "
                 f"cancelled={self.cancelled}, "
@@ -128,6 +132,9 @@ class JobMetrics:
             self.job_gauge.labels(
                 status=Constant.JOB_METRICS_FIELD_FAILED
             ).set(data.failed)
+            self.job_gauge.labels(
+                status=Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED
+            ).set(data.consecutive_failed)
             self.job_gauge.labels(
                 status=Constant.JOB_METRICS_FIELD_RUNNING
             ).set(data.running)

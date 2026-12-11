@@ -59,6 +59,7 @@ class MockJobMetricsData:
     total = 100
     completed = 80
     failed = 10
+    consecutive_failed = 4
     running = 5
     queued = 3
     cancelling = 1
@@ -282,6 +283,7 @@ class TestGetJobStats:
         assert response.total == 100
         assert response.completed == 80
         assert response.failed == 10
+        assert response.consecutive_failed == 4
         assert response.running == 5
         assert response.queued == 3
         assert response.cancelling == 1
@@ -298,6 +300,7 @@ class TestGetJobStats:
         mock_job_data.total = 0
         mock_job_data.completed = 0
         mock_job_data.failed = 0
+        mock_job_data.consecutive_failed = 0
         mock_job_data.running = 0
         mock_job_data.queued = 0
         mock_job_data.cancelling = 0
@@ -328,6 +331,7 @@ class TestGetJobStats:
         mock_job_data.total = 50
         mock_job_data.completed = 50
         mock_job_data.failed = 0
+        mock_job_data.consecutive_failed = 0
         mock_job_data.running = 0
         mock_job_data.queued = 0
         mock_job_data.cancelling = 0

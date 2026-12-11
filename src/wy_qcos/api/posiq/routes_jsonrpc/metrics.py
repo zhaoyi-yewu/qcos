@@ -37,7 +37,7 @@ module_name = "METRICS"
 
 @metrics_api_v1.method(
     tags=[module_name.lower()],
-    openapi_extra={"allowed_roles": [Constant.ROLE_ADMIN]},
+    openapi_extra={"allowed_roles": [Constant.ROLE_ADMIN, Constant.ROLE_USER]},
 )
 def get_system_health(
     body: schemas.GetSystemHealthRequest | None = None,
@@ -161,6 +161,9 @@ def get_job_stats(
             Constant.JOB_METRICS_FIELD_TOTAL: job_metrics_data.total,
             Constant.JOB_METRICS_FIELD_COMPLETED: job_metrics_data.completed,
             Constant.JOB_METRICS_FIELD_FAILED: job_metrics_data.failed,
+            Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED: (
+                job_metrics_data.consecutive_failed
+            ),
             Constant.JOB_METRICS_FIELD_RUNNING: job_metrics_data.running,
             Constant.JOB_METRICS_FIELD_QUEUED: job_metrics_data.queued,
             Constant.JOB_METRICS_FIELD_CANCELLING: job_metrics_data.cancelling,

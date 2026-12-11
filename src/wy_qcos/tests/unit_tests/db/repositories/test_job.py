@@ -336,6 +336,82 @@ class TestJobRepositoryCount:
         result = repo.count_by_status("dev1")
         assert result == {}
 
+    def test_count_consecutive_failed_and_reset(self, in_memory_db):
+        """Test consecutive failures and reset after the latest success."""
+        repo = JobRepository(in_memory_db)
+        base_time = datetime.now()
+        sequence = [
+            ("FAILED", 1),
+            ("COMPLETED", 2),
+            ("FAILED", 3),
+            ("CANCELLED", 4),
+            ("FAILED", 5),
+            ("RUNNING", 6),
+        ]
+        for status, offset in sequence:
+            ended_at = base_time + timedelta(seconds=offset)
+            in_memory_db.add(
+                _make_job(
+                    id=str(uuid.uuid4()),
+                    backend="dev1",
+                    job_status=status,
+                    created_at=base_time,
+                    updated_at=ended_at,
+                    ended_at=ended_at,
+                )
+            )
+        in_memory_db.add(
+            _make_job(
+                id=str(uuid.uuid4()),
+                backend="dev2",
+                job_status="FAILED",
+                created_at=base_time,
+                updated_at=base_time + timedelta(seconds=7),
+                ended_at=base_time + timedelta(seconds=7),
+            )
+        )
+        in_memory_db.commit()
+
+        assert repo.count_consecutive_failed("dev1") == 2
+
+        succeeded_at = base_time + timedelta(seconds=8)
+        in_memory_db.add(
+            _make_job(
+                id=str(uuid.uuid4()),
+                backend="dev1",
+                job_status="COMPLETED",
+                created_at=base_time,
+                updated_at=succeeded_at,
+                ended_at=succeeded_at,
+            )
+        )
+        in_memory_db.commit()
+        assert repo.count_consecutive_failed("dev1") == 0
+        assert repo.count_consecutive_failed("dev2") == 1
+
+    def test_count_consecutive_failed_without_success(self, in_memory_db):
+        """Test counting all failures when no job has completed."""
+        repo = JobRepository(in_memory_db)
+        for _ in range(3):
+            in_memory_db.add(
+                _make_job(
+                    id=str(uuid.uuid4()),
+                    backend="dev1",
+                    job_status="FAILED",
+                )
+            )
+        in_memory_db.commit()
+
+        assert repo.count_consecutive_failed("dev1") == 3
+        assert repo.count_consecutive_failed("missing") == 0
+
+    def test_count_consecutive_failed_error(self, mock_db_session):
+        """Test consecutive failure count handles database errors."""
+        mock_db_session.execute.side_effect = Exception("DB error")
+        repo = JobRepository(mock_db_session)
+
+        assert repo.count_consecutive_failed("dev1") == 0
+
     def test_count_recent_created(self, in_memory_db):
         """Test counting recent jobs by created_at."""
         repo = JobRepository(in_memory_db)

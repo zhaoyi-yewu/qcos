@@ -177,23 +177,43 @@ class TestUpdateJobMetrics:
             1,  # unknown
         ]
         mock_job_repo.count_recent.side_effect = [3, 2]
+        mock_job_repo.count_by_status.return_value = {
+            Constant.JOB_STATUS_QUEUED: 4,
+        }
+        mock_job_repo.count_consecutive_failed.return_value = 2
         mock_session = MagicMock()
 
         with patch("wy_qcos.metrics.metrics_task.scheduler") as ms:
             ms.aget_jobs = AsyncMock(return_value=(responses, None))
+            ms.get_device_manager.return_value.get_devices.return_value = {
+                "d1": MagicMock(),
+            }
             with patch.object(metrics_collector, "update_job_metrics") as mu:
-                with patch(
-                    "wy_qcos.metrics.metrics_task.get_job_repo",
-                    return_value=(mock_job_repo, mock_session),
-                ):
-                    run_async(update_job_metrics())
-                    data = mu.call_args.kwargs["data"]
-                    assert data.total == 10
-                    assert data.completed == 2
-                    assert data.deleting == 1
-                    assert data.submitted_job_rate_min == 3.0
-                    assert data.completed_job_rate_min == 2.0
-                    assert mock_job_repo.count_recent.call_count == 2
+                with patch.object(
+                    metrics_collector.resource_metrics,
+                    "update_device_job_counts",
+                ) as update_device_counts:
+                    with patch(
+                        "wy_qcos.metrics.metrics_task.get_job_repo",
+                        return_value=(mock_job_repo, mock_session),
+                    ):
+                        run_async(update_job_metrics())
+                        data = mu.call_args.kwargs["data"]
+                        assert data.total == 10
+                        assert data.completed == 2
+                        assert data.failed == 1
+                        assert data.consecutive_failed == 2
+                        assert data.deleting == 1
+                        assert data.submitted_job_rate_min == 3.0
+                        assert data.completed_job_rate_min == 2.0
+                        assert mock_job_repo.count_recent.call_count == 2
+                        update_device_counts.assert_called_once_with([
+                            {
+                                "device": "d1",
+                                "queued": 4,
+                                "consecutive_failed": 2,
+                            }
+                        ])
 
     def test_empty(self):
         with patch("wy_qcos.metrics.metrics_task.scheduler") as ms:

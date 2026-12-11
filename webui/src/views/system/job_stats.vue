@@ -42,6 +42,10 @@
         <div class="overview-value danger">{{ jobStats.failed }}</div>
       </el-card>
       <el-card class="overview-card" shadow="hover">
+        <div class="overview-label">连续失败（各设备合计）</div>
+        <div class="overview-value danger">{{ jobStats.consecutive_failed }}</div>
+      </el-card>
+      <el-card class="overview-card" shadow="hover">
         <div class="overview-label">运行中</div>
         <div class="overview-value primary">{{ jobStats.running }}</div>
       </el-card>
@@ -83,7 +87,6 @@
           prop="metric"
           label="指标"
           fixed="left"
-          class-name="center-column"
         >
           <template #default="scope">
             <el-icon class="metric-icon"><DataLine /></el-icon>
@@ -93,12 +96,10 @@
         <el-table-column
           prop="label"
           label="说明"
-          class-name="center-column"
         />
         <el-table-column
           prop="value"
           label="数值"
-          class-name="center-column"
           sortable
         >
           <template #default="scope">
@@ -120,6 +121,7 @@ const METRIC_LABELS = {
   total: '作业总数',
   completed: '已完成的作业数',
   failed: '失败的作业数',
+  consecutive_failed: '各设备当前连续失败次数之和（设备作业成功后该设备计数清零）',
   running: '正在运行的作业数',
   queued: '排队中的作业数',
   cancelling: '正在取消的作业数',
@@ -144,6 +146,7 @@ export default {
         total: 0,
         completed: 0,
         failed: 0,
+        consecutive_failed: 0,
         running: 0,
         queued: 0,
         cancelling: 0,
@@ -177,7 +180,7 @@ export default {
       try {
         const response = await getJobStats()
         if (!response.error) {
-          this.jobStats = { ...response.result }
+          this.jobStats = { ...this.jobStats, ...response.result }
         } else {
           this.$message.error(`获取作业统计失败：${response.message || '未知错误'}`)
         }
@@ -297,7 +300,7 @@ export default {
 :deep(.el-table th) {
   padding: 12px 0;
   font-size: 16px;
-  text-align: center;
+  text-align: left;
 }
 
 :deep(.center-column) {

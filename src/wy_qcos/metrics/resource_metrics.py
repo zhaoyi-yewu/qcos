@@ -43,6 +43,11 @@ class ResourceMetrics:
             "Device online status (1=online or busy, 0=otherwise)",
             ["device", "status", "enabled"],
         )
+        self.device_job_count = Gauge(
+            Constant.DEVICE_JOB_COUNT,
+            "Job counts by device and count type",
+            ["device", "status"],
+        )
         self.work_pool_healthy = Gauge(
             Constant.WORK_POOL_HEALTHY,
             "Work pool health (1=healthy, 0=unhealthy, -1=unknown)",
@@ -125,6 +130,28 @@ class ResourceMetrics:
                 "device_online",
                 self.device_online,
                 ("device", "status", "enabled"),
+                rows,
+            )
+
+    def update_device_job_counts(self, devices):
+        """Update queued and consecutive failed job counts by device."""
+        rows = []
+        count_types = (
+            Constant.JOB_METRICS_FIELD_QUEUED,
+            Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED,
+        )
+        for device in devices:
+            device_name = device["device"]
+            for count_type in count_types:
+                rows.append((
+                    (device_name, count_type),
+                    device.get(count_type, 0),
+                ))
+        with self._lock:
+            self._replace_gauge(
+                "device_job_count",
+                self.device_job_count,
+                ("device", "status"),
                 rows,
             )
 
@@ -268,6 +295,12 @@ class ResourceMetrics:
                     "device_online",
                     self.device_online,
                     ("device", "status", "enabled"),
+                    [],
+                )
+                self._replace_gauge(
+                    "device_job_count",
+                    self.device_job_count,
+                    ("device", "status"),
                     [],
                 )
             elif resource == self.RESOURCE_WORKER:

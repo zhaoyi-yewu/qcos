@@ -64,7 +64,9 @@
 
 返回结果中包含 ``job_count`` 字段，按作业状态（UNKNOWN、QUEUED、
 RUNNING、FAILED、COMPLETED、CANCELLING、CANCELLED、DELETING、
-DELETED）统计该设备上各状态的作业数量，数据来源于 qcos 数据库。
+DELETED）统计该设备上各状态的作业数量。额外的 ``consecutive_failed``
+字段表示最近一次成功后的连续失败次数，作业成功后变为 0；该值根据现有
+作业记录计算，不新增 SQL 数据库字段，也不计入 ``total``。
 
 返回结果中还包含 ``metrics`` 字典，其中包含设备上线率（availability rate）
 相关指标：

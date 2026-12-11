@@ -130,6 +130,8 @@ class TestMetricsAPI:
 
         status_counts = sum(results[field] for field in expected_fields[1:])
         assert results["total"] == status_counts
+        assert isinstance(results["consecutive_failed"], int)
+        assert results["consecutive_failed"] >= 0
 
     @pytest.mark.smoke
     def test_list_proxies(self):

@@ -48,7 +48,8 @@ export function getApiStats() {
  *
  * The response.result contains:
  *   - total, completed, failed, running, queued,
- *     cancelling, cancelled, deleting, deleted, unknown: int
+ *     cancelling, cancelled, deleting, deleted, unknown,
+ *     consecutive_failed: int
  *   - submitted_job_rate_min: float
  *   - completed_job_rate_min: float
  *
