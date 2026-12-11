@@ -582,6 +582,7 @@ export default {
   gap: 2px;
   min-width: 0;
   flex: 1;
+  line-height: 20px;
 }
 
 .object-heading .field-name,
