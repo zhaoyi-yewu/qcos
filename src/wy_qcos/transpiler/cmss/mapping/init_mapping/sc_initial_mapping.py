@@ -76,8 +76,36 @@ def get_initial_mapping(
 
         ir = dependency_graph.origin_ir
         num_qubits = dependency_graph.num_q
-        mapping = sabre_mapping.sabre_initial_mapping(ir, coupling_graph)
-        return mapping[:num_qubits]
+        mapping = list(
+            sabre_mapping.sabre_initial_mapping(ir, coupling_graph)
+        )
+        # SABRE only tracks qubits that appear in the two-qubit-gate
+        # prefix; logical qubits carrying single-qubit gates only
+        # (e.g. an idle qubit with just h/rx gates) are dropped from
+        # the returned mapping, which can therefore be SHORTER than
+        # the circuit width. Downstream consumers (MCTree's
+        # FrontCircuit.assign_mapping_from_list, the _layout_dict_to_list
+        # round-trip) index the list by logical qubit id and raise
+        # IndexError on a short list. Pad the mapping with unused
+        # physical qubits (and replace -1 placeholders left by
+        # restore_logical_mapping) so every logical qubit gets a slot.
+        used = {p for p in mapping if isinstance(p, int) and p >= 0}
+        free = [q for q in coupling_graph.nodes() if q not in used]
+        padded = []
+        for q_log in range(num_qubits):
+            if q_log < len(mapping) and isinstance(
+                mapping[q_log], int
+            ) and mapping[q_log] >= 0:
+                padded.append(mapping[q_log])
+            else:
+                if not free:
+                    raise ValueError(
+                        f"Cannot pad initial mapping: circuit needs "
+                        f"{num_qubits} qubits but coupling graph has "
+                        f"only {len(used)} available physical qubits"
+                    )
+                padded.append(free.pop(0))
+        return padded
     else:
         raise ValueError(f"Unsupported method {method} for initial mapping")
 
