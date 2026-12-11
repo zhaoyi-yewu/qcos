@@ -41,7 +41,9 @@ class AiDocumentChunk(BaseTable):
     chunk_id = Column(String(256), unique=True, nullable=False)
     source_file = Column(Text, nullable=False)
     section_path = Column(Text, nullable=True)
-    title = Column(String(256), nullable=True)
+    # Use Text for titles: some sources (e.g. Qiskit notebooks) use a
+    # full paragraph as the heading, which exceeds VARCHAR(256).
+    title = Column(Text, nullable=True)
     content = Column(Text, nullable=False)
     embedding = Column(_VECTOR_TYPE, nullable=True)
     metadata_ = Column("metadata", JSONBType, nullable=True)

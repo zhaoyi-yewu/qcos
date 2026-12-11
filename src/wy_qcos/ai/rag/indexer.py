@@ -129,39 +129,62 @@ async def index_directory(
             try:
                 embeddings = await embed_texts(texts)
             except Exception as e:
-                logger.error(f"Embedding failed for batch {i}: {e}")
+                # Some exceptions (e.g. httpx.ReadTimeout) have an empty
+                # str(), so log the exception type explicitly to keep the
+                # root cause visible.
+                source_files = sorted({c.source_file for c in batch})
+                logger.error(
+                    f"Embedding failed for batch {i} "
+                    f"({type(e).__name__}: {e}); "
+                    f"source files: {', '.join(source_files)}"
+                )
                 continue
 
             now = datetime.now()
-            for chunk, emb in zip(batch, embeddings):
-                # Pass the embedding list directly; pgvector's Vector type
-                # accepts list or ndarray, not string.
-                stmt = pg_insert(AiDocumentChunk).values(
-                    chunk_id=chunk.chunk_id,
-                    source_file=chunk.source_file,
-                    section_path=chunk.section_path,
-                    title=chunk.title,
-                    content=chunk.content,
-                    embedding=emb,
-                    metadata_=chunk.metadata,
-                    created_at=now,
-                    updated_at=now,
-                )
-                stmt = stmt.on_conflict_do_update(
-                    index_elements=["chunk_id"],
-                    set_={
-                        "source_file": stmt.excluded.source_file,
-                        "section_path": stmt.excluded.section_path,
-                        "title": stmt.excluded.title,
-                        "content": stmt.excluded.content,
-                        "embedding": stmt.excluded.embedding,
-                        "metadata": stmt.excluded.metadata,
-                        "updated_at": now,
-                    },
-                )
-                await session.execute(stmt)
+            try:
+                for chunk, emb in zip(batch, embeddings):
+                    # Pass the embedding list directly; pgvector's Vector
+                    # type accepts list or ndarray, not string.
+                    stmt = pg_insert(AiDocumentChunk).values(
+                        chunk_id=chunk.chunk_id,
+                        source_file=chunk.source_file,
+                        section_path=chunk.section_path,
+                        title=chunk.title,
+                        content=chunk.content,
+                        embedding=emb,
+                        metadata_=chunk.metadata,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    stmt = stmt.on_conflict_do_update(
+                        index_elements=["chunk_id"],
+                        set_={
+                            "source_file": stmt.excluded.source_file,
+                            "section_path": stmt.excluded.section_path,
+                            "title": stmt.excluded.title,
+                            "content": stmt.excluded.content,
+                            "embedding": stmt.excluded.embedding,
+                            "metadata": stmt.excluded.metadata,
+                            "updated_at": now,
+                        },
+                    )
+                    await session.execute(stmt)
 
-            await session.commit()
+                await session.commit()
+            except Exception as e:
+                # Roll back the failed batch and keep indexing the rest
+                # instead of aborting the whole run. Prefer the original
+                # DBAPI error message: SQLAlchemy's DataError str() embeds
+                # the full SQL statement and parameters (very noisy).
+                await session.rollback()
+                reason = getattr(e, "orig", e)
+                source_files = sorted({c.source_file for c in batch})
+                logger.error(
+                    f"Failed to upsert batch {i} "
+                    f"({type(e).__name__}: {reason}); "
+                    f"source files: {', '.join(source_files)}"
+                )
+                continue
             logger.info(
                 f"Indexed batch {i // batch_size + 1}/"
                 f"{(len(all_chunks) + batch_size - 1) // batch_size}"
