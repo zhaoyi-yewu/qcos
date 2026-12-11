@@ -132,10 +132,14 @@ export default {
 <style lang="scss" scoped>
 .dashboard-container {
   position: relative;
+  // Create a stacking context so the negative z-index background
+  // pseudo-elements are painted inside this container (above the opaque
+  // .app-main background) instead of being hidden behind it.
+  isolation: isolate;
   overflow: hidden;
   min-height: calc(100vh - 50px);
 
-  // bottom background layer
+  // full-page fixed background: only dashboard-bottom.png
   &::after {
     content: '';
     position: absolute;
@@ -143,27 +147,11 @@ export default {
     left: 0;
     width: 100%;
     height: 100%;
-    z-index: -2;
-    pointer-events: none;
-    background: url('@/assets/background/dashboard-bottom.png') no-repeat center/cover;
-    opacity: 0.8;
-  }
-
-  // top background layer
-  &::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 120vh;
-    min-height: 300px;
     z-index: -1;
     pointer-events: none;
-    background-image: url('@/assets/background/dashboard-top.png');
-    background-size: cover;
-    background-position: center top;
-    background-repeat: no-repeat;
+    background: url('@/assets/background/dashboard-bottom.png') no-repeat center/cover;
+    background-attachment: fixed;
+    opacity: 0.2;
   }
 }
 
@@ -378,9 +366,8 @@ export default {
 <style lang="scss">
 html.dark {
   .dashboard-container {
-    // darken the two background image layers so white text remains readable
-    &::after,
-    &::before {
+    // darken the background image so white text remains readable
+    &::after {
       filter: brightness(0.35) saturate(0.7);
     }
   }
