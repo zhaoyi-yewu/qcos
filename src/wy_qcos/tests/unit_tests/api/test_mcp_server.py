@@ -22,7 +22,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from wy_qcos.ai.deps import AiDeps
 from wy_qcos.common.library import _s
+from wy_qcos.api.mcp import mcp_server
 from wy_qcos.api.mcp.mcp_server import (
     qcos_get_version,
     qcos_list_devices,
@@ -64,6 +66,10 @@ from wy_qcos.api.mcp.mcp_server import (
     qcos_restart_worker,
     qcos_get_api_stats,
     qcos_get_job_stats,
+    qcos_get_system_stats,
+    qcos_get_worker,
+    qcos_list_work_pools,
+    qcos_get_work_pools,
     qcos_get_driver,
     qcos_get_transpiler,
     qcos_get_project,
@@ -84,6 +90,41 @@ from wy_qcos.api.mcp.mcp_server import (
     qcos_set_device_options,
     qcos_get_device_options,
 )
+
+
+def test_mcp_server_instructions_forbid_fabricated_job_data():
+    """MCP clients receive mandatory job integrity instructions."""
+    server = getattr(
+        mcp_server.mcp,
+        "_lowlevel_server",
+        getattr(mcp_server.mcp, "_mcp_server", None),
+    )
+    instructions = getattr(server, "instructions", "")
+    assert "必须实际调用 qcos_submit_job" in instructions
+    assert "严禁自行生成、猜测、补全或改写 job_id" in instructions
+    assert "qcos_get_job_status" in instructions
+    assert "qcos_get_job_result" in instructions
+    assert "不得伪造执行过程" in instructions
+
+
+@pytest.mark.asyncio
+async def test_job_tool_descriptions_require_real_backend_data():
+    """Tool discovery exposes anti-fabrication rules to external agents."""
+    tools = await mcp_server.mcp.list_tools()
+    descriptions = {tool.name: tool.description or "" for tool in tools}
+    assert "performs the real submission" in descriptions["qcos_submit_job"]
+    assert "never generate, guess" in descriptions["qcos_submit_job"]
+    assert "Never invent an ID" in descriptions["qcos_get_job_status"]
+    assert "Never derive alleged job" in descriptions["qcos_get_job_result"]
+    expected_read_only = {
+        "qcos_get_system_stats",
+        "qcos_get_worker",
+        "qcos_list_work_pools",
+        "qcos_get_work_pools",
+        "qcos_get_proxy",
+    }
+    assert expected_read_only <= descriptions.keys()
+    assert len(tools) == 73
 
 
 class TestMcpToolsNoAuth:
@@ -200,6 +241,169 @@ class TestMcpToolsWithAuth:
             mock_call.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_qcos_submit_job_recovers_backend_at_mcp_entry(self):
+        """Direct AI MCP calls recover the explicit backend via AiDeps."""
+        deps = AiDeps(
+            user_id="user-1",
+            session_id="session-1",
+            user_message=(
+                "真实 提交下列量子线路到 qutip_sim , shots=4096\n"
+                "制备一个5量子比特的GHZ态并应用QFT"
+            ),
+        )
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+            return_value={
+                "job_id": "job-123",
+                "backend": "qutip_sim",
+                "shots": 1024,
+            },
+        ) as mock_call:
+            with deps.auth_context():
+                await qcos_submit_job(
+                    source_code=["OPENQASM 2.0;"],
+                    backend="",
+                    flavor_id="",
+                )
+        assert mock_call.await_args.args[2]["backend"] == "qutip_sim"
+        assert mock_call.await_args.args[2]["shots"] == 4096
+
+    @pytest.mark.asyncio
+    async def test_qcos_submit_job_without_ai_context_keeps_target_empty(self):
+        """External MCP calls never infer a backend without AI context."""
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+            return_value={"job_id": "job-123"},
+        ) as mock_call:
+            await qcos_submit_job(
+                source_code=["OPENQASM 2.0;"], backend="", flavor_id=""
+            )
+        params = mock_call.await_args.args[2]
+        assert "backend" not in params
+        assert "flavor_id" not in params
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "source_code",
+        [
+            ["OPENQASM 2.0;\nqreg q[1];"],
+            [
+                "OPENQASM 2.0;\nqreg q[1];",
+                "OPENQASM 2.0;\nqreg q[2];",
+            ],
+        ],
+    )
+    async def test_qcos_submit_job_preserves_complete_source_items(
+        self, source_code
+    ):
+        """Every list item remains one complete QASM program."""
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+            return_value={"job_id": "job-123"},
+        ) as mock_call:
+            await qcos_submit_job(source_code=source_code, backend="qutip_sim")
+        assert mock_call.await_args.args[2]["source_code"] == source_code
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "source_code",
+        [
+            "OPENQASM 2.0;\nqreg q[1];",
+            [{"code": "OPENQASM 2.0;"}],
+            [{"code": 123}],
+            {"code": "OPENQASM 2.0;"},
+        ],
+    )
+    async def test_qcos_submit_job_rejects_non_list_or_non_string_items(
+        self, source_code
+    ):
+        """Bare strings and non-string list items fail before submission."""
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+        ) as mock_call:
+            with pytest.raises(ValueError, match="source_code"):
+                await qcos_submit_job(
+                    source_code=source_code, backend="qutip_sim"
+                )
+        mock_call.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("raw_name", "expected_name"),
+        [
+            (
+                "AI circuit image transcription",
+                "AI_circuit_image_transcription",
+            ),
+            ("线路分析", "ai_job"),
+            ("a" * 70, "a" * 64),
+        ],
+    )
+    async def test_qcos_submit_job_normalizes_job_name(
+        self, raw_name, expected_name
+    ):
+        """Model-provided names always satisfy the backend NAME_SCHEMA."""
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+            return_value={"job_id": "job-123"},
+        ) as mock_call:
+            await qcos_submit_job(
+                source_code=["OPENQASM 2.0;"],
+                backend="qutip_sim",
+                job_name=raw_name,
+            )
+        params = mock_call.await_args.args[2]
+        assert params["job_name"] == expected_name
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "backend_response",
+        [
+            {},
+            {"job_id": ""},
+            {"job_id": "   "},
+            {"job_id": None},
+            {"job_id": 123},
+            [],
+        ],
+    )
+    async def test_qcos_submit_job_rejects_unconfirmed_job_id(
+        self, backend_response
+    ):
+        """A malformed response must never be presented as submission."""
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+            return_value=backend_response,
+        ):
+            with pytest.raises(
+                RuntimeError, match="submission could not be confirmed"
+            ):
+                await qcos_submit_job(
+                    source_code=["OPENQASM 2.0;"],
+                    backend="dev1",
+                )
+
+    @pytest.mark.asyncio
+    async def test_qcos_submit_job_propagates_real_submission_failure(self):
+        """Backend errors propagate without a substitute ID or result."""
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("backend unavailable"),
+        ):
+            with pytest.raises(RuntimeError, match="backend unavailable"):
+                await qcos_submit_job(
+                    source_code=["OPENQASM 2.0;"],
+                    backend="dev1",
+                )
+
+    @pytest.mark.asyncio
     async def test_qcos_submit_job_with_flavor(self):
         with patch(
             "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
@@ -222,9 +426,26 @@ class TestMcpToolsWithAuth:
             new_callable=AsyncMock,
         ) as mock_call:
             mock_call.return_value = {"items": [], "total": 0}
-            result = await qcos_list_jobs()
+            result = await qcos_list_jobs(
+                job_status="running",
+                backend="qutip_sim",
+                page_size=20,
+                page_num=3,
+            )
             data = json.loads(result)
             assert "items" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/job",
+                "get_jobs",
+                None,
+                {
+                    "filters": {
+                        "job_status": "RUNNING",
+                        "backend": "qutip_sim",
+                    },
+                    "pagination": {"page_size": 20, "page": 3},
+                },
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_get_job_status(self):
@@ -247,6 +468,80 @@ class TestMcpToolsWithAuth:
             result = await qcos_get_job_result(job_id="job-123")
             data = json.loads(result)
             assert "counts" in data
+
+    @pytest.mark.asyncio
+    async def test_qasm2_image_job_chain_uses_real_server_data(self):
+        """QASM2 image requests use real submission, status, and results."""
+        source_code = (
+            'OPENQASM 2.0;\ninclude "qelib1.inc";\n'
+            "qreg q[2];\ncreg c[2];\nh q[0];\ncx q[0],q[1];\n"
+            "measure q -> c;"
+        )
+        real_job_id = "d97a3d26-3f12-4c1f-bb0d-c85a2cb44b98"
+        real_results = [{"data": {"counts": {"00": 513, "11": 511}}}]
+        backend_responses = [
+            {"job_id": real_job_id, "job_status": "QUEUED"},
+            {"job_id": real_job_id, "job_status": "RUNNING"},
+            {"job_id": real_job_id, "job_status": "COMPLETED"},
+            {
+                "job_id": real_job_id,
+                "job_status": "COMPLETED",
+                "results": real_results,
+            },
+        ]
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+            side_effect=backend_responses,
+        ) as mock_call:
+            submission = json.loads(
+                await qcos_submit_job(
+                    source_code=[source_code],
+                    code_type="qasm2",
+                    backend="qutip_sim",
+                    shots=1024,
+                )
+            )
+            job_id = submission["job_id"]
+            running = json.loads(await qcos_get_job_status(job_id))
+            assert running["job_status"] == "RUNNING"
+            completed = json.loads(await qcos_get_job_status(job_id))
+            assert completed["job_status"] == "COMPLETED"
+            result_data = json.loads(await qcos_get_job_result(job_id))
+
+        assert job_id == real_job_id
+        assert result_data["results"] == real_results
+        counts = result_data["results"][0]["data"]["counts"]
+        assert sum(counts.values()) == 1024
+        submit_call = mock_call.await_args_list[0]
+        assert submit_call.args == (
+            "/v1/job",
+            "submit_job",
+            {
+                "source_code": [source_code],
+                "code_type": "qasm2",
+                "shots": 1024,
+                "job_type": "sampling",
+                "dry_run": False,
+                "job_priority": 5,
+                "backend": "qutip_sim",
+            },
+        )
+        status_calls = mock_call.await_args_list[1:3]
+        assert all(
+            item.args
+            == (
+                "/v1/job",
+                "get_job_status",
+                {"job_id": real_job_id},
+            )
+            for item in status_calls
+        )
+        assert mock_call.await_args_list[3].args == (
+            "/v1/job",
+            "get_job_results",
+            {"job_id": real_job_id},
+        )
 
     @pytest.mark.asyncio
     async def test_qcos_cancel_jobs(self):
@@ -277,9 +572,25 @@ class TestMcpToolsWithAuth:
             new_callable=AsyncMock,
         ) as mock_call:
             mock_call.return_value = {"flavor1": {"name": "flavor1"}}
-            result = await qcos_get_flavors()
+            result = await qcos_get_flavors(
+                flavor_name="flavor1",
+                flavor_ids=["flavor-1"],
+                page_size=10,
+                page_num=2,
+            )
             data = json.loads(result)
             assert "flavor1" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/flavor",
+                "get_flavors",
+                {
+                    "filters": {
+                        "flavor_name": "flavor1",
+                        "flavor_ids": ["flavor-1"],
+                    }
+                },
+                {"pagination": {"page_size": 10, "page": 2}},
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_get_drivers(self):
@@ -310,9 +621,20 @@ class TestMcpToolsWithAuth:
             new_callable=AsyncMock,
         ) as mock_call:
             mock_call.return_value = {"proj1": {"name": "proj1"}}
-            result = await qcos_get_projects()
+            result = await qcos_get_projects(
+                project_name="proj1", page_size=10, page_num=2
+            )
             data = json.loads(result)
             assert "proj1" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/project",
+                "get_projects",
+                None,
+                {
+                    "filters": {"name": "proj1"},
+                    "pagination": {"page_size": 10, "page": 2},
+                },
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_get_current_user(self):
@@ -333,17 +655,17 @@ class TestMcpToolsWithAuth:
         ) as mock_call:
             mock_call.return_value = {
                 "job_id": "job-123",
-                "job_name": "new-name",
+                "job_name": "new_name",
             }
             result = await qcos_update_job(
-                job_id="job-123", job_name="new-name"
+                job_id="job-123", job_name="new name"
             )
             data = json.loads(result)
-            assert data["job_name"] == "new-name"
+            assert data["job_name"] == "new_name"
             mock_call.assert_called_once_with(
                 "/v1/job",
                 "update_job",
-                {"job_id": "job-123", "job_name": "new-name"},
+                {"job_id": "job-123", "job_name": "new_name"},
             )
 
 
@@ -450,9 +772,25 @@ class TestMcpDeviceGroupTools:
             new_callable=AsyncMock,
         ) as mock_call:
             mock_call.return_value = {"dg-1": {"name": "group1"}}
-            result = await qcos_get_device_groups()
+            result = await qcos_get_device_groups(
+                group_name="group1",
+                group_ids=["dg-1"],
+                page_size=10,
+                page_num=2,
+            )
             data = json.loads(result)
             assert "dg-1" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/device_group",
+                "get_device_groups",
+                {
+                    "filters": {
+                        "group_name": "group1",
+                        "group_ids": ["dg-1"],
+                    }
+                },
+                {"pagination": {"page_size": 10, "page": 2}},
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_delete_device_groups(self):
@@ -543,9 +881,20 @@ class TestMcpUserRoleProjectTools:
             new_callable=AsyncMock,
         ) as mock_call:
             mock_call.return_value = {"user1": {"user_name": "user1"}}
-            result = await qcos_get_users()
+            result = await qcos_get_users(
+                user_name="user1", page_size=10, page_num=2
+            )
             data = json.loads(result)
             assert "user1" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/user",
+                "get_users",
+                None,
+                {
+                    "filters": {"user_name": "user1"},
+                    "pagination": {"page_size": 10, "page": 2},
+                },
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_get_user(self):
@@ -615,9 +964,20 @@ class TestMcpUserRoleProjectTools:
             new_callable=AsyncMock,
         ) as mock_call:
             mock_call.return_value = {"admin": {"role_name": "admin"}}
-            result = await qcos_get_roles()
+            result = await qcos_get_roles(
+                role_name="admin", page_size=10, page_num=2
+            )
             data = json.loads(result)
             assert "admin" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/user",
+                "get_roles",
+                None,
+                {
+                    "filters": {"role_name": "admin"},
+                    "pagination": {"page_size": 10, "page": 2},
+                },
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_get_role(self):
@@ -744,9 +1104,17 @@ class TestMcpSystemTools:
             new_callable=AsyncMock,
         ) as mock_call:
             mock_call.return_value = {"items": []}
-            result = await qcos_get_login_logs()
+            result = await qcos_get_login_logs(
+                user_name="admin", page_size=10, page_num=2
+            )
             data = json.loads(result)
             assert "items" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/user",
+                "get_login_logs",
+                {"user_name": "admin"},
+                {"pagination": {"page_size": 10, "page": 2}},
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_clear_login_logs(self):
@@ -796,6 +1164,52 @@ class TestMcpSystemTools:
             )
 
     @pytest.mark.asyncio
+    async def test_qcos_get_worker(self):
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+        ) as mock_call:
+            mock_call.return_value = {"worker_name": "worker-1"}
+            result = await qcos_get_worker(worker_name="worker-1")
+            data = json.loads(result)
+            assert data["worker_name"] == "worker-1"
+            mock_call.assert_awaited_once_with(
+                "/v1/workflows",
+                "get_worker",
+                {"worker_name": "worker-1"},
+            )
+
+    @pytest.mark.asyncio
+    async def test_qcos_list_work_pools(self):
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+        ) as mock_call:
+            mock_call.return_value = {"work_pools": []}
+            result = await qcos_list_work_pools()
+            data = json.loads(result)
+            assert "work_pools" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/workflows", "list_work_pools", None
+            )
+
+    @pytest.mark.asyncio
+    async def test_qcos_get_work_pools(self):
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+        ) as mock_call:
+            mock_call.return_value = {"work_pools": []}
+            result = await qcos_get_work_pools(work_pool_names=["dev"])
+            data = json.loads(result)
+            assert "work_pools" in data
+            mock_call.assert_awaited_once_with(
+                "/v1/workflows",
+                "get_work_pools",
+                {"work_pool_names": ["dev"]},
+            )
+
+    @pytest.mark.asyncio
     async def test_qcos_restart_worker(self):
         with patch(
             "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
@@ -832,6 +1246,20 @@ class TestMcpSystemTools:
             result = await qcos_get_job_stats()
             data = json.loads(result)
             assert data["completed"] == 100
+
+    @pytest.mark.asyncio
+    async def test_qcos_get_system_stats(self):
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+        ) as mock_call:
+            mock_call.return_value = {"cpu_percent": 12.5}
+            result = await qcos_get_system_stats()
+            data = json.loads(result)
+            assert data["cpu_percent"] == 12.5
+            mock_call.assert_awaited_once_with(
+                "/v1/metrics", "get_system_stats", None
+            )
 
     @pytest.mark.asyncio
     async def test_qcos_get_driver(self):

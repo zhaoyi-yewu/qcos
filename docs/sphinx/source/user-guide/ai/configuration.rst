@@ -24,6 +24,7 @@ QCOS AI 功能的配置位于 ``etc/qcos/qcos.toml`` 文件中的 ``[AI]`` 及�
    # 共享默认值：各模型项可覆盖
    LLM_TEMPERATURE = 0.3
    LLM_MAX_TOKENS = 4096
+   LLM_REASONING_EFFORT = ""
    LLM_MODEL_SETTINGS_ENABLED = false
    LLM_TIMEOUT = 60.0
    # 自定义提示词，为空时使用代码内置默认模板
@@ -72,6 +73,8 @@ QCOS AI 功能的配置位于 ``etc/qcos/qcos.toml`` 文件中的 ``[AI]`` 及�
    # 可选覆盖共享默认值
    TEMPERATURE = 0.2
    MAX_TOKENS = 2048
+   REASONING_EFFORT = "medium"
+   CONTEXT_WINDOW = 131072
    TIMEOUT = 45.0
 
 配置项说明
@@ -126,7 +129,8 @@ QCOS AI 功能的配置位于 ``etc/qcos/qcos.toml`` 文件中的 ``[AI]`` 及�
 ``MODELS`` 必须至少包含一项、最多 32 项；**第一项为默认模型**。每项拥有
 独立的 provider 连接，内置模型只能通过 ``ID`` 引用（严格白名单）。WebUI 用户
 在“账户设置 -> AI智能体设置”中维护的自定义模型由浏览器直接连接，不经过本节
-服务端配置或 AI 对话接口，详见 :ref:`ai-agent`。
+服务端配置或 AI 对话接口，详见 :ref:`ai-agent`；本地跨域代理及 CC Switch
+配合方式见 :ref:`ai-custom-model-proxy`。
 
 支持两种等价的 TOML 写法，解析结果完全一致，可按团队习惯选择：
 
@@ -170,6 +174,11 @@ QCOS AI 功能的配置位于 ``etc/qcos/qcos.toml`` 文件中的 ``[AI]`` 及�
    * - ``MODEL``
      - 必填
      - 上游模型名称，传给提供商。
+   * - ``CONTEXT_WINDOW``
+     - 未设置
+     - 模型真实上下文窗口容量，单位 Token，必须为正整数。例如 128 Ki Token
+       可填写 ``131072``。该值通过模型清单提供给 WebUI；未设置时界面显示
+       “未知”，不会使用猜测值。
    * - ``VISION_ENABLED``
      - ``false``
      - 是否允许图片附件。为 ``false`` 时 WebUI 禁用图片按钮，后端拒绝附件。
@@ -189,8 +198,9 @@ QCOS AI 功能的配置位于 ``etc/qcos/qcos.toml`` 文件中的 ``[AI]`` 及�
 **共享默认值与逐项覆盖**
 
 以下字段在 ``[AI.AGENT]`` 提供共享默认值；各模型项可通过同名覆盖字段
-（``TEMPERATURE`` / ``MAX_TOKENS`` / ``MODEL_SETTINGS_ENABLED`` /
-``TIMEOUT`` / ``SYSTEM_PROMPT`` / ``VISION_SYSTEM_PROMPT``）按需覆盖，
+（``TEMPERATURE`` / ``MAX_TOKENS`` / ``REASONING_EFFORT`` /
+``MODEL_SETTINGS_ENABLED`` / ``TIMEOUT`` / ``SYSTEM_PROMPT`` /
+``VISION_SYSTEM_PROMPT``）按需覆盖，
 未设置（``None``）表示继承共享默认。
 
 .. list-table::
@@ -206,6 +216,12 @@ QCOS AI 功能的配置位于 ``etc/qcos/qcos.toml`` 文件中的 ``[AI]`` 及�
    * - ``LLM_MAX_TOKENS``（``MAX_TOKENS``）
      - ``4096``
      - 响应最大 token 数。仅在 ``MODEL_SETTINGS_ENABLED=true`` 时发送。
+   * - ``LLM_REASONING_EFFORT``（``REASONING_EFFORT``）
+     - ``""``
+     - 推理强度：``low`` / ``medium`` / ``high``；空字符串使用模型默认且不发送
+       推理参数。OpenAI 及兼容服务发送 ``reasoning_effort``，Anthropic 映射为
+       ``thinking.budget_tokens``（1024 / 2048 / 4096）。该选项不受
+       ``MODEL_SETTINGS_ENABLED`` 开关影响，需模型服务实际支持。
    * - ``LLM_MODEL_SETTINGS_ENABLED``（``MODEL_SETTINGS_ENABLED``）
      - ``false``
      - 是否向模型发送采样参数。默认关闭以兼容参数范围固定或校验严格的
@@ -231,8 +247,9 @@ QCOS AI 功能的配置位于 ``etc/qcos/qcos.toml`` 文件中的 ``[AI]`` 及�
    - 默认使用简体中文回答。
    '''
 
-提示词、采样温度和最大 Token 均在 Agent 构建时读取；修改配置后需重启
-QCOS 服务才能生效。
+提示词、采样温度、最大 Token 和推理强度均在 Agent 构建时读取；修改配置后需重启
+QCOS 服务才能生效。WebUI 弹窗中的推理强度下拉菜单可对后续请求做动态覆盖，
+无需修改配置或重启服务。
 
 **Embedding 配置**
 
@@ -306,8 +323,9 @@ QCOS 服务才能生效。
 2. 原 ``VISION_*`` 字段移入同一模型项，并显式设置
    ``VISION_ENABLED = true`` （旧版只要配置 VISION_MODEL/PROVIDER 即启用
    视觉，新版必须显式开启）。
-3. ``LLM_TEMPERATURE / LLM_MAX_TOKENS / LLM_MODEL_SETTINGS_ENABLED /
-   LLM_TIMEOUT / SYSTEM_PROMPT / VISION_SYSTEM_PROMPT`` 保留为共享默认，
+3. ``LLM_TEMPERATURE / LLM_MAX_TOKENS / LLM_REASONING_EFFORT /
+   LLM_MODEL_SETTINGS_ENABLED / LLM_TIMEOUT / SYSTEM_PROMPT /
+   VISION_SYSTEM_PROMPT`` 保留为共享默认，
    无需改动；仅当某个模型需要不同取值时才在模型项内覆盖。
 4. AI Agent 启用时 ``MODELS`` 为空会导致启动校验失败。
 

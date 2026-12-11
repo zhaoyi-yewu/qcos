@@ -32,6 +32,7 @@ import pytest
 
 from wy_qcos.api.mcp.mcp_server import (
     _proxy_get,
+    qcos_get_proxy,
     qcos_proxy_get_health,
     qcos_proxy_list_alerts,
     qcos_proxy_list_metric_names,
@@ -150,6 +151,20 @@ class TestProxyHealth:
         data = json.loads(result)
         assert data == fake
         mock_call.assert_awaited_once_with("/v1/metrics", "list_proxies", None)
+
+    @pytest.mark.asyncio
+    async def test_get_one_proxy(self):
+        fake = {"name": "prometheus", "status": "online"}
+        with patch(
+            "wy_qcos.api.mcp.mcp_server._jsonrpc_call",
+            new_callable=AsyncMock,
+            return_value=fake,
+        ) as mock_call:
+            result = await qcos_get_proxy(name="prometheus")
+        assert json.loads(result) == fake
+        mock_call.assert_awaited_once_with(
+            "/v1/metrics", "get_proxy", {"name": "prometheus"}
+        )
 
 
 class TestProxyMetrics:

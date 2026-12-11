@@ -26,7 +26,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -72,6 +72,8 @@ class ChatRequest(BaseModel):
     # Arbitrary provider/URL/key values are NOT accepted - only IDs
     # from GET /v1/ai/models (strict whitelist).
     model_id: str | None = None
+    # Per-request reasoning override; None follows the model's TOML config.
+    reasoning_effort: Literal["low", "medium", "high"] | None = None
 
 
 class SessionCreateRequest(BaseModel):
@@ -138,7 +140,7 @@ async def get_current_user(request: Request) -> dict:
     user = get_current_user_from_token(token, user_manager)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-    return {"user_id": str(user.id), "sub": user.name}
+    return {"user_id": str(user.id), "sub": user.user_name}
 
 
 # ===== Helper functions =====
@@ -189,6 +191,7 @@ def _to_agui_event(event: dict, message_id: str) -> str | None:
                 "toolCallId": event.get("tool_call_id", str(uuid.uuid4())),
                 "toolCallName": event.get("tool", ""),
                 "parentMessageId": message_id,
+                "args": event.get("args", {}),
             },
         )
     elif event_type == "tool_result":
@@ -196,6 +199,7 @@ def _to_agui_event(event: dict, message_id: str) -> str | None:
             "TOOL_CALL_RESULT",
             {
                 "toolCallId": event.get("tool_call_id", ""),
+                "toolCallName": event.get("tool", ""),
                 "content": json.dumps(event.get("result", "")),
             },
         )
@@ -253,6 +257,7 @@ def _build_ai_agent(user_id: str, request: ChatRequest):
             user_id=user_id,
             session_id=request.session_id,
             model_id=request.model_id,
+            reasoning_effort=request.reasoning_effort,
         )
     except UnknownAIModelError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

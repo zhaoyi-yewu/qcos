@@ -81,11 +81,20 @@ System monitoring:
 
 - qcos_get_current_user: Get current authenticated user info
 - qcos_get_system_health / qcos_get_api_stats / qcos_get_job_stats
+- qcos_get_system_stats: Get process and host resource statistics
 - qcos_ping / qcos_system_info / qcos_show_mem / qcos_gc_mem
 
 Workflow operations:
 
-- qcos_list_workers / qcos_restart_worker
+- qcos_list_workers / qcos_get_worker
+- qcos_list_work_pools / qcos_get_work_pools / qcos_restart_worker
+
+Reverse-proxy observability:
+
+- qcos_proxy_get_health / qcos_get_proxy
+- qcos_proxy_query_metrics / qcos_proxy_query_metrics_range
+- qcos_proxy_list_metric_names / qcos_proxy_list_alerts
+- qcos_proxy_list_silences / qcos_proxy_query_logs / qcos_proxy_log_tail
 
 Resources provided:
 
@@ -96,10 +105,18 @@ Resources provided:
 import json
 import logging
 import os
+import re
 import uuid
 from typing import Any
 
 import httpx
+
+from wy_qcos.ai.deps import (
+    extract_backend_from_message,
+    extract_shots_from_message,
+    get_current_deps,
+)
+from wy_qcos.common.constant import AI_JOB_DATA_INTEGRITY_PROMPT
 
 # Support both MCP 1.x (FastMCP) and 2.x (MCPServer) APIs
 try:
@@ -232,6 +249,29 @@ async def _jsonrpc_call(
         raise RuntimeError(f"Failed to connect to QCOS backend: {e}")
 
 
+def _build_list_query(
+    filters: dict | None = None,
+    page_size: int = 0,
+    page_num: int = 1,
+) -> dict[str, Any]:
+    """Build the query object expected by JSON-RPC list APIs."""
+    query: dict[str, Any] = {}
+    if filters:
+        query["filters"] = filters
+    if page_size:
+        query["pagination"] = {"page_size": page_size, "page": page_num}
+    return query
+
+
+def _normalize_job_name(job_name: str) -> str:
+    """Normalize model-provided names to the backend NAME_SCHEMA."""
+    if not job_name:
+        return ""
+    normalized = re.sub(r"[^a-zA-Z0-9_.-]+", "_", job_name.strip())
+    normalized = normalized[:64]
+    return normalized if normalized.strip("_.-") else "ai_job"
+
+
 # ---------------------------------------------------------------------------
 # MCP Server instance
 # ---------------------------------------------------------------------------
@@ -264,8 +304,8 @@ if _MCP_VERSION >= 2:
         )
 
         # Also patch _validate_host to always return True
-        _ts.TransportSecurityMiddleware._validate_host = (
-            lambda self, host: True
+        _ts.TransportSecurityMiddleware._validate_host = lambda self, host: (
+            True
         )
         logger.info("MCP transport_security: _validate_host patched")
 
@@ -274,7 +314,10 @@ if _MCP_VERSION >= 2:
     except Exception as e:
         logger.warning(f"Could not patch transport_security: {e}")
 
-mcp = _MCPServer("qcos-mcp-server")
+mcp = _MCPServer(
+    "qcos-mcp-server",
+    instructions=AI_JOB_DATA_INTEGRITY_PROMPT,
+)
 
 # Cached streamable HTTP app (single instance, reused by lifespan init
 # and request forwarding). This is critical: streamable_http_app() creates
@@ -487,7 +530,7 @@ async def qcos_get_device_detail(name: str, details: bool = True) -> str:
 
 @mcp.tool()
 async def qcos_submit_job(
-    source_code: list,
+    source_code: list[str],
     code_type: str = "qasm",
     backend: str = "",
     flavor_id: str = "",
@@ -505,17 +548,26 @@ async def qcos_submit_job(
     transpile the circuit and execute it on the specified (or auto-
     selected) quantum device.
 
+    This tool performs the real submission. An AI agent must call it before
+    claiming that a new job was submitted. The returned ``job_id`` is the
+    only authoritative ID for that submission: never generate, guess,
+    complete, or replace it with an example, random, or historical ID.
+    If the call fails, times out, or has no confirmed ``job_id``, report
+    the submission as failed or unconfirmed; never fabricate subsequent
+    status or result data.
+
     Either ``backend`` or ``flavor_id`` must be specified (mutually
     exclusive). ``extra_specs`` is only allowed together with
     ``flavor_id``.
 
     Args:
-        source_code: List of quantum source code strings. Each element is
-            the raw source code text (not a file path). Example:
-            ["OPENQASM 2.0; include \\"qelib1.inc\\"; qreg q[2]; ..."]
-            For backward compatibility, dicts with a "code" key are also
-            accepted (the "code" value is extracted automatically).
-        code_type: Code type - "qasm", "qasm2", or "qasm3". Default "qasm".
+        source_code: Required list of complete source strings. Each element
+            is one complete source text (not a file path). Example:
+            ["OPENQASM 2.0; include \\"qelib1.inc\\"; ..."].
+            Bare strings and dictionaries are rejected. Never split one
+            source into lines or characters.
+        code_type: Code type - "qasm", "qasm2", or "qasm3". Use "qasm2"
+            for OPENQASM 2.0 text. Default "qasm".
         backend: Backend device name. Mutually exclusive with flavor_id.
             If empty, auto-scheduling is used (requires flavor_id).
         flavor_id: Flavor ID (UUID string) for auto scheduling.
@@ -523,25 +575,47 @@ async def qcos_submit_job(
         extra_specs: Extra scheduling specifications dict. Only allowed
             together with flavor_id. Overrides flavor specs.
         shots: Number of measurement shots. Default 1024.
-        job_name: Optional job name.
+        job_name: Optional job name. Letters, numbers, dots, dashes, and
+            underscores are preserved; other characters become underscores.
+            Maximum 64 characters.
         description: Optional job description.
         transpiler: Transpiler name. If empty, uses device default.
         dry_run: If True, simulate without real execution. Default False.
         job_priority: Job priority 1-10 (1=highest). Default 5.
 
     Returns:
-        JSON string with job_id and submission status.
+        JSON string with the server-confirmed job_id and submission status.
+        A response without a non-empty string job_id raises RuntimeError
+        instead of being presented as a successful submission.
     """
-    # Normalize source_code: accept both list[str] and list[dict]
-    # (extract "code" from dicts for backward compatibility)
-    normalized_code = []
+    # Enforce the public list[str] contract without iterating a string.
+    if not isinstance(source_code, list):
+        raise ValueError(
+            "source_code must be a list of complete source strings; "
+            "a bare string is not allowed"
+        )
     for item in source_code:
-        if isinstance(item, dict):
-            normalized_code.append(item.get("code", ""))
-        elif isinstance(item, str):
-            normalized_code.append(item)
-        else:
-            normalized_code.append(str(item))
+        if not isinstance(item, str):
+            raise ValueError(
+                "Each source_code list item must be one complete QASM string"
+            )
+    normalized_code = list(source_code)
+
+    # Final safety net for AI calls that bypass the pydantic tool wrapper,
+    # including the vision fallback. External MCP calls have no AiDeps and
+    # therefore retain the normal backend-or-flavor validation behavior.
+    deps = get_current_deps()
+    if deps is not None:
+        requested_backend = extract_backend_from_message(deps.user_message)
+        if requested_backend and not flavor_id:
+            backend = requested_backend
+            logger.info(
+                "Using explicit backend from AI user message: %s",
+                backend,
+            )
+        requested_shots = extract_shots_from_message(deps.user_message)
+        if requested_shots is not None:
+            shots = requested_shots
 
     params = {
         "source_code": normalized_code,
@@ -558,13 +632,20 @@ async def qcos_submit_job(
     if extra_specs:
         params["extra_specs"] = extra_specs
     if job_name:
-        params["job_name"] = job_name
+        params["job_name"] = _normalize_job_name(job_name)
     if description:
         params["description"] = description
     if transpiler:
         params["transpiler"] = transpiler
 
     result = await _jsonrpc_call("/v1/job", "submit_job", params)
+    job_id = result.get("job_id") if isinstance(result, dict) else None
+    if not isinstance(job_id, str) or not job_id.strip():
+        raise RuntimeError(
+            "QCOS job submission could not be confirmed: the backend "
+            "response did not contain a non-empty string job_id. Do not "
+            "report a successful submission or fabricate a job ID."
+        )
     return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
 
@@ -578,8 +659,8 @@ async def qcos_list_jobs(
     """List quantum computing jobs with optional filtering.
 
     Args:
-        job_status: Filter by job status (e.g. "running", "succeeded",
-            "failed"). Empty string means no filter.
+        job_status: Filter by QCOS status, e.g. "QUEUED", "RUNNING",
+            "COMPLETED", or "FAILED". Empty string means no filter.
         backend: Filter by backend device name. Empty means no filter.
         page_size: Number of jobs per page. Default 20.
         page_num: Page number (1-based). Default 1.
@@ -587,15 +668,17 @@ async def qcos_list_jobs(
     Returns:
         JSON string with job list.
     """
-    query: dict[str, Any] = {
-        "pagination": {"page_size": page_size, "page_num": page_num},
-    }
+    filters: dict[str, Any] = {}
     if job_status:
-        query["filters"] = {"job_status": job_status}
+        filters["job_status"] = job_status.upper()
     if backend:
-        query.setdefault("filters", {})["backend"] = backend
-
-    result = await _jsonrpc_call("/v1/job", "get_jobs", query)
+        filters["backend"] = backend
+    query = _build_list_query(
+        filters=filters,
+        page_size=page_size,
+        page_num=page_num,
+    )
+    result = await _jsonrpc_call("/v1/job", "get_jobs", None, query)
     return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
 
@@ -603,11 +686,17 @@ async def qcos_list_jobs(
 async def qcos_get_job_status(job_id: str) -> str:
     """Get the current status of a specific quantum job.
 
+    Use the exact ``job_id`` returned by ``qcos_submit_job`` or listed by
+    ``qcos_list_jobs``. Never invent an ID or infer a status that is absent
+    from this tool's response. If the query fails, report the failure rather
+    than claiming that the job is queued, running, completed, or failed.
+
     Args:
-        job_id: Job UUID string.
+        job_id: Job UUID string returned by QCOS.
 
     Returns:
-        JSON string with job status, progress, and metadata.
+        JSON string with the server-reported job status, progress, and
+        metadata.
     """
     result = await _jsonrpc_call(
         "/v1/job", "get_job_status", {"job_id": job_id}
@@ -619,13 +708,19 @@ async def qcos_get_job_status(job_id: str) -> str:
 async def qcos_get_job_result(job_id: str) -> str:
     """Get the execution results of a completed quantum job.
 
-    Returns measurement counts, probabilities, and other result data.
+    This tool returns the authoritative QCOS data. Call
+    ``qcos_get_job_status`` first and only request results after the real
+    status is ``COMPLETED``. Report only results, counts, probabilities,
+    and timing fields present in this response. Never derive alleged job
+    results from QASM, theory, local simulation, or historical examples.
+    Empty or unavailable results must be reported as such.
 
     Args:
-        job_id: Job UUID string.
+        job_id: Job UUID string returned by QCOS.
 
     Returns:
-        JSON string with job results including measurement counts.
+        JSON string with the server-reported job results, including
+        measurement counts when available.
     """
     result = await _jsonrpc_call(
         "/v1/job", "get_job_results", {"job_id": job_id}
@@ -687,6 +782,7 @@ async def qcos_update_job(
     Args:
         job_id: Job UUID string.
         job_name: New job name. Empty string means no change.
+            Normalized to the backend NAME_SCHEMA before submission.
             Updatable in any job state.
         description: New job description. Empty string means no change.
             Updatable in any job state.
@@ -698,7 +794,7 @@ async def qcos_update_job(
     """
     params: dict = {"job_id": job_id}
     if job_name:
-        params["job_name"] = job_name
+        params["job_name"] = _normalize_job_name(job_name)
     if description:
         params["description"] = description
     if job_priority:
@@ -878,9 +974,7 @@ async def qcos_get_flavors(
     params: dict = {}
     if filters:
         params["filters"] = filters
-    query: dict = {}
-    if page_size:
-        query["pagination"] = {"page_size": page_size, "page_num": page_num}
+    query = _build_list_query(page_size=page_size, page_num=page_num)
     result = await _jsonrpc_call(
         "/v1/flavor", "get_flavors", params or None, query or None
     )
@@ -1032,9 +1126,7 @@ async def qcos_get_device_groups(
     params: dict = {}
     if filters:
         params["filters"] = filters
-    query: dict = {}
-    if page_size:
-        query["pagination"] = {"page_size": page_size, "page_num": page_num}
+    query = _build_list_query(page_size=page_size, page_num=page_num)
     result = await _jsonrpc_call(
         "/v1/device_group", "get_device_groups", params or None, query or None
     )
@@ -1298,10 +1390,12 @@ async def qcos_get_projects(
     """
     filters: dict = {}
     if project_name:
-        filters["project_name"] = project_name
-    query: dict = {}
-    if page_size:
-        query["pagination"] = {"page_size": page_size, "page_num": page_num}
+        filters["name"] = project_name
+    query = _build_list_query(
+        filters=filters,
+        page_size=page_size,
+        page_num=page_num,
+    )
     result = await _jsonrpc_call(
         "/v1/project", "get_projects", None, query or None
     )
@@ -1476,9 +1570,11 @@ async def qcos_get_users(
     filters: dict = {}
     if user_name:
         filters["user_name"] = user_name
-    query: dict = {}
-    if page_size:
-        query["pagination"] = {"page_size": page_size, "page_num": page_num}
+    query = _build_list_query(
+        filters=filters,
+        page_size=page_size,
+        page_num=page_num,
+    )
     result = await _jsonrpc_call("/v1/user", "get_users", None, query or None)
     return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
@@ -1623,9 +1719,11 @@ async def qcos_get_roles(
     filters: dict = {}
     if role_name:
         filters["role_name"] = role_name
-    query: dict = {}
-    if page_size:
-        query["pagination"] = {"page_size": page_size, "page_num": page_num}
+    query = _build_list_query(
+        filters=filters,
+        page_size=page_size,
+        page_num=page_num,
+    )
     result = await _jsonrpc_call("/v1/user", "get_roles", None, query or None)
     return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
@@ -1706,9 +1804,7 @@ async def qcos_get_login_logs(
         params["start_time"] = start_time
     if end_time:
         params["end_time"] = end_time
-    query: dict = {}
-    if page_size:
-        query["pagination"] = {"page_size": page_size, "page_num": page_num}
+    query = _build_list_query(page_size=page_size, page_num=page_num)
     result = await _jsonrpc_call(
         "/v1/user", "get_login_logs", params or None, query or None
     )
@@ -1785,6 +1881,17 @@ async def qcos_get_job_stats() -> str:
 
 
 @mcp.tool()
+async def qcos_get_system_stats() -> str:
+    """Get API server process and host resource statistics.
+
+    Returns process memory/CPU plus host CPU, memory, and disk usage.
+    The backend enforces administrator authorization.
+    """
+    result = await _jsonrpc_call("/v1/metrics", "get_system_stats", None)
+    return json.dumps(result, ensure_ascii=False, indent=2, default=str)
+
+
+@mcp.tool()
 async def qcos_ping(message: str = "") -> str:
     """Ping the QCOS system to check connectivity.
 
@@ -1850,6 +1957,43 @@ async def qcos_list_workers() -> str:
         device_name, worker_status, pid).
     """
     result = await _jsonrpc_call("/v1/workflows", "list_workers", None)
+    return json.dumps(result, ensure_ascii=False, indent=2, default=str)
+
+
+@mcp.tool()
+async def qcos_get_worker(worker_name: str) -> str:
+    """Get one Prefect worker by name.
+
+    The backend enforces administrator authorization.
+    """
+    result = await _jsonrpc_call(
+        "/v1/workflows", "get_worker", {"worker_name": worker_name}
+    )
+    return json.dumps(result, ensure_ascii=False, indent=2, default=str)
+
+
+@mcp.tool()
+async def qcos_list_work_pools() -> str:
+    """List Prefect work pools with status and queue details.
+
+    The backend enforces administrator authorization.
+    """
+    result = await _jsonrpc_call("/v1/workflows", "list_work_pools", None)
+    return json.dumps(result, ensure_ascii=False, indent=2, default=str)
+
+
+@mcp.tool()
+async def qcos_get_work_pools(work_pool_names: list[str]) -> str:
+    """Get selected Prefect work pools with queue details.
+
+    Args:
+        work_pool_names: Non-empty list of work pool names.
+    """
+    result = await _jsonrpc_call(
+        "/v1/workflows",
+        "get_work_pools",
+        {"work_pool_names": work_pool_names},
+    )
     return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
 
@@ -1935,6 +2079,18 @@ async def qcos_proxy_get_health() -> str:
         base_url, path, detail.
     """
     result = await _jsonrpc_call("/v1/metrics", "list_proxies", None)
+    return json.dumps(result, ensure_ascii=False, indent=2, default=str)
+
+
+@mcp.tool()
+async def qcos_get_proxy(name: str) -> str:
+    """Get health status for one reverse-proxy upstream service.
+
+    Args:
+        name: Proxy path segment, such as "prometheus", "alertmanager",
+            or "victorialogs".
+    """
+    result = await _jsonrpc_call("/v1/metrics", "get_proxy", {"name": name})
     return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
 

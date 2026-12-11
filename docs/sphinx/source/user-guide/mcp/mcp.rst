@@ -1,4 +1,4 @@
-MCP服务使用指南
+MCP服务使用指导
 ==================
 
 QCOS 通过 MCP（Model Context Protocol）服务将量子计算能力暴露给 AI 智能体。
@@ -163,6 +163,49 @@ Windsurf 是 Codeium 推出的 AI 编辑器，同样支持 MCP 协议。
 
 4. 保存后点击 **Refresh** 重新加载 MCP 服务器
 
+Kilo Code（VSCode 插件）
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Kilo Code 是一款开源的 VSCode AI 编码助手插件，
+原生支持 MCP 协议，通过 ``streamable-http`` 传输方式接入 MCP 服务器。
+
+1. 在项目根目录创建（或编辑）``.kilo/mcp.json`` 配置文件
+
+2. 添加 QCOS 服务器配置：
+
+.. code-block:: json
+
+   {
+     "mcpServers": {
+       "qcos": {
+         "type": "streamable-http",
+         "url": "http://192.168.1.100:18400/v1/ai/mcp",
+         "timeout": 30000,
+         "autoApprove": [
+           "qcos_login",
+           "qcos_get_version",
+           "qcos_list_devices",
+           "qcos_submit_job",
+           "qcos_get_job_status",
+           "qcos_get_job_result"
+         ],
+         "disabled": false
+       }
+     }
+   }
+
+3. 重新加载 VSCode 窗口（``Ctrl + Shift + P`` → **Developer: Reload Window**），
+   使配置生效
+
+.. note::
+
+   - ``autoApprove`` 列表中的工具调用时不再弹窗确认，
+     可根据安全需要自行裁剪
+   - 配置文件路径：项目根目录下 ``.kilo/mcp.json``，
+     也可使用全局配置 ``~/.kilo/mcp.json``
+   - ``timeout`` 单位为毫秒，默认 30000
+   - 若服务地址变更，仅需修改 ``url`` 字段并重新加载窗口
+
 Zoo Code（PyCharm / VSCode 插件）
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -277,9 +320,63 @@ AI 智能体会调用 ``qcos_get_device_detail(name="dummy")``。
    measure q -> c;
 
 AI 智能体会调用 ``qcos_submit_job``，参数包括：
-- ``source_code``: QASM 代码列表
-- ``backend``: 设备名称（如 ``dummy``）
+- ``source_code``: 必须是 ``list[str]``；每个元素是一条完整 QASM，禁止裸字符串或拆分字符
+- ``backend``: 设备名称（如 ``dummy``），与 ``flavor_id`` 互斥
+- ``flavor_id``: 用于自动调度的资源规格 UUID，与 ``backend`` 互斥
+- ``extra_specs``: 配合 ``flavor_id`` 使用的调度覆盖参数
 - ``shots``: 测量次数（默认 1024）
+- ``job_name``: 可选作业名称；MCP 会将非法字符规范化为下划线，限制为 64 字符
+- ``description``: 可选作业描述
+- ``transpiler``: 可选转译器
+- ``dry_run``: 是否为 dry-run，默认 False；其结果不得冒充真实设备执行结果
+- ``job_priority``: 优先级 1-10，默认 5
+
+作业数据真实性约束
+~~~~~~~~~~~~~~~~~~~~
+
+QCOS MCP 服务级说明和作业工具描述均包含以下强制规则，WebUI AI 智能体即使配置了
+自定义系统提示词，也会自动附加相同规则：
+
+- 提交新作业前必须实际调用 ``qcos_submit_job``，不得用文字或 JSON 示例冒充工具调用。
+- 只能使用该工具真实返回的非空 ``job_id``，禁止自行生成、猜测、补全或改写作业 ID。
+- 调用失败、超时、空响应或缺少有效 ``job_id`` 时，只能报告提交失败或结果未确认，
+  不得声称提交成功。缺少有效 ``job_id`` 的异常响应会由 MCP 工具直接报错。
+- 作业状态必须来自 ``qcos_get_job_status``；只有真实状态为 ``COMPLETED`` 后才能通过
+  ``qcos_get_job_result`` 获取结果。测量计数、概率、执行耗时等不得根据理论推演或
+  本地模拟编造，空结果必须如实说明。
+
+对于“解析量子线路图片为 QASM 2.0，提交到 ``qutip_sim``，``shots=1024`` 并分析结果”
+这类请求，视觉 AI 智能体必须先完整转录图片，再以 ``code_type="qasm2"``、
+``backend="qutip_sim"``、``shots=1024`` 实际调用提交工具。图片无法可靠辨认时不得
+猜测线路并提交；生成 QASM 文本或理论预期结果也不能替代上述真实工具调用链。
+
+执行类请求还会经过后端证据校验：模型未调用工具但输出了完整 QASM 2.0 时，后端会提取
+线路并直接执行一次真实提交；无法提取时才进行一次强制工具调用重试。提交成功且用户要求
+分析结果时，后端直接轮询真实状态并读取结果，最长等待 60 秒。最终作业 ID、状态、测量计数
+和概率仅由真实工具响应生成，模型生成的相关文本会被丢弃。思考区域会展示真实思考增量或
+执行进度说明。自定义浏览器直连模型不具备 QCOS MCP 工具，此类执行请求会被拒绝并提示切换
+内置视觉模型。
+
+WebUI AI 智能体工具范围
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+WebUI AI 智能体通过当前登录用户的认证上下文调用 MCP 工具，并全量注册 MCP Server
+当前暴露的 73 个工具；加上本地受限源码读取工具 ``qcos_read_file``，共 74 个工具。
+覆盖范围包括：
+
+- 设备、作业、版本、项目、Flavor、设备分组、驱动和转译器的查询与管理。
+- 作业提交、取消、删除，以及名称、描述和优先级修改。
+- 用户、角色、密码、认证配置和登录日志管理。
+- 设备状态、校准和选项操作，Worker 重启及垃圾回收。
+- 系统与主机资源统计、工作池和工作队列查询。
+- Prometheus、Alertmanager、VictoriaLogs 查询及代理健康状态。
+
+MCP 工具调用记录显示在回答下方，默认折叠；点击“MCP 工具调用”可查看每次调用的参数、
+返回结果、状态和耗时。密码、Token 和密钥等敏感参数会脱敏显示。
+
+所有接口仍由后端执行原有鉴权，非管理员调用管理员接口会收到权限错误。删除、清空、
+重启、校准、权限或认证配置变更等操作必须基于用户明确要求和真实对象 ID，不得猜测
+目标或扩大范围；密码和 Token 不得写入回答或日志。
 
 查询作业状态
 ~~~~~~~~~~~~~~~~~~~~
@@ -310,9 +407,10 @@ AI 智能体会调用 ``qcos_list_jobs``，可以添加过滤条件：
 
 .. code-block:: text
 
-   请列出状态为 running 的作业
+   请列出状态为 RUNNING 的作业
 
-AI 智能体会调用 ``qcos_list_jobs(job_status="running")``。
+AI 智能体会调用 ``qcos_list_jobs(job_status="RUNNING")``。工具会将用户输入的
+小写状态统一转为后端使用的大写状态。
 
 管理资源规格（Flavor）
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -519,6 +617,8 @@ AI 智能体会调用：
      - API 请求统计
    * - ``qcos_get_job_stats``
      - 作业统计
+   * - ``qcos_get_system_stats``
+     - 进程和主机 CPU/内存/磁盘统计
    * - ``qcos_ping``
      - 连通性检查
    * - ``qcos_system_info``
@@ -529,6 +629,14 @@ AI 智能体会调用：
      - 触发垃圾回收
    * - ``qcos_list_workers``
      - 列出 Worker
+   * - ``qcos_get_worker``
+     - 查看单个 Worker
+   * - ``qcos_list_work_pools``
+     - 列出工作池及队列
+   * - ``qcos_get_work_pools``
+     - 查询指定工作池及队列
+   * - ``qcos_get_proxy``
+     - 查询单个代理上游健康状态
    * - ``qcos_restart_worker``
      - 重启 Worker
 
