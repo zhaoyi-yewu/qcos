@@ -10,10 +10,10 @@ description = "中科酷原 汉原1-Pulse(hanyuan1_pulse)"
 # device_max_qubits = 100
 
 # [Optional] debug
-debug = false
+# debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/hanyuan1_pulse/hanyuan1_pulse.log
+# device_log_file = /var/log/qcos/devices/hanyuan1_pulse/dev-hanyuan1_pulse.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/hanyuan1_pulse/mgr-hanyuan1_pulse.log
@@ -31,14 +31,15 @@ debug = false
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 # [Optional] max job wait time, default value is 604800 seconds (7 days)
-max_job_wait_time = 604800
+# max_job_wait_time = 604800
 
 # [Optional] job query interval, default value is 5 seconds
-job_query_interval = 5
+# job_query_interval = 5
 
+# [Required] backend credentials
 ip_address = "127.0.0.1"
 port = 445
 # file folder shared name
@@ -48,10 +49,11 @@ passowrd = ""
 
 [hanyuan1_pulse.device_monitor]
 # [Optional] enable device monitor
+# enable_device_monitor = false
 enable_device_monitor = false
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/hanyuan1_pulse/monitor-hanyuan1_pulse.log"
+# monitor_log_file = "/var/log/qcos/devices/hanyuan1_pulse/mon-hanyuan1_pulse.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
