@@ -63,10 +63,14 @@ WuYueOs/
 │   ├── rules/                    # 规则文件（core/code/ask）
 │   ├── skills/                   # 技能定义
 │   └── integrations/             # AI 工具集成说明
+├── .claude/                      # Claude Code 项目配置
+│   ├── CLAUDE.md                 # Claude Code 指引入口（导入 AGENTS.md）
+│   ├── rules/                    # Claude Code 规则文件
+│   └── skills/                   # Claude Code 技能定义
 ├── src/wy_qcos/                  # QCOS 后端主源码
+│   ├── ai/                       # AI 智能体与 RAG
+│   ├── alerts/                   # 告警管理
 │   ├── api/                      # RESTful API 接口层
-│   ├── api_server.py             # API server 入口
-│   ├── server.py                 # 服务主入口
 │   ├── cloud/                    # 云端对接
 │   ├── common/                   # 公共工具
 │   ├── db/                       # 数据库模型和仓储
@@ -82,9 +86,13 @@ WuYueOs/
 │   ├── resource_manager/         # 资源管理
 │   ├── scheduler/                # 任务调度
 │   ├── task_manager/             # 任务管理
+│   ├── terminal/                 # 终端会话与沙箱
 │   ├── tests/                    # 单元测试和系统测试
 │   ├── transpiler/               # 量子线路转译
-│   └── user/                     # 用户/权限
+│   ├── user/                     # 用户/权限
+│   ├── api_server.py             # API server 入口
+│   └── server.py                 # 服务主入口
+├── src_cpp/                      # C++ 高性能组件（转译器）
 ├── webui/                        # WebUI 前端工程（Vue 3 + Vite）
 │   ├── src/
 │   │   ├── api/                  # 后端 API 封装
@@ -94,7 +102,6 @@ WuYueOs/
 │   │   └── utils/                # 工具函数
 │   ├── package.json
 │   └── vite.config.js
-├── src_cpp/                      # C++ 高性能组件（转译器）
 ├── etc/                          # 配置文件（qcos.toml、conf.d/）
 ├── docs/sphinx/source/           # Sphinx 文档源码
 ├── build-scripts/                # 构建和部署脚本（含 webui Dockerfile）
@@ -113,6 +120,7 @@ WuYueOs/
 1. **换行符**：LF
 1. **导入规范**：所有 import 在文件顶部，禁止函数内 import（`server.py` 延迟导入除外）
 1. **敏感信息**：密码、Token 等必须脱敏处理，禁止明文输出
+1. **仓库访问路径**：若本仓库位于网络共享上，必须通过 Windows 已有的映射盘符路径读写；禁止使用 UNC 路径（`\\<server>\<share>\...`）直接读写文件，禁止自行挂载新盘符或以其他方式访问。文件读写、git 及其他终端命令一律在映射盘路径下执行
 
 ## 常用命令速查
 
