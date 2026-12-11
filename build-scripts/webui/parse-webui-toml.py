@@ -213,6 +213,9 @@ def write_json(cfg: dict, path: str | Path) -> None:
             # Rewrite to same-origin reverse proxy path; the browser never
             # talks to the raw upstream URL directly.
             "url": f"/api/{ep['name']}",
+            # Used only by request previews and curl export; normal browser
+            # API calls continue to use the same-origin reverse proxy above.
+            "backend_url": ep["url"].rstrip("/"),
             "use_ssl": ep.get("use_ssl", False),
         }
         # Optional direct-access overrides for monitoring backends.

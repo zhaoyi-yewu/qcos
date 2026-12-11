@@ -13,13 +13,24 @@
  * See the Mulan PSL v2 for more details.
  */
 
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import path from 'path'
 import fs from 'fs'
-import http from 'http'
-import https from 'https'
+import os from 'os'
 import { createSvgIconsPlugin } from 'vite-plugin-svg-icons'
+
+// Resolve the effective dev port from CLI first so `npm run dev -- --port ...`
+// also gets its own dependency cache. Sharing node_modules/.vite between
+// concurrent servers can corrupt pre-bundled modules while they are rewritten.
+function resolveDevPort() {
+  const inlinePort = process.argv.find(arg => arg.startsWith('--port='))
+  const portFlag = process.argv.findIndex(arg => arg === '--port')
+  const cliPort = inlinePort
+    ? inlinePort.slice('--port='.length)
+    : portFlag >= 0 ? process.argv[portFlag + 1] : null
+  return Number(cliPort || process.env.WEBUI_LISTEN_PORT || 18401)
+}
 
 /**
  * Dev-server middleware: serve /webui-config.json and /api/<name>/ proxies
@@ -123,6 +134,9 @@ function webuiConfigPlugin() {
                 name: ep.name,
                 alias: ep.alias,
                 url: `/api/${ep.name}`,
+                // Keep the direct QCOS URL for request previews and curl
+                // export; normal browser API calls still use the proxy.
+                backend_url: ep.url.replace(/\/$/, ''),
                 use_ssl: ep.use_ssl
               }
               if (ep.prometheus_url) entry.prometheus_url = ep.prometheus_url
@@ -142,16 +156,20 @@ function webuiConfigPlugin() {
   }
 }
 
-export default defineConfig(({ mode, command }) => {
-  const env = loadEnv(mode, process.cwd(), '')
-
+export default defineConfig(({ command }) => {
   // webuiConfigPlugin reads /etc/qcos/qcos-webui.toml and exposes
   // /webui-config.json + /api/<name>/ proxies via the dev-server middleware.
   // It must NOT run during `vite build` (e.g. inside a Docker builder where
   // /etc/qcos does not exist); only enable it for the dev server.
   const isDev = command === 'serve'
+  const devPort = resolveDevPort()
+  const cacheDir = process.env.WEBUI_VITE_CACHE_DIR ||
+    path.join(os.tmpdir(), 'qcos-webui-vite', String(devPort))
 
   return {
+    // Keep each dev server's optimizer output isolated and off shared network
+    // drives; this avoids partial/stale .vite/deps responses during reloads.
+    cacheDir,
     plugins: [
       vue(),
       createSvgIconsPlugin({
@@ -177,22 +195,36 @@ export default defineConfig(({ mode, command }) => {
       include: [
         '@tdesign-vue-next/chat',
         'tdesign-vue-next',
-        'tdesign-icons-vue-next'
+        'tdesign-icons-vue-next',
+        // Monaco is loaded through dynamic route components. Predeclare every
+        // entry so navigation never triggers a second optimizer pass.
+        '@guolao/vue-monaco-editor',
+        'monaco-editor/esm/vs/editor/editor.api',
+        'monaco-editor/esm/vs/editor/standalone/browser/quickAccess/standaloneGotoLineQuickAccess.js',
+        'monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js',
+        'monaco-editor/esm/vs/editor/contrib/hover/browser/markerHoverParticipant.js'
       ],
       esbuildOptions: {
         // Patch findSectionHeaders.js in pre-bundled deps as well
         alias: {
           'monaco-editor/esm/vs/editor/common/services/findSectionHeaders': path.resolve(__dirname, 'patches/findSectionHeaders.js')
         },
-        // TDesign uses `.mjs` ESM; make sure esbuild honours it.
-        mainFields: ['module', 'jsnext:main', 'jsnext'],
+        // TDesign uses `.mjs` ESM; make sure esbuild honours it. Keep
+        // `main` as the last fallback so legacy nested packages that only
+        // declare a CJS main entry (e.g. posthtml-parser > htmlparser2
+        // 3.10.1) still resolve during dep optimization; without it the
+        // optimizer fails with "Could not resolve" and the dev server
+        // keeps serving a stale bundle.
+        mainFields: ['module', 'jsnext:main', 'jsnext', 'main'],
         resolveExtensions: ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
       }
     },
     server: {
-      port: process.env.WEBUI_LISTEN_PORT || 18401,
+      // note: dep optimizer fallback via main field (see mainFields above)
+      port: devPort,
       host: process.env.WEBUI_LISTEN_IP || 'localhost',
       open: process.env.WEBUI_OPEN_BROWSER === 'true',
+      allowedHosts: true,
       proxy: {
         '/dev-api': {
           target: 'http://127.0.0.1:18400',
@@ -234,3 +266,4 @@ export default defineConfig(({ mode, command }) => {
     }
   }
 })
+
