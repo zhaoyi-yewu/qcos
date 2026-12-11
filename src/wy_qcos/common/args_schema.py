@@ -199,7 +199,8 @@ DEFAULT_DRIVER_CONFIG_SCHEMA = {
 }
 
 # Options schema
+# qem_options is validated strictly by the job route against
+# MitigationManager.build_qem_options_schema(); no loose dict fallback.
 DRIVER_OPTIONS = dict
 TRANSPILER_OPTIONS = dict
 QEC_OPTIONS = dict
-QEM_OPTIONS = dict

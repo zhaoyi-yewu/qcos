@@ -146,6 +146,7 @@ class DriverLogicalQubitBase(DriverGateBase):
             self.provider = LQCloudProvider(
                 api_key=self.token,
                 url=self.url,
+                interactive=False,
             )
             self.backend = self.provider.get_backend(self.qpu_name)
         except Exception as e:

@@ -38,6 +38,7 @@ from wy_qcos.common.config import Config
 from wy_qcos.common.constant import Constant
 from wy_qcos.common.library import Library
 from wy_qcos.common.pagination import parse_query
+from wy_qcos.qem.mitigation_manager import MitigationManager
 from wy_qcos.task_manager import scheduler
 from .dependencies.authentication import (
     auth,
@@ -617,16 +618,19 @@ def submit_job(
                 param_name="qec_options",
             )
 
-    # validate: qem_options
+    # validate: qem_options (strict: unknown technique names or fields
+    # are rejected here instead of being silently skipped at execution
+    # time)
     if qem_options:
         jsonrpc_errors.handle_error_bad_requests(
             module_name,
             func_name,
             Library.validate_schema(
                 qem_options,
-                args_schema.QEM_OPTIONS,
+                MitigationManager.build_qem_options_schema(),
                 allow_none=True,
             ),
+            param_name="qem_options",
         )
 
     # get supported_code_types

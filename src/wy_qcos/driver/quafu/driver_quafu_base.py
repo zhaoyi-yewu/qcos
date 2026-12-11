@@ -302,8 +302,12 @@ class DriverQuafuBase(DriverGateBase):
         if compiler == "None":
             compiler = None
         target_qubits = self.driver_options.get("target_qubits", [])
-        enable_readout_correction = False
-        enable_dynamic_decoupling = None
+        enable_readout_correction = self.driver_options.get(
+            "enable_readout_correction", False
+        )
+        enable_dynamic_decoupling = self.driver_options.get(
+            "enable_dynamic_decoupling", None
+        )
 
         task = {
             "chip": self.chip_name,
@@ -340,11 +344,9 @@ class DriverQuafuBase(DriverGateBase):
 
         # 5. Normalize results
         logger.info("5. normalize results")
-        results = self.convert_results(_results)
+        raw_results, mitigated_counts = self.convert_results(_results)
 
-        enable_raw_results = self.driver_options.get(
-            "enable_raw_results", False
-        )
+        enable_raw_results = self.driver_options.get("enable_raw_results", False)
         raw_results = None
         if enable_raw_results:
             raw_results = _results
@@ -368,8 +370,7 @@ class DriverQuafuBase(DriverGateBase):
         repeat, remainder = divmod(shots, cls.shots_per_repeat)
         if repeat < 1 or remainder:
             raise ValueError(
-                "Quafu shots must be a positive multiple of "
-                f"{cls.shots_per_repeat}"
+                "Quafu shots must be a positive multiple of " f"{cls.shots_per_repeat}"
             )
         return repeat
 
@@ -416,8 +417,7 @@ class DriverQuafuBase(DriverGateBase):
 
         if not isinstance(status, str) or not status:
             raise ValueError(
-                f"Invalid Quafu task status response for {task_id}: "
-                f"{response!r}"
+                f"Invalid Quafu task status response for {task_id}: " f"{response!r}"
             )
 
         expected_statuses = (
@@ -456,14 +456,10 @@ class DriverQuafuBase(DriverGateBase):
 
             if isinstance(response, dict):
                 error_detail = (
-                    error_detail
-                    or response.get("error")
-                    or response.get("message")
+                    error_detail or response.get("error") or response.get("message")
                 )
             if not error_detail and result_fetch_error:
-                error_detail = (
-                    f"failed to fetch remote result: {result_fetch_error}"
-                )
+                error_detail = f"failed to fetch remote result: {result_fetch_error}"
             suffix = f": {error_detail}" if error_detail else ""
             raise ValueError(
                 f"Quafu task {task_id} failed with status {status}{suffix}"
@@ -512,5 +508,26 @@ class DriverQuafuBase(DriverGateBase):
         Returns:
             converted task results
         """
-        dict_result = results["count"]
-        return dict_result
+        # Quafu returns "count" (raw integer counts, always present) and
+        # "corrected" (REM-corrected values, only when correct=True).
+        # "corrected" has been observed in two domains: probabilities
+        # (sum ~= 1) and expected counts (sum ~= shots), and its
+        # unconstrained pseudo-inverse REM emits NEGATIVE values in
+        # either domain. Rescale by total_shots / sum(corrected) so
+        # both domains land in the count domain, and clamp negatives to
+        # zero: the sampling-counts schema and every downstream
+        # consumer (fidelity, aggregation) requires non-negative
+        # integer counts.
+        raw = results["count"]
+        mitigated = raw
+        if isinstance(results, dict):
+            corrected = results.get("corrected")
+            if isinstance(corrected, dict) and corrected:
+                total_shots = sum(raw.values()) if isinstance(raw, dict) else 0
+                corrected_sum = sum(corrected.values())
+                if total_shots > 0 and corrected_sum > 0:
+                    scale = total_shots / corrected_sum
+                    mitigated = {
+                        k: max(0, int(round(v * scale))) for k, v in corrected.items()
+                    }
+        return raw, mitigated
