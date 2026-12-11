@@ -93,8 +93,14 @@ echo ""
 
 # 2. copyright years check
 EXTENSIONS="\.py$|\.sh$|\.vue$|\.js$"
+# Third-party bundled assets that must not carry the QCOS copyright
+# header (their upstream licenses are kept next to the files).
+# Each entry is an exact file path relative to the repository root.
+COPYRIGHT_EXCLUDE_FILES=(
+  "docs/openapi-docs/js/redoc.standalone.js"
+)
 CURRENT_YEAR=$(date +%Y)
-CHANGED_FILES=$(echo "${MR_CHANGED_FILES}" | grep -E "${EXTENSIONS}" || true)
+CHANGED_FILES=$(echo "${MR_CHANGED_FILES}" | grep -E "${EXTENSIONS}" | grep -Fxv -f <(printf '%s\n' "${COPYRIGHT_EXCLUDE_FILES[@]}") || true)
 REGEX="Copyright© 2024-${CURRENT_YEAR} China Mobile \(SuZhou\)(?s).*?qcos is licensed under Mulan PSL v2"
 INVALID_FILES=()
 if [ -z "${CHANGED_FILES}" ]; then
