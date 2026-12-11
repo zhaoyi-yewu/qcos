@@ -262,6 +262,12 @@ export const constantRoutes = [
         meta: { title: '监控中心', icon: 'el-icon-data-analysis' }
       },
       {
+        path: 'alert-config',
+        name: 'AlertConfig',
+        component: () => import('@/views/system/AlertConfig.vue'),
+        meta: { title: '告警配置', icon: 'el-icon-bell' }
+      },
+      {
         path: 'system-info',
         name: 'SystemInfo',
         component: () => import('@/views/system/system_info.vue'),
