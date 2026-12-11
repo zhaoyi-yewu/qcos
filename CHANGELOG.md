@@ -21,6 +21,17 @@
   CLI归入[Workflow]，支持查询Worker详情、Work Pool并发与健康状态，以及队列优先级、启用状态和延迟运行数
 - WebUI设备管理新增独立工作池列表页（位于工作器列表上方）和工作池详情页，
   展示Pool及Queue运行信息，并支持从工作器记录中的工作池名称直接跳转到对应详情页
+- 新增告警配置能力：JSON-RPC /v1/alerts group提供告警规则增删改查，
+  默认规则从qcos-default-alerts.yml导入（默认规则只读、可启停），启用规则物化为
+  Prometheus规则文件并调用/-/reload生效；支持邮箱(SMTP)、钉钉、webhook
+  告警目标的新增、编辑、删除、启停、模板配置与测试发送，敏感配置加密存储；
+  Alertmanager默认通过webhook推送告警到本机QCOS（127.0.0.1:18400），
+  由QCOS向所有启用目标分发通知；WebUI系统监控下新增「告警配置」页面
+- CLI新增告警规则管理命令（create-alert-rule/update-alert-rule/get-alert-rule/
+  list-alert-rules/delete-alert-rules）和告警目标管理命令（create-alert-target/
+  update-alert-target/get-alert-target/list-alert-targets/delete-alert-targets/
+  test-alert-target），规则支持UUID或group_name/alert_name定位、
+  目标支持UUID或名称定位，目标配置以JSON传入且掩码敏感值保留原值
 
 ### 变更功能
 

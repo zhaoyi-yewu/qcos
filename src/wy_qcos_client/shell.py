@@ -5182,6 +5182,1175 @@ class ShowAlerts(ShowOne):
         return CommandHelper.get_table_data(alert, keep_value_none=True)
 
 
+# Alert rule commands
+def _parse_key_value_pairs(items, arg_name):
+    """Parse a list of KEY=VALUE strings into a dict.
+
+    Args:
+        items: list of "KEY=VALUE" strings, or None
+        arg_name: argument name used in error messages
+
+    Returns:
+        dict of parsed pairs, or None when items is empty
+    """
+    if not items:
+        return None
+    result = {}
+    for item in items:
+        if "=" not in item:
+            raise errors.InvalidArguments(
+                f"Invalid {arg_name} format: '{item}'. Must be 'key=value'"
+            )
+        key, value = item.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise errors.InvalidArguments(
+                f"Invalid {arg_name} format: '{item}'. Empty key"
+            )
+        result[key] = value.strip()
+    return result
+
+
+def _parse_json_object(raw_value, arg_name):
+    """Parse a JSON object string argument.
+
+    Args:
+        raw_value: JSON string
+        arg_name: argument name used in error messages
+
+    Returns:
+        Parsed dict
+    """
+    try:
+        value = json.loads(raw_value)
+    except json.decoder.JSONDecodeError as exc:
+        raise errors.InvalidArguments(
+            f"Invalid argument: {arg_name} (must be a JSON object)"
+        ) from exc
+    if not isinstance(value, dict):
+        raise errors.InvalidArguments(
+            f"Invalid argument: {arg_name} (must be a JSON object)"
+        )
+    return value
+
+
+def _build_rule_labels(parsed_args):
+    """Build the labels dict from --label and --severity arguments.
+
+    Args:
+        parsed_args: parsed command line arguments
+
+    Returns:
+        labels dict, or None when neither option is given
+    """
+    labels = _parse_key_value_pairs(parsed_args.label, "label")
+    severity = getattr(parsed_args, "severity", None)
+    if severity:
+        labels = labels or {}
+        labels["severity"] = severity
+    return labels
+
+
+class CreateAlertRule(Command):
+    """Create a user alert rule and sync it to Prometheus."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "alert_name",
+            type=str,
+            help="Alert name ([a-zA-Z_][a-zA-Z0-9_]*)",
+        )
+        parser.add_argument(
+            "--group-name",
+            dest="group_name",
+            type=str,
+            required=True,
+            help="Prometheus rule group name",
+        )
+        parser.add_argument(
+            "--expr",
+            dest="expr",
+            type=str,
+            required=True,
+            help="PromQL expression, e.g. 'up == 0'",
+        )
+        parser.add_argument(
+            "--for-duration",
+            dest="for_duration",
+            type=str,
+            default="",
+            help="For duration '<number>[smhdwy]', e.g. 5m; "
+            "empty means 0 (default: empty)",
+        )
+        parser.add_argument(
+            "--severity",
+            dest="severity",
+            type=str,
+            choices=["critical", "warning", "info"],
+            default=None,
+            help="Alert severity stored as labels.severity",
+        )
+        parser.add_argument(
+            "--label",
+            dest="label",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Rule label (can be specified multiple times), "
+            "e.g. --label severity=critical team=quantum",
+        )
+        parser.add_argument(
+            "--annotation",
+            dest="annotation",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Rule annotation (can be specified multiple times), "
+            "e.g. --annotation summary='Device offline'",
+        )
+        parser.add_argument(
+            "--disabled",
+            dest="enabled",
+            action="store_false",
+            default=True,
+            help="Create the rule in disabled state (default: enabled)",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        labels = _build_rule_labels(parsed_args)
+        annotations = _parse_key_value_pairs(
+            parsed_args.annotation, "annotation"
+        )
+
+        status_code, reason, text, result = self.app.client.create_alert_rule(
+            parsed_args.group_name,
+            parsed_args.alert_name,
+            parsed_args.expr,
+            for_duration=parsed_args.for_duration,
+            labels=labels,
+            annotations=annotations,
+            enabled=parsed_args.enabled,
+        )
+        results = CommandHelper.check_results(
+            resource, "create_alert_rule", status_code, reason, text
+        )
+        print(f"Alert rule created: {results.get('id', None)}")
+
+
+class UpdateAlertRule(Command):
+    """Update an alert rule by ID or group_name/alert_name.
+
+    Default rules are read-only except for the enabled flag; use
+    --enable/--disable to toggle them. --label/--annotation replace
+    the whole labels/annotations dicts.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "rule_id",
+            type=str,
+            help="Alert rule ID (UUID) or 'group_name/alert_name'",
+        )
+        parser.add_argument(
+            "--group-name",
+            dest="group_name",
+            type=str,
+            default=None,
+            help="Prometheus rule group name",
+        )
+        parser.add_argument(
+            "--alert-name",
+            dest="alert_name",
+            type=str,
+            default=None,
+            help="Alert name",
+        )
+        parser.add_argument(
+            "--expr",
+            dest="expr",
+            type=str,
+            default=None,
+            help="PromQL expression",
+        )
+        parser.add_argument(
+            "--for-duration",
+            dest="for_duration",
+            type=str,
+            default=None,
+            help="For duration '<number>[smhdwy]', e.g. 5m; pass '' to clear",
+        )
+        parser.add_argument(
+            "--severity",
+            dest="severity",
+            type=str,
+            choices=["critical", "warning", "info"],
+            default=None,
+            help="Alert severity stored as labels.severity",
+        )
+        parser.add_argument(
+            "--label",
+            dest="label",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Rule label (can be specified multiple times, "
+            "replaces all existing labels), "
+            "e.g. --label severity=warning",
+        )
+        parser.add_argument(
+            "--annotation",
+            dest="annotation",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Rule annotation (can be specified multiple times, "
+            "replaces all existing annotations), "
+            "e.g. --annotation summary='Device offline'",
+        )
+        mx = parser.add_mutually_exclusive_group()
+        mx.add_argument(
+            "--enable",
+            dest="enabled",
+            action="store_true",
+            default=None,
+            help="Enable the rule",
+        )
+        mx.add_argument(
+            "--disable",
+            dest="enabled",
+            action="store_false",
+            default=None,
+            help="Disable the rule",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        rule_id = Client.resolve_alert_rule_id(
+            self.app.client, parsed_args.rule_id
+        )
+
+        # labels/annotations: _UNSET when not specified
+        labels = _UNSET
+        if parsed_args.label is not None or parsed_args.severity is not None:
+            labels = _build_rule_labels(parsed_args) or {}
+        annotations = _UNSET
+        if parsed_args.annotation is not None:
+            annotations = (
+                _parse_key_value_pairs(parsed_args.annotation, "annotation")
+                or {}
+            )
+        enabled = _UNSET
+        if parsed_args.enabled is not None:
+            enabled = parsed_args.enabled
+
+        # at least one field must be specified
+        if (
+            parsed_args.group_name is None
+            and parsed_args.alert_name is None
+            and parsed_args.expr is None
+            and parsed_args.for_duration is None
+            and labels is _UNSET
+            and annotations is _UNSET
+            and enabled is _UNSET
+        ):
+            raise errors.InvalidArguments(
+                "At least one field to update must be specified"
+            )
+
+        status_code, reason, text, result = self.app.client.update_alert_rule(
+            rule_id,
+            group_name=(
+                parsed_args.group_name
+                if parsed_args.group_name is not None
+                else _UNSET
+            ),
+            alert_name=(
+                parsed_args.alert_name
+                if parsed_args.alert_name is not None
+                else _UNSET
+            ),
+            expr=(
+                parsed_args.expr if parsed_args.expr is not None else _UNSET
+            ),
+            for_duration=(
+                parsed_args.for_duration
+                if parsed_args.for_duration is not None
+                else _UNSET
+            ),
+            labels=labels,
+            annotations=annotations,
+            enabled=enabled,
+        )
+        results = CommandHelper.check_results(
+            resource, "update_alert_rule", status_code, reason, text
+        )
+        print(f"Alert rule updated: {results.get('id', None)}")
+
+
+class GetAlertRule(ShowOne):
+    """Get alert rule by ID or group_name/alert_name."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "rule_id",
+            type=str,
+            help="Alert rule ID (UUID) or 'group_name/alert_name'",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        rule_id = Client.resolve_alert_rule_id(
+            self.app.client, parsed_args.rule_id
+        )
+
+        status_code, reason, text, result = self.app.client.get_alert_rule(
+            rule_id
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_alert_rule", status_code, reason, text
+        )
+        table_values = CommandHelper.get_table_data(
+            json_results, keep_value_none=True
+        )
+        return table_values
+
+
+class GetAlertRules(Lister):
+    """Get alert rule list (default rules and user rules)."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--group-name",
+            dest="group_name",
+            type=str,
+            default=None,
+            help="Filter by rule group name (exact match)",
+        )
+        parser.add_argument(
+            "--alert-name",
+            dest="alert_name",
+            type=str,
+            default=None,
+            help="Filter by alert name (exact match)",
+        )
+        parser.add_argument(
+            "--severity",
+            dest="severity",
+            type=str,
+            choices=["critical", "warning", "info"],
+            default=None,
+            help="Filter by severity (labels.severity)",
+        )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,alert_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter enabled=true --filter is_default=false",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search '%%cpu%%'. "
+            "Searches: alert_name, group_name, expr",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        header_list = [
+            "id",
+            "group_name",
+            "alert_name",
+            "severity",
+            "enabled",
+            "is_default",
+            "for_duration",
+            "expr",
+        ]
+
+        filters = {}
+        if parsed_args.group_name:
+            filters["group_name"] = parsed_args.group_name
+        if parsed_args.alert_name:
+            filters["alert_name"] = parsed_args.alert_name
+        if parsed_args.severity:
+            filters["severity"] = parsed_args.severity
+        # Merge generic --filter key=value pairs
+        extra_filters = CommandHelper.parse_filters(parsed_args.filters)
+        if extra_filters:
+            filters.update(extra_filters)
+
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
+        status_code, reason, text, result = self.app.client.get_alert_rules(
+            filters=filters if filters else None,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_alert_rules", status_code, reason, text
+        )
+
+        # Handle paginated response
+        is_paginated = False
+        page_info = {}
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            json_results = json_results.get("items", [])
+
+        # Flatten labels.severity for display
+        if json_results:
+            for rule in json_results:
+                rule["severity"] = (rule.get("labels") or {}).get(
+                    "severity", ""
+                )
+        table_values = CommandHelper.get_table_list_data(
+            json_results, header_list
+        )
+        if not json_results:
+            print("No alert rules found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
+        else:
+            self.extra_messages = f"Total alert rules: {len(json_results)}\n"
+        return table_values
+
+
+class DeleteAlertRules(Command):
+    """Delete user alert rules by IDs or group_name/alert_name (batch).
+
+    Accepts a comma-separated list of rule IDs (UUIDs) or
+    'group_name/alert_name' identifiers, or the keyword 'all' to
+    delete all user rules. Default rules cannot be deleted; the
+    corresponding items fail with an explanatory error.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "rule_ids",
+            type=str,
+            help=(
+                "Alert rule IDs or 'group_name/alert_name' to delete. "
+                "Use comma-separated values for multiple, "
+                "or 'all' to delete all alert rules"
+            ),
+        )
+        parser.add_argument(
+            "-y",
+            "--yes",
+            default=False,
+            dest="assume_yes",
+            action="store_true",
+            help="Answer yes for all questions",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        rule_ids_input = parsed_args.rule_ids
+        assume_yes = parsed_args.assume_yes
+
+        rule_id_list = []
+        if rule_ids_input.lower() == "all":
+            # get all alert rule ids
+            status_code, reason, text, result = (
+                self.app.client.get_alert_rules()
+            )
+            json_results = CommandHelper.check_results(
+                resource, "get_alert_rules", status_code, reason, text
+            )
+            if json_results:
+                for rule_info in json_results:
+                    rule_id_list.append(rule_info["id"])
+            if not assume_yes:
+                confirmed = click.confirm(
+                    "Are you sure to delete all alert rules?",
+                    default=False,
+                )
+                if not confirmed:
+                    print("User cancelled operation, abort!")
+                    return
+        else:
+            # parse rule ids/names
+            id_str_list = rule_ids_input.split(",")
+            for item in id_str_list:
+                item = item.strip()
+                if not item:
+                    continue
+                rule_id = Client.resolve_alert_rule_id(self.app.client, item)
+                rule_id_list.append(rule_id)
+
+        if not rule_id_list:
+            print("No alert rules to delete")
+            return
+
+        if not assume_yes and rule_ids_input.lower() != "all":
+            confirmed = click.confirm(
+                f"Are you sure to delete {len(rule_id_list)} alert rule(s)?",
+                default=False,
+            )
+            if not confirmed:
+                print("User cancelled operation, abort!")
+                return
+
+        status_code, reason, text, result = self.app.client.delete_alert_rules(
+            rule_id_list
+        )
+        json_results = CommandHelper.check_results(
+            resource, "delete_alert_rules", status_code, reason, text
+        )
+
+        # print results
+        success_count = 0
+        fail_count = 0
+        if json_results and isinstance(json_results, dict):
+            results = json_results.get("results", [])
+        elif json_results and isinstance(json_results, list):
+            results = json_results
+        else:
+            results = []
+        for r in results:
+            rid = r.get("rule_id", "unknown")
+            if r.get("success"):
+                success_count += 1
+                print(f"Alert rule {rid} deleted successfully")
+            else:
+                fail_count += 1
+                print(
+                    f"Alert rule {rid} delete failed: "
+                    f"{r.get('error', 'unknown error')}"
+                )
+        print(f"Total: {success_count} succeeded, {fail_count} failed")
+
+
+# Alert target commands
+class CreateAlertTarget(Command):
+    """Create an alert notification target.
+
+    The config JSON keys depend on the target type:
+    email requires smtp_host, smtp_from, receivers (optional:
+    smtp_port, smtp_username, smtp_password, use_tls, use_ssl);
+    dingtalk requires webhook_url (optional: secret, at_mobiles,
+    at_all, rate_limit_per_minute); webhook requires url
+    (optional: method, headers).
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument("name", type=str, help="Target name (unique)")
+        parser.add_argument(
+            "--type",
+            dest="target_type",
+            type=str,
+            required=True,
+            choices=["email", "dingtalk", "webhook"],
+            help="Target type",
+        )
+        parser.add_argument(
+            "--config",
+            dest="config",
+            type=str,
+            required=True,
+            help="Target configuration as a JSON object string, e.g. "
+            '\'{"webhook_url": "https://oapi.dingtalk.com/robot/..."}\'',
+        )
+        parser.add_argument(
+            "--enable",
+            dest="enabled",
+            action="store_true",
+            default=False,
+            help="Enable the target on creation (default: disabled)",
+        )
+        parser.add_argument(
+            "--template",
+            dest="template",
+            type=str,
+            default=None,
+            help="Notification content template ($var syntax); "
+            "empty uses the default template",
+        )
+        parser.add_argument(
+            "--subject-template",
+            dest="subject_template",
+            type=str,
+            default=None,
+            help="Email subject template ($var syntax)",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        config = _parse_json_object(parsed_args.config, "config")
+
+        status_code, reason, text, result = (
+            self.app.client.create_alert_target(
+                parsed_args.name,
+                parsed_args.target_type,
+                enabled=parsed_args.enabled,
+                config=config,
+                template=parsed_args.template,
+                subject_template=parsed_args.subject_template,
+            )
+        )
+        results = CommandHelper.check_results(
+            resource, "create_alert_target", status_code, reason, text
+        )
+        print(f"Alert target created: {results.get('id', None)}")
+
+
+class UpdateAlertTarget(Command):
+    """Update an alert notification target by ID or name.
+
+    --config replaces the whole configuration dict. Secret values
+    submitted with the mask placeholder '********' keep their stored
+    value. For nullable template fields, use --<key> to update the
+    value, or --unset-<key> to clear it.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "target_id",
+            type=str,
+            help="Alert target ID (UUID) or target name",
+        )
+        parser.add_argument(
+            "--name", type=str, default=None, help="Target name"
+        )
+        parser.add_argument(
+            "--type",
+            dest="target_type",
+            type=str,
+            default=None,
+            choices=["email", "dingtalk", "webhook"],
+            help="Target type",
+        )
+        parser.add_argument(
+            "--config",
+            dest="config",
+            type=str,
+            default=None,
+            help="Target configuration as a JSON object string "
+            "(replaces existing config)",
+        )
+        mx = parser.add_mutually_exclusive_group()
+        mx.add_argument(
+            "--enable",
+            dest="enabled",
+            action="store_true",
+            default=None,
+            help="Enable the target",
+        )
+        mx.add_argument(
+            "--disable",
+            dest="enabled",
+            action="store_false",
+            default=None,
+            help="Disable the target",
+        )
+        # template: --template vs --unset-template
+        mx = parser.add_mutually_exclusive_group()
+        mx.add_argument(
+            "--template",
+            dest="template",
+            type=str,
+            default=None,
+            help="Notification content template ($var syntax)",
+        )
+        mx.add_argument(
+            "--unset-template",
+            dest="unset_template",
+            action="store_true",
+            default=False,
+            help="Unset the content template "
+            "(fall back to the default template)",
+        )
+        # subject_template: --subject-template vs --unset-subject-template
+        mx = parser.add_mutually_exclusive_group()
+        mx.add_argument(
+            "--subject-template",
+            dest="subject_template",
+            type=str,
+            default=None,
+            help="Email subject template ($var syntax)",
+        )
+        mx.add_argument(
+            "--unset-subject-template",
+            dest="unset_subject_template",
+            action="store_true",
+            default=False,
+            help="Unset the email subject template",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        target_id = Client.resolve_alert_target_id(
+            self.app.client, parsed_args.target_id
+        )
+
+        # config: parse JSON when specified
+        config = _UNSET
+        if parsed_args.config is not None:
+            config = _parse_json_object(parsed_args.config, "config")
+
+        # enabled: update or omit
+        enabled = _UNSET
+        if parsed_args.enabled is not None:
+            enabled = parsed_args.enabled
+
+        # template: update, unset, or omit
+        template = _UNSET
+        if parsed_args.unset_template:
+            template = None
+        elif parsed_args.template is not None:
+            template = parsed_args.template
+
+        # subject_template: update, unset, or omit
+        subject_template = _UNSET
+        if parsed_args.unset_subject_template:
+            subject_template = None
+        elif parsed_args.subject_template is not None:
+            subject_template = parsed_args.subject_template
+
+        # at least one field must be specified
+        if (
+            parsed_args.name is None
+            and parsed_args.target_type is None
+            and config is _UNSET
+            and enabled is _UNSET
+            and template is _UNSET
+            and subject_template is _UNSET
+        ):
+            raise errors.InvalidArguments(
+                "At least one field to update must be specified"
+            )
+
+        status_code, reason, text, result = (
+            self.app.client.update_alert_target(
+                target_id,
+                name=(
+                    parsed_args.name
+                    if parsed_args.name is not None
+                    else _UNSET
+                ),
+                target_type=(
+                    parsed_args.target_type
+                    if parsed_args.target_type is not None
+                    else _UNSET
+                ),
+                enabled=enabled,
+                config=config,
+                template=template,
+                subject_template=subject_template,
+            )
+        )
+        results = CommandHelper.check_results(
+            resource, "update_alert_target", status_code, reason, text
+        )
+        print(f"Alert target updated: {results.get('id', None)}")
+
+
+class GetAlertTarget(ShowOne):
+    """Get alert notification target by ID or name.
+
+    Secret config values are masked by the server.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "target_id",
+            type=str,
+            help="Alert target ID (UUID) or target name",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        target_id = Client.resolve_alert_target_id(
+            self.app.client, parsed_args.target_id
+        )
+
+        status_code, reason, text, result = self.app.client.get_alert_target(
+            target_id
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_alert_target", status_code, reason, text
+        )
+        table_values = CommandHelper.get_table_data(
+            json_results, keep_value_none=True
+        )
+        return table_values
+
+
+class GetAlertTargets(Lister):
+    """Get alert notification target list (secrets masked)."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--name",
+            dest="name",
+            type=str,
+            default=None,
+            help="Filter by target name (exact match)",
+        )
+        parser.add_argument(
+            "--type",
+            dest="target_type",
+            type=str,
+            choices=["email", "dingtalk", "webhook"],
+            default=None,
+            help="Filter by target type",
+        )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), e.g. --filter enabled=true",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search '%%ops%%'. "
+            "Searches: name, target_type",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        header_list = [
+            "id",
+            "name",
+            "target_type",
+            "enabled",
+            "config",
+        ]
+
+        filters = {}
+        if parsed_args.name:
+            filters["name"] = parsed_args.name
+        if parsed_args.target_type:
+            filters["target_type"] = parsed_args.target_type
+        # Merge generic --filter key=value pairs
+        extra_filters = CommandHelper.parse_filters(parsed_args.filters)
+        if extra_filters:
+            filters.update(extra_filters)
+
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
+        status_code, reason, text, result = self.app.client.get_alert_targets(
+            filters=filters if filters else None,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_alert_targets", status_code, reason, text
+        )
+
+        # Handle paginated response
+        is_paginated = False
+        page_info = {}
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            json_results = json_results.get("items", [])
+
+        # Render config dicts as compact JSON for the table
+        if json_results:
+            for target in json_results:
+                if isinstance(target.get("config"), dict):
+                    target["config"] = json.dumps(
+                        target["config"], ensure_ascii=False
+                    )
+        table_values = CommandHelper.get_table_list_data(
+            json_results, header_list
+        )
+        if not json_results:
+            print("No alert targets found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
+        else:
+            self.extra_messages = f"Total alert targets: {len(json_results)}\n"
+        return table_values
+
+
+class DeleteAlertTargets(Command):
+    """Delete alert notification targets by IDs or names (batch).
+
+    Accepts a comma-separated list of target IDs (UUIDs) or names,
+    or the keyword 'all' to delete all alert targets.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "target_ids",
+            type=str,
+            help=(
+                "Alert target IDs or names to delete. "
+                "Use comma-separated values for multiple, "
+                "or 'all' to delete all alert targets"
+            ),
+        )
+        parser.add_argument(
+            "-y",
+            "--yes",
+            default=False,
+            dest="assume_yes",
+            action="store_true",
+            help="Answer yes for all questions",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        target_ids_input = parsed_args.target_ids
+        assume_yes = parsed_args.assume_yes
+
+        target_id_list = []
+        if target_ids_input.lower() == "all":
+            # get all alert target ids
+            status_code, reason, text, result = (
+                self.app.client.get_alert_targets()
+            )
+            json_results = CommandHelper.check_results(
+                resource, "get_alert_targets", status_code, reason, text
+            )
+            if json_results:
+                for target_info in json_results:
+                    target_id_list.append(target_info["id"])
+            if not assume_yes:
+                confirmed = click.confirm(
+                    "Are you sure to delete all alert targets?",
+                    default=False,
+                )
+                if not confirmed:
+                    print("User cancelled operation, abort!")
+                    return
+        else:
+            # parse target ids/names
+            id_str_list = target_ids_input.split(",")
+            for item in id_str_list:
+                item = item.strip()
+                if not item:
+                    continue
+                target_id = Client.resolve_alert_target_id(
+                    self.app.client, item
+                )
+                target_id_list.append(target_id)
+
+        if not target_id_list:
+            print("No alert targets to delete")
+            return
+
+        if not assume_yes and target_ids_input.lower() != "all":
+            confirmed = click.confirm(
+                f"Are you sure to delete {len(target_id_list)} "
+                "alert target(s)?",
+                default=False,
+            )
+            if not confirmed:
+                print("User cancelled operation, abort!")
+                return
+
+        status_code, reason, text, result = (
+            self.app.client.delete_alert_targets(target_id_list)
+        )
+        json_results = CommandHelper.check_results(
+            resource, "delete_alert_targets", status_code, reason, text
+        )
+
+        # print results
+        success_count = 0
+        fail_count = 0
+        if json_results and isinstance(json_results, dict):
+            results = json_results.get("results", [])
+        elif json_results and isinstance(json_results, list):
+            results = json_results
+        else:
+            results = []
+        for r in results:
+            tid = r.get("target_id", "unknown")
+            if r.get("success"):
+                success_count += 1
+                print(f"Alert target {tid} deleted successfully")
+            else:
+                fail_count += 1
+                print(
+                    f"Alert target {tid} delete failed: "
+                    f"{r.get('error', 'unknown error')}"
+                )
+        print(f"Total: {success_count} succeeded, {fail_count} failed")
+
+
+class TestAlertTarget(Command):
+    """Send a test notification to a stored alert target."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "target_id",
+            type=str,
+            help="Alert target ID (UUID) or target name",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        target_id = Client.resolve_alert_target_id(
+            self.app.client, parsed_args.target_id
+        )
+
+        status_code, reason, text, result = self.app.client.test_alert_target(
+            target_id
+        )
+        json_results = CommandHelper.check_results(
+            resource, "test_alert_target", status_code, reason, text
+        )
+        if json_results.get("success"):
+            print(f"Test notification sent to target {target_id}")
+        else:
+            print(
+                f"Test notification to target {target_id} failed: "
+                f"{json_results.get('error', 'unknown error')}"
+            )
+
+
 # Flavor commands
 class CreateFlavor(Command):
     """Create flavor (preset scheduling policy)."""
@@ -6857,6 +8026,17 @@ command_manager.add_command("get-proxy", GetProxy)
 # alerts command
 command_manager.add_command("list-alerts", ListAlerts)
 command_manager.add_command("show-alerts", ShowAlerts)
+command_manager.add_command("create-alert-rule", CreateAlertRule)
+command_manager.add_command("update-alert-rule", UpdateAlertRule)
+command_manager.add_command("get-alert-rule", GetAlertRule)
+command_manager.add_command("list-alert-rules", GetAlertRules)
+command_manager.add_command("delete-alert-rules", DeleteAlertRules)
+command_manager.add_command("create-alert-target", CreateAlertTarget)
+command_manager.add_command("update-alert-target", UpdateAlertTarget)
+command_manager.add_command("get-alert-target", GetAlertTarget)
+command_manager.add_command("list-alert-targets", GetAlertTargets)
+command_manager.add_command("delete-alert-targets", DeleteAlertTargets)
+command_manager.add_command("test-alert-target", TestAlertTarget)
 # ai command
 command_manager.add_command("ai-ask", AiAsk)
 command_manager.add_command("ai-chat", AiChat)

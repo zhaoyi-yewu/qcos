@@ -96,6 +96,7 @@ class Client:
         self.workflows_url = f"{endpoint_url}/workflows"
         self.metrics_url = f"{endpoint_url}/metrics"
         self.alertmanager_url = f"{endpoint_url}/proxy/alertmanager"
+        self.alerts_url = f"{endpoint_url}/alerts"
         self.flavor_url = f"{endpoint_url}/flavor"
         self.device_group_url = f"{endpoint_url}/device_group"
 
@@ -2153,6 +2154,442 @@ class Client:
             raise errors.GenericException(
                 "Invalid JSON response from alert manager"
             ) from exc
+
+    # [Alert Rules]
+    def create_alert_rule(
+        self,
+        group_name,
+        alert_name,
+        expr,
+        *,
+        for_duration="",
+        labels=None,
+        annotations=None,
+        enabled=True,
+    ):
+        """Create a user alert rule and sync it to Prometheus.
+
+        Args:
+            group_name: Prometheus rule group name
+            alert_name: alert name ([a-zA-Z_][a-zA-Z0-9_]*)
+            expr: PromQL expression
+            for_duration: for duration, e.g. '5m'; empty means 0
+            labels: rule labels dict (e.g. {"severity": "critical"})
+            annotations: rule annotations dict (summary/description)
+            enabled: whether the rule is enabled
+
+        Returns:
+            create_alert_rule result
+        """
+        method_name = "create_alert_rule"
+        data = {
+            "group_name": group_name,
+            "alert_name": alert_name,
+            "expr": expr,
+            "for_duration": for_duration,
+            "enabled": enabled,
+        }
+        if labels is not None:
+            data["labels"] = labels
+        if annotations is not None:
+            data["annotations"] = annotations
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def update_alert_rule(
+        self,
+        rule_id,
+        *,
+        group_name=_UNSET,
+        alert_name=_UNSET,
+        expr=_UNSET,
+        for_duration=_UNSET,
+        labels=_UNSET,
+        annotations=_UNSET,
+        enabled=_UNSET,
+    ):
+        """Update an alert rule by ID.
+
+        Fields default to _UNSET (omitted from the request); pass a
+        value to update it. Default rules only accept ``enabled``.
+
+        Args:
+            rule_id: alert rule UUID
+            group_name: rule group name (_UNSET skips)
+            alert_name: alert name (_UNSET skips)
+            expr: PromQL expression (_UNSET skips)
+            for_duration: for duration, e.g. '5m' (_UNSET skips)
+            labels: rule labels dict, replaces existing labels
+                (_UNSET skips)
+            annotations: rule annotations dict, replaces existing
+                annotations (_UNSET skips)
+            enabled: enable flag (_UNSET skips)
+
+        Returns:
+            update_alert_rule result
+        """
+        method_name = "update_alert_rule"
+        data = {"rule_id": str(rule_id)}
+        if group_name is not _UNSET:
+            data["group_name"] = group_name
+        if alert_name is not _UNSET:
+            data["alert_name"] = alert_name
+        if expr is not _UNSET:
+            data["expr"] = expr
+        if for_duration is not _UNSET:
+            data["for_duration"] = for_duration
+        if labels is not _UNSET:
+            data["labels"] = labels
+        if annotations is not _UNSET:
+            data["annotations"] = annotations
+        if enabled is not _UNSET:
+            data["enabled"] = enabled
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alert_rule(self, rule_id):
+        """Get an alert rule by ID.
+
+        Args:
+            rule_id: alert rule UUID
+
+        Returns:
+            get_alert_rule result
+        """
+        method_name = "get_alert_rule"
+        data = {"rule_id": str(rule_id)}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alert_rules(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
+        """Get alert rules with optional filtering.
+
+        Args:
+            filters: Optional filter conditions dictionary. Supported
+                keys: group_name, alert_name, enabled, is_default,
+                severity
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "alert_name"]
+            search: global search keyword for OR fuzzy matching
+
+        Returns:
+            get_alert_rules result
+        """
+        method_name = "get_alert_rules"
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
+        return status_code, reason, text, result
+
+    def delete_alert_rules(self, rule_ids):
+        """Delete user alert rules by IDs (batch).
+
+        Default rules cannot be deleted; the corresponding items
+        fail with an explanatory error.
+
+        Args:
+            rule_ids: list of alert rule UUIDs
+
+        Returns:
+            delete_alert_rules result
+        """
+        method_name = "delete_alert_rules"
+        data = {"rule_ids": [str(rid) for rid in rule_ids]}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    @staticmethod
+    def resolve_alert_rule_id(client, rule_identifier):
+        """Resolve rule_id from either UUID or group_name/alert_name.
+
+        If rule_identifier is a valid UUID, return it directly.
+        Otherwise, treat it as ``group_name/alert_name`` and fetch the
+        rule ID from the server via get_alert_rules().
+
+        Args:
+            client: The QCOS client instance
+            rule_identifier: Either a rule UUID or
+                ``group_name/alert_name``
+
+        Returns:
+            The rule UUID
+        """
+        try:
+            uuid.UUID(rule_identifier)
+            return rule_identifier
+        except ValueError:
+            parts = rule_identifier.split("/", 1)
+            if len(parts) != 2 or not all(parts):
+                raise errors.GenericException(
+                    f"Invalid alert rule identifier: '{rule_identifier}'. "
+                    "Must be a valid UUID or 'group_name/alert_name'"
+                )
+            group_name, alert_name = parts
+            status_code, reason, text, result = client.get_alert_rules(
+                filters={"group_name": group_name, "alert_name": alert_name}
+            )
+            if status_code != HttpCode.SUCCESS_OK:
+                raise errors.GenericException(
+                    f"Failed to fetch alert rules: {reason}"
+                )
+
+            rules_data = json.loads(text)
+            if "result" in rules_data and rules_data["result"]:
+                rules = rules_data["result"]
+                if isinstance(rules, dict):
+                    rules = rules.get("items", [])
+                if rules:
+                    return rules[0].get("id")
+
+            if "error" in rules_data and rules_data["error"]:
+                error_info = rules_data["error"]
+                err_msg = (
+                    f"{error_info['message']}: "
+                    f"{error_info.get('data', {}).get('details', '')}.\n"
+                    "You may query by rule uuid instead of "
+                    "group_name/alert_name."
+                )
+                raise errors.GenericException(err_msg)
+
+            raise errors.GenericException(
+                f"Alert rule '{rule_identifier}' not found"
+            )
+
+    # [Alert Targets]
+    def create_alert_target(
+        self,
+        name,
+        target_type,
+        *,
+        enabled=False,
+        config=None,
+        template=None,
+        subject_template=None,
+    ):
+        """Create an alert notification target.
+
+        Args:
+            name: target name (unique)
+            target_type: target type: email | dingtalk | webhook
+            enabled: whether the target is enabled
+            config: type-specific target configuration dict
+            template: notification content template ($var syntax);
+                empty uses the default template
+            subject_template: email subject template ($var syntax)
+
+        Returns:
+            create_alert_target result
+        """
+        method_name = "create_alert_target"
+        data = {
+            "name": name,
+            "target_type": target_type,
+            "enabled": enabled,
+            "config": config or {},
+        }
+        if template is not None:
+            data["template"] = template
+        if subject_template is not None:
+            data["subject_template"] = subject_template
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def update_alert_target(
+        self,
+        target_id,
+        *,
+        name=_UNSET,
+        target_type=_UNSET,
+        enabled=_UNSET,
+        config=_UNSET,
+        template=_UNSET,
+        subject_template=_UNSET,
+    ):
+        """Update an alert notification target by ID.
+
+        Fields default to _UNSET (omitted from the request). Pass
+        None explicitly to clear a nullable field (template,
+        subject_template); pass a value to update it. Secret config
+        values submitted with the mask placeholder keep their stored
+        value.
+
+        Args:
+            target_id: alert target UUID
+            name: target name (_UNSET skips)
+            target_type: target type (_UNSET skips)
+            enabled: enable flag (_UNSET skips)
+            config: target configuration dict, replaces existing
+                config (_UNSET skips)
+            template: notification content template
+                (None clears, _UNSET skips)
+            subject_template: email subject template
+                (None clears, _UNSET skips)
+
+        Returns:
+            update_alert_target result
+        """
+        method_name = "update_alert_target"
+        data = {"target_id": str(target_id)}
+        if name is not _UNSET:
+            data["name"] = name
+        if target_type is not _UNSET:
+            data["target_type"] = target_type
+        if enabled is not _UNSET:
+            data["enabled"] = enabled
+        if config is not _UNSET:
+            data["config"] = config
+        if template is not _UNSET:
+            data["template"] = template
+        if subject_template is not _UNSET:
+            data["subject_template"] = subject_template
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alert_target(self, target_id):
+        """Get an alert notification target by ID.
+
+        Args:
+            target_id: alert target UUID
+
+        Returns:
+            get_alert_target result (secrets masked)
+        """
+        method_name = "get_alert_target"
+        data = {"target_id": str(target_id)}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alert_targets(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
+        """Get alert notification targets with optional filtering.
+
+        Args:
+            filters: Optional filter conditions dictionary. Supported
+                keys: name, target_type, enabled
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "name"]
+            search: global search keyword for OR fuzzy matching
+
+        Returns:
+            get_alert_targets result (secrets masked)
+        """
+        method_name = "get_alert_targets"
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
+        return status_code, reason, text, result
+
+    def delete_alert_targets(self, target_ids):
+        """Delete alert notification targets by IDs (batch).
+
+        Args:
+            target_ids: list of alert target UUIDs
+
+        Returns:
+            delete_alert_targets result
+        """
+        method_name = "delete_alert_targets"
+        data = {"target_ids": [str(tid) for tid in target_ids]}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def test_alert_target(self, target_id):
+        """Send a test notification to a stored alert target.
+
+        Args:
+            target_id: alert target UUID
+
+        Returns:
+            test_alert_target result with success flag and error
+            message on failure
+        """
+        method_name = "test_alert_target"
+        data = {"target_id": str(target_id)}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    @staticmethod
+    def resolve_alert_target_id(client, target_identifier):
+        """Resolve target_id from either UUID or target name.
+
+        If target_identifier is a valid UUID, return it directly.
+        Otherwise, treat it as a target name and fetch the target ID
+        from the server via get_alert_targets().
+
+        Args:
+            client: The QCOS client instance
+            target_identifier: Either a target UUID or target name
+
+        Returns:
+            The target UUID
+        """
+        try:
+            uuid.UUID(target_identifier)
+            return target_identifier
+        except ValueError:
+            status_code, reason, text, result = client.get_alert_targets(
+                filters={"name": target_identifier}
+            )
+            if status_code != HttpCode.SUCCESS_OK:
+                raise errors.GenericException(
+                    f"Failed to fetch alert targets: {reason}"
+                )
+
+            targets_data = json.loads(text)
+            if "result" in targets_data and targets_data["result"]:
+                targets = targets_data["result"]
+                if isinstance(targets, dict):
+                    targets = targets.get("items", [])
+                if targets:
+                    return targets[0].get("id")
+
+            if "error" in targets_data and targets_data["error"]:
+                error_info = targets_data["error"]
+                err_msg = (
+                    f"{error_info['message']}: "
+                    f"{error_info.get('data', {}).get('details', '')}.\n"
+                    "You may query by target uuid instead of target name."
+                )
+                raise errors.GenericException(err_msg)
+
+            raise errors.GenericException(
+                f"Alert target '{target_identifier}' not found"
+            )
 
     # [AI Agent]
     # The AI endpoints are plain REST (not JSON-RPC) and the chat
