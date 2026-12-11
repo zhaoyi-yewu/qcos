@@ -11,11 +11,9 @@ description = "空载测试设备(dummy)"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/dummy/dummy.log
-device_log_file = "/var/log/qcos/devices/dummy/dummy.log"
+# device_log_file = /var/log/qcos/devices/dummy/dev-dummy.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/dummy/mgr-dummy.log
@@ -33,17 +31,17 @@ device_log_file = "/var/log/qcos/devices/dummy/dummy.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 [dummy.device_monitor]
 # [Optional] enable device monitor
 enable_device_monitor = false
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/dummy/monitor-dummy.log"
+# monitor_log_file = "/var/log/qcos/devices/dummy/mon-dummy.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
 
 [dummy.transpiler.qpu_configs]
 # Samples

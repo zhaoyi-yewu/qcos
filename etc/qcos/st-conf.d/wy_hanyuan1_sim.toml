@@ -11,11 +11,9 @@ description = "WY-中科酷原 汉原1(wy_hanyuan1_sim)"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/wy_hanyuan1_sim/wy_hanyuan1_sim.log
-device_log_file = "/var/log/qcos/devices/wy_hanyuan1_sim/wy_hanyuan1_sim.log"
+# device_log_file = /var/log/qcos/devices/wy_hanyuan1_sim/dev-wy_hanyuan1_sim.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/wy_hanyuan1_sim/mgr-wy_hanyuan1_sim.log
@@ -33,28 +31,29 @@ device_log_file = "/var/log/qcos/devices/wy_hanyuan1_sim/wy_hanyuan1_sim.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 # [Optional] max job wait time, default value is 604800 seconds (7 days)
-max_job_wait_time = 604800
+# max_job_wait_time = 604800
 
 # [Optional] job query interval, default value is 5 seconds
-job_query_interval = 5
+# job_query_interval = 5
 
+# [Required] backend credentials
 ip_address = "127.0.0.1"
 port = 18609
-client_id = "12345678"
-eng_code = "12345678"
+client_id = ""
+eng_code = ""
 password_secret = ""
-password_pub_key = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC/ktW/aO0W1NM4QXb1TYo6SHQjTMt4cfhvh9a35VZ4QdKxP+HjZE0ub94gzTIYagWSowLJcgXKuhUEueRIEoR1HiuK11DyPJNMn6J8Z3pk/7e8CPZwoCPZW+R1H384+AfUUZYZnqk7lvMPRhAaDUGcTA+rAp9c4IVrJK2azYbI2wIDAQAB"
-password_pri_key = "MIICeAIBADANBgkqhkiG9w0BAQEFAASCAmIwggJeAgEAAoGBAL+S1b9o7RbU0zhBdvVNijpIdCNMy3hx+G+H1rflVnhB0rE/4eNkTS5v3iDNMhhqBZKjAslyBcq6FQS55EgShHUeK4rXUPI8k0yfonxnemT/t7wI9nCgI9lb5HUffzj4B9RRlhmeqTuW8w9GEBoNQZxMD6sCn1zghWskrZrNhsjbAgMBAAECgYEAuWle0Mu3s8I1z5uki5QJdZFMPiIER8VeomtBSGiBgRCL35spgBBClvAUd4DBvFlYnWyBtQBTVLs2voU/yPWLFbZgKhRMBY1KbD8lgV6vVfMnZvLxsvt6HGAFNauOZ7JwnwaaLSNFSR+kApjSIh5rzrPufjQ5U+1TlQiebdXAFmkCQQDiWHedCvlrIAC7txgApzodRu6TjpnCk3+r+21FD75/uQDV3OcI6D8A+UkkP22Dm6ZR5FsHZgriN9s144H+omcHAkEA2KwhPBjh3C6mW/OPGhPLJwf7pCoJRT6Y+KME76kYbpBO99aEJqH8B3e7mEHGeZGyD3E0FODwbJvshqy4k68mjQJBAKlBfFiL700jBklYtfMvGa7w7tCajvJId+00O1asWkiKIEzMPluTyCFDSGV5pLwIdYvBViynKrZVDHA0q22tJZsCQE98RezwC9tkWa8d2H9uh3ZYHV6J9UCryB5eX280DzxwQCf3UB+ECRsMN4uRhagPZMz5cGvAYTLWuJxnPIchF/kCQQDYtMa3+Yys8GjTe6gvkd6rQ7b6X3pTW2em8KfirlWeVAZtYs/MxYJZcuFy26lFA+DtO7Rg2GzhIKkUrzvqvgkQ"
+password_pub_key = ""
+password_pri_key = ""
 
 [wy_hanyuan1_sim.device_monitor]
 # [Optional] enable device monitor
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/wy_hanyuan1_sim/monitor-wy_hanyuan1_sim.log"
+# monitor_log_file = "/var/log/qcos/devices/wy_hanyuan1_sim/mon-wy_hanyuan1_sim.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60

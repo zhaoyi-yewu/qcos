@@ -8,11 +8,9 @@ description = "逻辑比特 QZ01-surface_code"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/lq_qz01_surface/lq_qz01_surface.log
-device_log_file = "/var/log/qcos/devices/lq_qz01_surface/lq_qz01_surface.log"
+# device_log_file = /var/log/qcos/devices/lq_qz01_surface/dev-lq_qz01_surface.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/lq_qz01_surface/mgr-lq_qz01_surface.log
@@ -30,14 +28,15 @@ device_log_file = "/var/log/qcos/devices/lq_qz01_surface/lq_qz01_surface.log"
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 # [Optional] max job wait time, default value is 604800 seconds (7 days)
-max_job_wait_time = 604800
+# max_job_wait_time = 604800
 
 # [Optional] job query interval, default value is 5 seconds
-job_query_interval = 5
+# job_query_interval = 5
 
+# [Required] backend credentials
 chip_name = "QZ01-surface_code"
 token = ""
 url = "http://127.0.0.1:18607"
@@ -47,10 +46,10 @@ url = "http://127.0.0.1:18607"
 enable_device_monitor = true
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/lq_qz01_surface/monitor-lq_qz01_surface.log"
+# monitor_log_file = "/var/log/qcos/devices/lq_qz01_surface/mon-lq_qz01_surface.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
 
 [lq_qz01_surface.transpiler.qpu_configs]
 qubits = 17

@@ -10,10 +10,10 @@ description = "QEC专用仿真器(stim)"
 # device_max_qubits = 10
 
 # [Optional] debug
-debug = false
+# debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/devices/stim/stim.log
+# device_log_file = /var/log/qcos/devices/stim/dev-stim.log
 
 # [Optional] device manager log file path
 # mgr_log_file = /var/log/qcos/devices/stim/mgr-stim.log
@@ -31,14 +31,14 @@ debug = false
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 [stim.device_monitor]
 # [Optional] enable device monitor
 enable_device_monitor = false
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/devices/stim/monitor-stim.log"
+# monitor_log_file = "/var/log/qcos/devices/stim/mon-stim.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60
