@@ -42,74 +42,93 @@
 
     <el-card class="source-section-card">
       <template #header>
-        <span>作业内容 (代码类型: {{ taskDetail.code_type }})</span>
-      </template>
-      <template
-        v-for="(item, index) in sourceCodeList"
-        :key="'source-' + index"
-      >
-        <el-card class="source-code-card" shadow="hover">
-          <template #header>
-            <div class="card-collapse-header" @click="toggleSource(index)">
-              <span class="source-code-card-header">{{ item.name }}</span>
-              <el-icon class="collapse-icon">
-                <ArrowDown v-if="isSourceCollapsed(index)" />
-                <ArrowUp v-else />
-              </el-icon>
-            </div>
-          </template>
-          <div v-show="!isSourceCollapsed(index)" class="source-code-body">
-            <!-- Read-only Monaco viewer, the same MonacoEditor
-                 component used by qasm.vue / qubo.vue. Monaco renders
-                 tokenized code itself, so this page uses no v-html. -->
-            <monaco-editor
-              :value="item.code"
-              :language="item.language"
-              :theme="item.language === 'json' ? 'vs' : 'qasm-light'"
-              :options="sourceEditorOptions"
-              :model-path="'job-' + jobId + '-source-' + index"
-              :show-status-bar="false"
-            />
-          </div>
-        </el-card>
-      </template>
-    </el-card>
-
-    <el-card class="result-section-card">
-      <template #header>
-        <span>作业结果</span>
-      </template>
-      <template
-        v-for="(item, index) in getJobResultsContent(taskDetail.results, taskDetail.code_type)"
-        :key="'results-' + index"
-      >
-        <el-card class="result-card" shadow="hover">
-          <template #header>
-            <div class="card-collapse-header" @click="toggleResult(index)">
-              <span class="source-code-card-header">结果[{{ index }}]</span>
-              <el-icon class="collapse-icon">
-                <ArrowDown v-if="isResultCollapsed(index)" />
-                <ArrowUp v-else />
-              </el-icon>
-            </div>
-          </template>
-          <div v-show="!isResultCollapsed(index)" class="result-body">
-            <template v-if="'error' in item">
-              错误码: {{ item['error']['code'] }}
-              <br>
-              错误信息: {{ item['error']['message'] }}
+        <div class="content-card-header">
+          <span>作业内容 (代码类型: {{ taskDetail.code_type }})</span>
+          <el-dropdown
+            split-button
+            type="primary"
+            size="small"
+            @click="exportContent('json')"
+            @command="exportContent"
+          >
+            导出到 JSON
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="json">导出到 JSON</el-dropdown-item>
+                <el-dropdown-item command="yaml">导出到 YAML</el-dropdown-item>
+                <el-dropdown-item command="csv">导出到 CSV</el-dropdown-item>
+                <el-dropdown-item command="txt">导出到 TXT</el-dropdown-item>
+              </el-dropdown-menu>
             </template>
-            <template v-else>
-              量子比特数: {{ item['num_qubits'] || 'N/A' }} <br>
-              性能分析(profiling): <br>
-              <pre>{{ item['profiling'] }}</pre>
-              <br>
-              结果: <br>
-              <pre>{{ item['result'] }}</pre>
-            </template>
-          </div>
-        </el-card>
+          </el-dropdown>
+        </div>
       </template>
+      <el-tabs v-model="activeContentTab" class="content-tabs">
+        <el-tab-pane label="输入" name="input">
+          <template
+            v-for="(item, index) in sourceCodeList"
+            :key="'source-' + index"
+          >
+            <el-card class="source-code-card" shadow="hover">
+              <template #header>
+                <div class="card-collapse-header" @click="toggleSource(index)">
+                  <span class="source-code-card-header">{{ item.name }}</span>
+                  <el-icon class="collapse-icon">
+                    <ArrowDown v-if="isSourceCollapsed(index)" />
+                    <ArrowUp v-else />
+                  </el-icon>
+                </div>
+              </template>
+              <div v-show="!isSourceCollapsed(index)" class="source-code-body">
+                <!-- Read-only Monaco viewer, the same MonacoEditor
+                     component used by qasm.vue / qubo.vue. Monaco renders
+                     tokenized code itself, so this page uses no v-html. -->
+                <monaco-editor
+                  :value="item.code"
+                  :language="item.language"
+                  :theme="item.language === 'json' ? 'vs' : 'qasm-light'"
+                  :options="sourceEditorOptions"
+                  :model-path="'job-' + jobId + '-source-' + index"
+                  :show-status-bar="false"
+                />
+              </div>
+            </el-card>
+          </template>
+        </el-tab-pane>
+        <el-tab-pane label="输出" name="output">
+          <template
+            v-for="(item, index) in getJobResultsContent(taskDetail.results, taskDetail.code_type)"
+            :key="'results-' + index"
+          >
+            <el-card class="result-card" shadow="hover">
+              <template #header>
+                <div class="card-collapse-header" @click="toggleResult(index)">
+                  <span class="source-code-card-header">结果[{{ index }}]</span>
+                  <el-icon class="collapse-icon">
+                    <ArrowDown v-if="isResultCollapsed(index)" />
+                    <ArrowUp v-else />
+                  </el-icon>
+                </div>
+              </template>
+              <div v-show="!isResultCollapsed(index)" class="result-body">
+                <template v-if="'error' in item">
+                  错误码: {{ item['error']['code'] }}
+                  <br>
+                  错误信息: {{ item['error']['message'] }}
+                </template>
+                <template v-else>
+                  量子比特数: {{ item['num_qubits'] || 'N/A' }} <br>
+                  性能分析(profiling): <br>
+                  <pre>{{ item['profiling'] }}</pre>
+                  <br>
+                  结果: <br>
+                  <pre>{{ item['result'] }}</pre>
+                </template>
+              </div>
+            </el-card>
+          </template>
+        </el-tab-pane>
+      </el-tabs>
     </el-card>
   </div>
 </template>
@@ -118,11 +137,12 @@
 import { queryJobDetails } from '@/api/job'
 import {
   convertDate,
+  exportJobDetail,
   getCircuitAggregation,
+  getJobSourceList,
   getJobStatus,
   getJobStatusTag,
-  getJobResultsContent,
-  getQuboPrettyPrint
+  getJobResultsContent
 } from '@/common/library'
 import { ArrowUp, ArrowDown } from '@element-plus/icons-vue'
 import MonacoEditor from '@/components/MonacoEditor/index.vue'
@@ -165,6 +185,8 @@ export default {
       },
       leftItems: [],
       rightItems: [],
+      // active tab of the job content card: input (source code) / output (results)
+      activeContentTab: 'input',
       // collapse state for source code / result cards (expanded by default)
       collapsedSource: {},
       collapsedResult: {}
@@ -172,41 +194,8 @@ export default {
   },
   computed: {
     sourceCodeList() {
-      const rawCode = this.taskDetail.source_code
-      const codeType = this.taskDetail.code_type
-      if (!rawCode) {
-        return []
-      }
-      let sourceCode = rawCode
-      if (typeof sourceCode === 'string') {
-        try {
-          sourceCode = JSON.parse(sourceCode)
-        } catch {
-          return [{
-            name: '代码[0]',
-            code: sourceCode,
-            language: this.getLanguage(codeType)
-          }]
-        }
-      }
-      if (!Array.isArray(sourceCode)) {
-        return []
-      }
-      const list = []
-      for (let i = 0; i < sourceCode.length; i++) {
-        let code
-        if (codeType === 'qubo') {
-          code = getQuboPrettyPrint(sourceCode[i])
-        } else {
-          code = sourceCode[i]
-        }
-        list.push({
-          name: `代码[${i}]`,
-          code: code,
-          language: this.getLanguage(codeType)
-        })
-      }
-      return list
+      return getJobSourceList(this.taskDetail.source_code, this.taskDetail.code_type)
+        .map(item => ({ ...item, language: this.getLanguage(this.taskDetail.code_type) }))
     },
     // Read-only options for the source-code Monaco viewers, merged over
     // the MonacoEditor component's defaults. alwaysConsumeMouseWheel:
@@ -253,18 +242,34 @@ export default {
         })
     },
     formatTaskItems() {
-      // Primary job details
+      // Pair fields into rows: el-descriptions with :column="2" renders
+      // items sequentially, so adjacent items appear on the same row.
       this.leftItems = [
         { label: '作业ID', value: this.taskDetail.job_id, color: '#409EFF' },
+        {
+          label: '更新时间',
+          value: convertDate(this.taskDetail.updated_at),
+          color: '#409EFF'
+        },
         {
           label: '提交时间',
           value: convertDate(this.taskDetail.created_at),
           color: '#409EFF'
         },
         {
-          label: '更新时间',
-          value: convertDate(this.taskDetail.updated_at),
+          label: '完成时间',
+          value: convertDate(this.taskDetail.ended_at),
+          color: '#67C23A'
+        },
+        {
+          label: '作业描述',
+          value: this.taskDetail.description || '未填写',
           color: '#409EFF'
+        },
+        {
+          label: '作业状态',
+          value: getJobStatus(this.taskDetail.job_status),
+          color: '#67C23A'
         },
         {
           label: '代码参数',
@@ -315,22 +320,8 @@ export default {
           color: '#409EFF'
         },
         {
-          label: '作业描述',
-          value: this.taskDetail.description || '未填写',
-          color: '#409EFF'
-        }
-      ]
-
-      // Runtime job details
-      this.rightItems = [
-        {
-          label: '作业状态',
-          value: getJobStatus(this.taskDetail.job_status),
-          color: '#67C23A'
-        },
-        {
-          label: '完成时间',
-          value: convertDate(this.taskDetail.ended_at),
+          label: '测量次数(shots)',
+          value: this.taskDetail.shots,
           color: '#67C23A'
         },
         {
@@ -339,21 +330,17 @@ export default {
           color: '#67C23A'
         },
         {
-          label: '线路聚合',
-          value: getCircuitAggregation(this.taskDetail.circuit_aggregation),
-          color: '#67C23A'
-        },
-        {
           label: '运行模式',
           value: this.taskDetail.dry_run ? '模拟运行(dry-run)' : '真实运行',
           color: '#67C23A'
         },
         {
-          label: '测量次数(shots)',
-          value: this.taskDetail.shots,
+          label: '线路聚合',
+          value: getCircuitAggregation(this.taskDetail.circuit_aggregation),
           color: '#67C23A'
         }
       ]
+      this.rightItems = []
     },
     isSequenceTask() {
       return this.taskDetail.task_type === 'sequence_task'
@@ -385,6 +372,16 @@ export default {
     },
     toggleResult(index) {
       this.collapsedResult[index] = !this.collapsedResult[index]
+    },
+
+    // Export the job detail (input source code + output results) to a
+    // local file. The split-button main action exports JSON by default;
+    // the dropdown also offers YAML, CSV and TXT. The heavy lifting is
+    // shared with the job list page via exportJobDetail in the library.
+    exportContent(format) {
+      const formatLabels = { json: 'JSON', yaml: 'YAML', csv: 'CSV', txt: 'TXT' }
+      exportJobDetail(this.taskDetail, format)
+      this.$message.success(`已导出到 ${formatLabels[format] || format.toUpperCase()}`)
     }
   }
 }
@@ -403,9 +400,16 @@ export default {
 }
 
 .detail-card,
-.source-section-card,
-.result-section-card {
+.source-section-card {
   margin-bottom: 20px;
+}
+
+/* job content card header: title on the left, export actions on the right */
+.content-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
 }
 
 .detail-header {
