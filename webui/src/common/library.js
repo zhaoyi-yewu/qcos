@@ -370,6 +370,36 @@ export function getJobSourceContent(sourceCode, codeType) {
   return codeList.join('\n')
 }
 
+/**
+ * Build the display list of a job's source code entries. Accepts the raw
+ * source_code field (array or JSON string) and returns one entry per
+ * code segment; qubo sources are pretty-printed for display.
+ *
+ * @param {Array|string} sourceCode - raw source_code from the job detail
+ * @param {string} codeType - job code type (qasm/qubo/...)
+ * @returns {Array<{name: string, code: string}>} display entries
+ */
+export function getJobSourceList(sourceCode, codeType) {
+  if (!sourceCode) {
+    return []
+  }
+  let parsed = sourceCode
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed)
+    } catch {
+      return [{ name: '代码[0]', code: parsed }]
+    }
+  }
+  if (!Array.isArray(parsed)) {
+    return []
+  }
+  return parsed.map((code, i) => ({
+    name: `代码[${i}]`,
+    code: codeType === 'qubo' ? getQuboPrettyPrint(code) : code
+  }))
+}
+
 export function getJobResultsContent(results, codeType) {
   const resultsList = []
   if (results == null) {
@@ -409,4 +439,309 @@ export function normalizeJsonInput(text) {
     // full-width space -> regular space
     .replace(/\u3000/g, ' ')
     .trim()
+}
+
+/**
+ * Pin a centered Element Plus dialog before native bottom-right resizing.
+ * Keeping any existing drag translation avoids a position jump after the
+ * dialog has already been moved by its header.
+ *
+ * @param {MouseEvent} event - mousedown event captured on the dialog
+ */
+export function pinDialogForResize(event) {
+  const dialog = event.currentTarget
+  if (!(dialog instanceof HTMLElement) || !dialog.classList.contains('el-dialog')) return
+  if (dialog.style.position === 'fixed') return
+
+  const rect = dialog.getBoundingClientRect()
+  const handleSize = 20
+  const onResizeHandle = event.clientX >= rect.right - handleSize &&
+    event.clientX <= rect.right && event.clientY >= rect.bottom - handleSize &&
+    event.clientY <= rect.bottom
+  if (!onResizeHandle) return
+
+  const transform = window.getComputedStyle(dialog).transform
+  const matrix = transform.match(/^matrix\(([^)]+)\)$/)
+  const values = matrix ? matrix[1].split(',').map(Number) : []
+  const offsetX = values.length === 6 ? values[4] : 0
+  const offsetY = values.length === 6 ? values[5] : 0
+  dialog.style.position = 'fixed'
+  dialog.style.left = `${rect.left - offsetX}px`
+  dialog.style.top = `${rect.top - offsetY}px`
+  dialog.style.width = `${rect.width}px`
+  dialog.style.height = `${rect.height}px`
+  dialog.style.margin = '0'
+}
+
+/**
+ * Check whether a string is safe to emit as a YAML plain scalar. The
+ * check is intentionally conservative: anything suspicious falls back to
+ * a JSON-style double-quoted scalar, which is valid YAML 1.2.
+ *
+ * @param {string} value - string to check
+ * @returns {boolean} true when the string can be emitted unquoted
+ */
+function isYamlPlainSafe(value) {
+  if (value === '') return false
+  // reserved words that would be parsed as non-string scalars
+  if (/^(null|~|true|false|yes|no|on|off)$/i.test(value)) return false
+  // numeric-looking strings would be parsed as numbers
+  if (/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(value)) return false
+  return /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(value)
+}
+
+/**
+ * Format a string as a YAML scalar. Multi-line strings use the literal
+ * block scalar `|-` for readability; other unsafe strings fall back to
+ * JSON-style double-quoted scalars (valid in YAML 1.2). Every emitted
+ * line, including the first one, carries `indent` leading spaces.
+ *
+ * @param {string} value - string to format
+ * @param {number} indent - indentation level of the owning node
+ * @returns {string} YAML scalar text
+ */
+function formatYamlString(value, indent) {
+  const pad = ' '.repeat(indent)
+  // block scalars without any non-blank content line parse back as an
+  // empty string, and carriage returns would be normalised away inside
+  // block scalars, so both cases stay on the exact JSON-quoted path
+  if (value.includes('\n') && !value.includes('\r') && value.trim() !== '') {
+    const bodyPad = ' '.repeat(indent + 2)
+    // pick the chomping indicator that preserves trailing newlines:
+    // |- strips them, | keeps exactly one, |+ keeps them all
+    let chomping = '|-'
+    let bodyLines = value.split('\n')
+    if (value.endsWith('\n')) {
+      chomping = value.endsWith('\n\n') ? '|+' : '|'
+      bodyLines = bodyLines.slice(0, -1)
+    }
+    let body = bodyLines.map(line => (line ? bodyPad + line : '')).join('\n')
+    // a trailing blank line only exists once it is terminated by a
+    // newline of its own, in both clip and keep chomping modes
+    if (bodyLines[bodyLines.length - 1] === '') {
+      body += '\n'
+    }
+    return `${pad}${chomping}\n${body}`
+  }
+  return `${pad}${isYamlPlainSafe(value) ? value : JSON.stringify(value)}`
+}
+
+/**
+ * Serialise plain JSON-compatible data (objects, arrays, strings,
+ * numbers, booleans, null) to YAML text. Used for YAML file exports so
+ * the webui does not need an extra dependency for this single feature.
+ * Every emitted line, including the first one, carries `indent` leading
+ * spaces, which lets callers compose nested structures by slicing the
+ * known prefix off the first line.
+ *
+ * @param {*} value - data to serialise
+ * @param {number} indent - current indentation (number of spaces)
+ * @returns {string} YAML text
+ */
+export function dumpYaml(value, indent = 0) {
+  const pad = ' '.repeat(indent)
+  if (value === null || value === undefined) return `${pad}null`
+  if (typeof value === 'number' || typeof value === 'boolean') return `${pad}${value}`
+  if (typeof value === 'string') return formatYamlString(value, indent)
+  if (Array.isArray(value)) {
+    if (value.length === 0) return `${pad}[]`
+    return value.map(item => {
+      const lines = dumpYaml(item, indent + 2).split('\n')
+      const rest = lines.slice(1)
+      return `${pad}- ${lines[0].slice(indent + 2)}` +
+        (rest.length ? `\n${rest.join('\n')}` : '')
+    }).join('\n')
+  }
+  if (typeof value === 'object') {
+    const keys = Object.keys(value)
+    if (keys.length === 0) return `${pad}{}`
+    return keys.map(key => {
+      const yamlKey = isYamlPlainSafe(key) ? key : JSON.stringify(key)
+      const lines = dumpYaml(value[key], indent + 2).split('\n')
+      if (lines.length === 1) {
+        return `${pad}${yamlKey}: ${lines[0].slice(indent + 2)}`
+      }
+      return `${pad}${yamlKey}:\n${lines.join('\n')}`
+    }).join('\n')
+  }
+  // functions, symbols and other non-JSON types are not expected in
+  // export payloads; degrade to their string form instead of crashing
+  return `${pad}${JSON.stringify(String(value))}`
+}
+
+/**
+ * Build the structured job detail object used by JSON/YAML exports;
+ * source_code is parsed back into an array when it was stored as a JSON
+ * string.
+ *
+ * @param {object} detail - job detail record
+ * @returns {object} export-ready detail
+ */
+function buildJobExportData(detail) {
+  const data = { ...detail }
+  if (typeof data.source_code === 'string') {
+    try {
+      data.source_code = JSON.parse(data.source_code)
+    } catch {
+      // keep the raw string when it is not valid JSON
+    }
+  }
+  return data
+}
+
+/**
+ * Build the two-column key/value CSV export text covering basic info,
+ * inputs and outputs.
+ *
+ * @param {object} detail - job detail record
+ * @returns {string} CSV text (CRLF line endings)
+ */
+function buildJobExportCsv(detail) {
+  const escapeCell = value => `"${String(value ?? '').replace(/"/g, '""')}"`
+  const rows = [
+    ['项目', '值'],
+    ['作业ID', detail.job_id],
+    ['作业名称', detail.job_name || '未命名'],
+    ['作业状态', getJobStatus(detail.job_status)],
+    ['代码类型', detail.code_type],
+    ['后端设备', detail.backend],
+    ['测量次数(shots)', detail.shots],
+    ['优先级', detail.job_priority],
+    ['运行模式', detail.dry_run ? '模拟运行(dry-run)' : '真实运行'],
+    ['提交时间', convertDate(detail.created_at)],
+    ['更新时间', convertDate(detail.updated_at)],
+    ['完成时间', convertDate(detail.ended_at)],
+    ['作业描述', detail.description || '未填写']
+  ]
+  getJobSourceList(detail.source_code, detail.code_type).forEach((item, index) => {
+    rows.push([`输入[${index}]`, item.code])
+  })
+  getJobResultsContent(detail.results, detail.code_type).forEach((item, index) => {
+    if ('error' in item) {
+      rows.push([`输出[${index}]错误码`, item.error.code])
+      rows.push([`输出[${index}]错误信息`, item.error.message])
+    } else {
+      rows.push([`输出[${index}]量子比特数`, item.num_qubits || 'N/A'])
+      rows.push([`输出[${index}]性能分析(profiling)`, item.profiling])
+      rows.push([`输出[${index}]结果`, item.result])
+    }
+  })
+  return rows.map(row => row.map(escapeCell).join(',')).join('\r\n')
+}
+
+/**
+ * Build the human-readable plain text export covering basic info,
+ * inputs and outputs.
+ *
+ * @param {object} detail - job detail record
+ * @returns {string} plain text
+ */
+function buildJobExportText(detail) {
+  const lines = [
+    `作业ID: ${detail.job_id}`,
+    `作业名称: ${detail.job_name || '未命名'}`,
+    `作业状态: ${getJobStatus(detail.job_status)}`,
+    `代码类型: ${detail.code_type}`,
+    `后端设备: ${detail.backend}`,
+    `测量次数(shots): ${detail.shots}`,
+    `优先级: ${detail.job_priority}`,
+    `运行模式: ${detail.dry_run ? '模拟运行(dry-run)' : '真实运行'}`,
+    `提交时间: ${convertDate(detail.created_at)}`,
+    `更新时间: ${convertDate(detail.updated_at)}`,
+    `完成时间: ${convertDate(detail.ended_at)}`,
+    `作业描述: ${detail.description || '未填写'}`,
+    '',
+    '========== 输入 =========='
+  ]
+  getJobSourceList(detail.source_code, detail.code_type).forEach(item => {
+    lines.push('', `${item.name}:`, item.code)
+  })
+  lines.push('', '========== 输出 ==========')
+  getJobResultsContent(detail.results, detail.code_type).forEach((item, index) => {
+    lines.push('', `结果[${index}]:`)
+    if ('error' in item) {
+      lines.push(`错误码: ${item.error.code}`, `错误信息: ${item.error.message}`)
+    } else {
+      lines.push(
+        `量子比特数: ${item.num_qubits || 'N/A'}`,
+        '性能分析(profiling):',
+        item.profiling,
+        '',
+        '结果:',
+        item.result
+      )
+    }
+  })
+  return lines.join('\n')
+}
+
+/**
+ * Export a job detail record (basic info + input source code + output
+ * results) to a local file.
+ *
+ * @param {object} detail - job detail record from the details API
+ * @param {string} format - json (default) / yaml / csv / txt
+ */
+export function exportJobDetail(detail, format = 'json') {
+  const fileBase = `job-${detail.job_id || 'unknown'}`
+  if (format === 'json') {
+    downloadTextFile(
+      JSON.stringify(buildJobExportData(detail), null, 2),
+      `${fileBase}.json`,
+      'application/json;charset=utf-8'
+    )
+  } else if (format === 'yaml') {
+    downloadTextFile(
+      dumpYaml(buildJobExportData(detail)),
+      `${fileBase}.yaml`,
+      'text/yaml;charset=utf-8'
+    )
+  } else if (format === 'txt') {
+    downloadTextFile(buildJobExportText(detail), `${fileBase}.txt`)
+  } else {
+    downloadTextFile(buildJobExportCsv(detail), `${fileBase}.csv`, 'text/csv;charset=utf-8', true)
+  }
+}
+
+/**
+ * Download arbitrary text content as a local file.
+ *
+ * @param {string} content - file content
+ * @param {string} fileName - requested file name (extension kept as-is)
+ * @param {string} mimeType - MIME type for the blob
+ * @param {boolean} withBom - prepend a UTF-8 BOM (helps Excel open CSV)
+ */
+export function downloadTextFile(content, fileName, mimeType = 'text/plain;charset=utf-8', withBom = false) {
+  const safeName = String(fileName || 'download.txt').replace(/[\\/:*?"<>|]/g, '_')
+  // BOM written as a unicode escape to avoid irregular-whitespace lint errors
+  const parts = withBom ? ['\uFEFF', content] : [content]
+  const blob = new Blob(parts, { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = safeName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+/**
+ * Download QASM source as a local .qasm file.
+ *
+ * @param {string} source - QASM source text
+ * @param {string} fileName - requested file name
+ */
+export function downloadQasmFile(source, fileName = 'circuit.qasm') {
+  const safeName = String(fileName || 'circuit.qasm').replace(/[\\/:*?"<>|]/g, '_')
+  const finalName = safeName.endsWith('.qasm') ? safeName : `${safeName}.qasm`
+  const blob = new Blob([source], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = finalName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
 }
