@@ -204,7 +204,7 @@ def _u_from_thetavec(
     # This matrix is symmetric and can be exponentiated by diagonalizing it.
     # Its eigendecomposition is given by:
     eigvals = np.array([
-        -np.sum(theta),
+        -theta[0] - theta[1] - theta[2],
         -theta[0] + theta[1] + theta[2],
         -theta[1] + theta[2] + theta[0],
         -theta[2] + theta[0] + theta[1],
