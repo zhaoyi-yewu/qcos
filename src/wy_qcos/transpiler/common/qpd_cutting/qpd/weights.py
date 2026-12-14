@@ -360,7 +360,7 @@ def _generate_qpd_weights(
                 raise RuntimeError("No nonzero QPD outcome is available.")
             if len(x) > 1:
                 break
-            running_state += (x[0],)
+            running_state += (int(x[0]),)
         else:
             if running_state in retval:
                 raise RuntimeError("Duplicate exact QPD outcome generated.")

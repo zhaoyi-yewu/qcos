@@ -55,9 +55,7 @@ class Move(BaseOperation):
     The following circuit contains two :class:`Move` operations, corresponding
     to each of the aforementioned cases:
 
-    .. plot::
-       :alt: Output from the previous code.
-       :include-source:
+    .. code-block:: python
 
        import numpy as np
        from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit

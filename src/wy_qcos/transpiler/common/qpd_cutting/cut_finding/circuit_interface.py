@@ -140,7 +140,7 @@ class SimpleGateList(CircuitInterface):
     In the absence of wire cuts, it has the form [...<gate_specification>...]
     The form of <gate_specification> is as mentioned above. As with
     ``circuit``, qubit IDs are used to identify wires/qubits. After wire cuts
-    ``new_circuit``has lists of the form ["move", <source_wire_id>,
+    ``new_circuit`` has lists of the form ["move", <source_wire_id>,
     <destination_wire_id>] inserted into it.
 
     `cut_type` (list): a list that assigns cut-type annotations to gates in

@@ -187,7 +187,7 @@ def _u_from_thetavec(
     where each :math:`\theta_\alpha` is assumed to be real, and
     :math:`u_\alpha` is complex in general.
     """
-    theta = np.asarray(theta)
+    theta = np.asarray(theta, dtype=np.float64)
     if theta.shape != (3,):
         raise ValueError(
             f"theta vector has wrong shape: {theta.shape}; expected length 3"
