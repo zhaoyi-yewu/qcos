@@ -184,7 +184,7 @@ class BestFirstSearch:
     :meth:`BestFirstSearch.optimization_pass` are also passed to the
     ``goal_state_func``.
 
-     ``upperbound_cost_func`` can either be None or a function that returns an
+    ``upperbound_cost_func`` can either be None or a function that returns an
     upper bound to the optimal cost given a goal_state as input. The upper
     bound is used to prune next-states from the search in subsequent calls
     :meth:`BestFirstSearch.optimization_pass`. If ``upperbound_cost_func`` is

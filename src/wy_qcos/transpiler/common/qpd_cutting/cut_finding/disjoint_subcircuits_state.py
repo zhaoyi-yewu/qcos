@@ -487,7 +487,7 @@ class DisjointSubcircuitsState:
         # This wire map assumes no reuse of qubits
         if self.num_wires is None:
             raise RuntimeError("Wire count is not initialized.")
-        wire_map = np.arange(self.num_wires)
+        wire_map: list[Hashable] = list(range(self.num_wires))
 
         if self.actions is None:
             raise RuntimeError("Cut actions are not initialized.")
@@ -504,7 +504,9 @@ class DisjointSubcircuitsState:
 
         subcircuits = [
             list({
-                wire_map[w] for w, r in enumerate(wires_to_roots) if r == root
+                cast(int, wire_map[w])
+                for w, r in enumerate(wires_to_roots)
+                if r == root
             })
             for root in root_list
         ]
