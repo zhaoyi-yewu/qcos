@@ -590,9 +590,7 @@ class TestBuildQemOptionsSchema:
         assert ok is False
 
     def test_rejects_unknown_field(self):
-        ok, err = self._validate({
-            "zne": {"enabled": True, "not_a_field": 1}
-        })
+        ok, err = self._validate({"zne": {"enabled": True, "not_a_field": 1}})
         assert ok is False
 
     def test_rejects_non_dict_value(self):

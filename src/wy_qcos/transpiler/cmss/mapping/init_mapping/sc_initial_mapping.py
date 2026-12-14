@@ -76,9 +76,7 @@ def get_initial_mapping(
 
         ir = dependency_graph.origin_ir
         num_qubits = dependency_graph.num_q
-        mapping = list(
-            sabre_mapping.sabre_initial_mapping(ir, coupling_graph)
-        )
+        mapping = list(sabre_mapping.sabre_initial_mapping(ir, coupling_graph))
         # SABRE only tracks qubits that appear in the two-qubit-gate
         # prefix; logical qubits carrying single-qubit gates only
         # (e.g. an idle qubit with just h/rx gates) are dropped from
@@ -93,9 +91,11 @@ def get_initial_mapping(
         free = [q for q in coupling_graph.nodes() if q not in used]
         padded = []
         for q_log in range(num_qubits):
-            if q_log < len(mapping) and isinstance(
-                mapping[q_log], int
-            ) and mapping[q_log] >= 0:
+            if (
+                q_log < len(mapping)
+                and isinstance(mapping[q_log], int)
+                and mapping[q_log] >= 0
+            ):
                 padded.append(mapping[q_log])
             else:
                 if not free:

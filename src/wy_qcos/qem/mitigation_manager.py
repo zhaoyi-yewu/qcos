@@ -105,7 +105,7 @@ class MitigationManager:
             try:
                 technique = self._factory.create(
                     canonical,
-                    **{k: v for k, v in config.items() if k != "enabled"}
+                    **{k: v for k, v in config.items() if k != "enabled"},
                 )
                 technique.set_config(config)
                 self._techniques[canonical] = technique
