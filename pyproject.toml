@@ -96,8 +96,8 @@ dependencies = [
     "nanobind==2.13.0",
     "nanobind-stubgen==0.1.5",
     "pycasbin==2.8.0",
-    "pydantic==2.13.4",
-    "pydantic_core==2.46.4",
+    "pydantic==2.14.4",
+    "pydantic-core==2.50.5",
     "pydocket==0.23.0",
     "PyJWT==2.15.0",
     "PyMySQL==1.2.0",
@@ -108,7 +108,7 @@ dependencies = [
     "python-socketio==5.18.1",
     "PyYAML==6.0.3",
     # for performance testing
-    "qiskit==2.5.2",
+    "qiskit==2.6.2",
     "redis==8.0.1",
     "requests==2.34.2",
     "rustworkx==0.18.0",
@@ -124,7 +124,7 @@ dependencies = [
     "stim==1.16.0",
     "sympy==1.14.0",
     "tomlkit==0.15.1",
-    "typing-inspection==0.4.2",
+    "typing-inspection==0.4.5",
     "typing_extensions==4.16.0",
     "uvicorn[standard]==0.51.0",
     "uv==0.13.4",
@@ -134,11 +134,11 @@ dependencies = [
     "anthropic==2.3.0",
     "docutils==0.21.2",
     "markdown-it-py==4.2.0",
-    "openai==3.41.0",
+    "openai==3.50.0",
     "pillow==13.0.0",
     "pgvector==0.5.1",
-    "pydantic-ai==2.66.0",
-    "pydantic-ai-harness==0.66.0",
+    "pydantic-ai==2.80.0",
+    "pydantic-ai-harness==0.80.0",
     # driver: hanyuan1 only
     "zerorpc==0.6.3",
 ]
@@ -180,7 +180,6 @@ test = [
 docs = [
     "alabaster==1.0.0",
     "autodoc-pydantic==2.2.0",
-    "doc8==2.0.0",
     "docutils==0.21.2",
     "docxbuilder==1.2.0",
     "idna==3.20",
@@ -189,7 +188,7 @@ docs = [
     "mdformat==1.0.0",
     "myst-parser==5.1.0",
     "pallets-sphinx-themes==2.5.0",
-    "pydantic==2.13.4",
+    "pydantic==2.14.4",
     "PyYAML==6.0.3",
     "requests==2.34.2",
     "rich==15.0.0",
@@ -239,7 +238,7 @@ transpiler-cmss = [
 
 # requirements of driver qiskit aer
 driver-qiskit = [
-    "qiskit==2.5.2",
+    "qiskit==2.6.2",
     "qiskit_aer==0.17.2",
 ]
 
