@@ -319,6 +319,8 @@ spec:
           value: ${QCOS_VIRTUAL_INSTANCE_ID}
         - name: DEFAULT_ADMIN_PASSWORD
           value: ${DEFAULT_ADMIN_PASSWORD}
+        - name: JWT_AUTH_SECRET_KEY
+          value: ${JWT_AUTH_SECRET_KEY}
         - name: DEVICE_LIST
           value: ${DEVICE_LIST}
         - name: MAX_JOBS

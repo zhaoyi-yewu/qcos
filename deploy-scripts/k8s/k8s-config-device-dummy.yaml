@@ -66,7 +66,7 @@ data:
     # admin user password (hashed with PASSWORD_SALT)
     ADMIN_PASSWORD = "++gAAAAABpt8fIFNquoHfkm0jqDAtQWKit9f1y7Ns479NBgzSGCUvwhlJcrUaL0CU0qkXX9OQpDFXNzCUU1dR37-HqqTFIevAWqQ=="
     # jwt secret key for authentication
-    JWT_AUTH_SECRET_KEY = "47pW_6k8A4iU1Z8-r8G2j4_xN9M5V3L7Q9p2X1Y4Z0A"
+    JWT_AUTH_SECRET_KEY = "${JWT_AUTH_SECRET_KEY}"
     # jwt auth algorithm
     JWT_AUTH_ALGORITHM = "HS256"
     # jwt access token expire minutes
@@ -78,7 +78,7 @@ data:
     # enable virtualization
     ENABLE_VIRT = ${QCOS_ENABLE_VIRT}
     # salt for password/encryption
-    PASSWORD_SALT = "${QCOS_PASSWORD_SALT}"
+    PASSWORD_SALT = "${PASSWORD_SALT}"
 
     [DATABASE]
     # QCOS database connection URL (sqlite or postgresql)
