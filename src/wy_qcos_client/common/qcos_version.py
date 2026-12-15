@@ -21,4 +21,4 @@
 class QcosVersion:
     """QCOS Version."""
 
-    VERSION = "1.8.0"
+    VERSION = "2.0.0"
