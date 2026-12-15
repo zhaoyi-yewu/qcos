@@ -101,7 +101,7 @@ WuYueOs/
 │   │   ├── store/                # Pinia 状态
 │   │   └── utils/                # 工具函数
 │   ├── package.json
-│   └── vite.config.js
+│   └── vite.config.mjs
 ├── etc/                          # 配置文件（qcos.toml、conf.d/）
 ├── docs/sphinx/source/           # Sphinx 文档源码
 ├── build-scripts/                # 构建和部署脚本（含 webui Dockerfile）

@@ -313,7 +313,7 @@ cd build-scripts
 
 ### Q6：dev 模式下端口冲突
 
-vite 默认端口 `9528`。可在 `webui/vite.config.js` 的 `server.port` 修改，或启动时指定：
+vite 默认端口 `9528`。可在 `webui/vite.config.mjs` 的 `server.port` 修改，或启动时指定：
 
 ```shell
 npm run dev -- --port 9529

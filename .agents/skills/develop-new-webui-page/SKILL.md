@@ -246,7 +246,7 @@ webui/src/store/modules/<feature>.js
 - 表格使用 Element Plus 组件，不硬编码固定表头背景色
 - 图标、按钮、标签和消息提示复用现有设计体系
 - 检查窄屏、长文本、空数据和大数据量下的布局表现
-- 遵守 `webui/vite.config.js` 的浏览器构建目标，新增 CSS 和 JavaScript 特性需经过生产构建验证
+- 遵守 `webui/vite.config.mjs` 的浏览器构建目标，新增 CSS 和 JavaScript 特性需经过生产构建验证
 
 ### 步骤 9: 测试验证
 
