@@ -141,7 +141,7 @@ webui/
 │   ├── main.js            # 入口：加载配置、会话和组件开关后挂载
 │   └── permission.js      # 路由守卫
 ├── index.html
-├── vite.config.js
+├── vite.config.mjs
 └── package.json
 ```
 

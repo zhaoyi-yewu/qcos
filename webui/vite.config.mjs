@@ -13,12 +13,29 @@
  * See the Mulan PSL v2 for more details.
  */
 
-import { defineConfig } from 'vite'
+import { defineConfig, createLogger } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
+import { fileURLToPath } from 'url'
 import { createSvgIconsPlugin } from 'vite-plugin-svg-icons'
+
+// The config is loaded as native ESM (vite.config.mjs), where the CJS
+// __dirname global does not exist. Deriving the directory from
+// import.meta.url works under both vite's bundled and native config loaders.
+const configDir = path.dirname(fileURLToPath(import.meta.url))
+
+// Suppress one known-benign analyzer warning: monaco's editor.api loads
+// language/worker submodules through a fully dynamic import() whose moduleId
+// is only resolved at runtime. That import must stay dynamic by design, so
+// the warning is pure noise; filtering it here avoids patching monaco sources.
+const logger = createLogger()
+const loggerWarn = logger.warn
+logger.warn = (msg, options) => {
+  if (msg.includes('dynamic import cannot be analyzed') && msg.includes('editor.api')) return
+  loggerWarn(msg, options)
+}
 
 // Resolve the effective dev port from CLI first so `npm run dev -- --port ...`
 // also gets its own dependency cache. Sharing node_modules/.vite between
@@ -170,6 +187,7 @@ export default defineConfig(({ command }) => {
     // Keep each dev server's optimizer output isolated and off shared network
     // drives; this avoids partial/stale .vite/deps responses during reloads.
     cacheDir,
+    customLogger: logger,
     plugins: [
       vue(),
       createSvgIconsPlugin({
@@ -181,10 +199,10 @@ export default defineConfig(({ command }) => {
     resolve: {
       extensions: ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json', '.vue'],
       alias: {
-        '@': path.resolve(__dirname, 'src'),
+        '@': path.resolve(configDir, 'src'),
         // Patch findSectionHeaders.js to remove RegExp 'd' (hasIndices) flag
         // not supported by older MS Edge browsers
-        'monaco-editor/esm/vs/editor/common/services/findSectionHeaders': path.resolve(__dirname, 'patches/findSectionHeaders.js')
+        'monaco-editor/esm/vs/editor/common/services/findSectionHeaders': path.resolve(configDir, 'patches/findSectionHeaders.js')
       }
     },
     optimizeDeps: {
@@ -204,19 +222,23 @@ export default defineConfig(({ command }) => {
         'monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js',
         'monaco-editor/esm/vs/editor/contrib/hover/browser/markerHoverParticipant.js'
       ],
-      esbuildOptions: {
-        // Patch findSectionHeaders.js in pre-bundled deps as well
-        alias: {
-          'monaco-editor/esm/vs/editor/common/services/findSectionHeaders': path.resolve(__dirname, 'patches/findSectionHeaders.js')
-        },
-        // TDesign uses `.mjs` ESM; make sure esbuild honours it. Keep
-        // `main` as the last fallback so legacy nested packages that only
-        // declare a CJS main entry (e.g. posthtml-parser > htmlparser2
-        // 3.10.1) still resolve during dep optimization; without it the
-        // optimizer fails with "Could not resolve" and the dev server
-        // keeps serving a stale bundle.
-        mainFields: ['module', 'jsnext:main', 'jsnext', 'main'],
-        resolveExtensions: ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
+      // Rolldown-based optimizer: resolve tweaks previously passed via
+      // optimizeDeps.esbuildOptions (deprecated in vite 8).
+      rolldownOptions: {
+        resolve: {
+          // Patch findSectionHeaders.js in pre-bundled deps as well
+          alias: {
+            'monaco-editor/esm/vs/editor/common/services/findSectionHeaders': path.resolve(configDir, 'patches/findSectionHeaders.js')
+          },
+          // TDesign uses `.mjs` ESM; make sure the resolver honours it. Keep
+          // `main` as the last fallback so legacy nested packages that only
+          // declare a CJS main entry (e.g. posthtml-parser > htmlparser2
+          // 3.10.1) still resolve during dep optimization; without it the
+          // optimizer fails with "Could not resolve" and the dev server
+          // keeps serving a stale bundle.
+          mainFields: ['module', 'jsnext:main', 'jsnext', 'main'],
+          extensions: ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
+        }
       }
     },
     server: {
