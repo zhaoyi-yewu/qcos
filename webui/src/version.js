@@ -16,6 +16,6 @@
 // WebUI version - managed by bump-my-version (see .bumpversion.toml at repo
 // root). DO NOT edit by hand; run `bump-my-version bump <part>` at the repo
 // root to update this value together with all other QCOS version strings.
-export const WEBUI_VERSION = '1.8.0'
+export const WEBUI_VERSION = '2.0.0'
 
 export default WEBUI_VERSION
