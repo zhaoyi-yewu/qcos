@@ -2171,7 +2171,7 @@ class Client:
 
         Args:
             group_name: Prometheus rule group name
-            alert_name: alert name ([a-zA-Z_][a-zA-Z0-9_]*)
+            alert_name: alert name (``[a-zA-Z_][a-zA-Z0-9_]*``)
             expr: PromQL expression
             for_duration: for duration, e.g. '5m'; empty means 0
             labels: rule labels dict (e.g. {"severity": "critical"})

@@ -438,7 +438,7 @@ QCOS（``http://127.0.0.1:18400/v1/alerts/webhook``），由 QCOS 向所有
    * - 类型
      - config 字段（加粗为必填）
    * - ``email``
-     - **smtp_host**、**smtp_from**、**receivers**（列表或逗号分隔
+     - **smtp_host**、**smtp_from**、**receivers** （列表或逗号分隔
        字符串）；可选：smtp_port、smtp_username、smtp_password、
        use_tls、use_ssl
    * - ``dingtalk``
