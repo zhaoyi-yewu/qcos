@@ -20,7 +20,11 @@ abs_cwd=$(realpath ${cwd})
 build_scripts_dir=${abs_cwd}
 
 source ${build_scripts_dir}/setup-env.sh
+source ${build_scripts_dir}/check-env.sh
 export QCOS_LOCAL_SRC_DIR="${top_dir}"
+
+# check password-related env vars required by the AI containers
+check_ai_env
 
 cd ${build_scripts_dir}
 # start AI embedding service

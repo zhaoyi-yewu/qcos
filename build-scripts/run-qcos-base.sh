@@ -20,6 +20,7 @@ abs_cwd=$(realpath ${cwd})
 build_scripts_dir=${abs_cwd}
 
 source ${build_scripts_dir}/setup-env.sh
+source ${build_scripts_dir}/check-env.sh
 
 name="qcos-base"
 file_name="docker-compose-base.yaml"
@@ -51,6 +52,9 @@ while true; do
     * )         break ;;
   esac
 done
+
+# check password-related env vars required by the base container
+check_qcos_base_env
 
 echo "Creating QCOS base dockers (${name}) ..."
 cd ${build_scripts_dir}
