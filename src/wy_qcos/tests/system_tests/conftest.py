@@ -72,11 +72,10 @@ def global_configs(request):
     api_port = config.get("ST_API_SERVER", {}).get(
         "ST_API_SERVER_PORT", Config.API_SERVER.API_SERVER_LISTEN_PORT
     )
-    GLOBAL_CONFIGS["timeout"] = 150
+    GLOBAL_CONFIGS["timeout"] = 600  # Job status timeout in ST
     GLOBAL_CONFIGS["api_host"] = api_host
     GLOBAL_CONFIGS["api_port"] = api_port
     GLOBAL_CONFIGS["interval"] = 5
-    GLOBAL_CONFIGS["password_salt"] = Config.VIRT.PASSWORD_SALT
     GLOBAL_CONFIGS["max_login_attempts"] = Config.USERS.MAX_LOGIN_ATTEMPTS
     _admin_password = config.get("USERS", {}).get("DEFAULT_ADMIN_PASSWORD", "")
     if Constant.ENCRYPTION_PREFIX in _admin_password:
@@ -87,9 +86,24 @@ def global_configs(request):
         )
         _admin_password = decrypted_value
     admin_user = "admin"
-    admin_password = _admin_password or Constant.DEFAULT_ADMIN_PASSWORD
+    admin_password = _admin_password
     GLOBAL_CONFIGS["admin_user"] = admin_user
     GLOBAL_CONFIGS["admin_password"] = admin_password
+
+    # Read the password salt from the ST config file so that virtual
+    # instance IDs are encrypted with the same salt as the server side.
+    # Fall back to the built-in default when the ST config file does
+    # not provide one.
+    password_salt = config.get("VIRT", {}).get("PASSWORD_SALT", "")
+    if Constant.ENCRYPTION_PREFIX in password_salt:
+        success, err_msg, decrypted_value = Library.decrypt_text(
+            password_salt,
+            encryption_prefix=Constant.ENCRYPTION_PREFIX,
+            fernet_key=Constant.DEFAULT_FERNET_KEY,
+        )
+        password_salt = decrypted_value
+    password_salt = password_salt or Config.VIRT.PASSWORD_SALT
+    GLOBAL_CONFIGS["password_salt"] = password_salt
 
     # Authenticate with admin credentials at the beginning
     client = None
@@ -98,7 +112,7 @@ def global_configs(request):
 
     # try login when auth_mode is unknown
     client, admin_client, virtual_instance_client = get_client(
-        api_host, api_port, admin_user, admin_password
+        api_host, api_port, admin_user, admin_password, password_salt
     )
 
     # set auth_mode to 'no' (admin)
@@ -108,7 +122,7 @@ def global_configs(request):
 
     # login again to make sure all clients are authenticated
     client, admin_client, virtual_instance_client = get_client(
-        api_host, api_port, admin_user, admin_password
+        api_host, api_port, admin_user, admin_password, password_salt
     )
 
     GLOBAL_CONFIGS["client"] = client
@@ -125,8 +139,17 @@ def global_configs(request):
     pprint.PrettyPrinter().pprint(masked_configs)
 
 
-def get_client(api_host, api_port, admin_user, admin_password):
-    """Get client object."""
+def get_client(api_host, api_port, admin_user, admin_password, password_salt):
+    """Get client object.
+
+    Args:
+        api_host: API server IP
+        api_port: API server port
+        admin_user: Admin user name
+        admin_password: Admin user password
+        password_salt: Salt for virtual instance ID encryption; must
+            match the server-side VIRT.PASSWORD_SALT
+    """
     client = None
     admin_client = None
     virtual_instance_client = None
@@ -157,7 +180,7 @@ def get_client(api_host, api_port, admin_user, admin_password):
         success, err_msg, admin_vi_id = Library.encrypt_virtual_instance_id(
             admin_device_names,
             admin_instance_id,
-            salt=Config.VIRT.PASSWORD_SALT,
+            salt=password_salt,
             encode=True,
         )
         if success:

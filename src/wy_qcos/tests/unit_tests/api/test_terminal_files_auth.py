@@ -35,10 +35,23 @@ from wy_qcos.common.constant import Constant
 from wy_qcos.common.library import _s
 from wy_qcos.user.user_manager import UserManager
 
+# Test-only JWT secret key. The config default is an empty string, which
+# PyJWT rejects for HMAC algorithms when no config file is loaded.
+TEST_JWT_SECRET_KEY = _s("test-jwt-secret-key-for-unit-tests")
+
 # Suppress warning logs during tests (expected warnings for invalid tokens)
 logging.getLogger(
     "wy_qcos.api.posiq.routes_jsonrpc.dependencies.authentication"
 ).setLevel(logging.ERROR)
+
+
+@pytest.fixture(autouse=True)
+def jwt_secret_key():
+    """Provide a non-empty JWT secret key for all tests in this module."""
+    with patch.object(
+        Config.USERS, "JWT_AUTH_SECRET_KEY", TEST_JWT_SECRET_KEY
+    ):
+        yield
 
 
 @pytest.fixture
