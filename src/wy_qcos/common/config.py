@@ -337,7 +337,7 @@ class UsersSection(BaseModel):
         json_schema_extra={"sensitive": True},
     )
     JWT_AUTH_SECRET_KEY: str = Field(
-        default=_s("47pW_6k8A4iU1Z8-r8G2j4_xN9M5V3L7Q9p2X1Y4Z0A"),
+        default=_s(""),
         description="JWT authentication secret key",
         json_schema_extra={"sensitive": True},
     )
@@ -359,7 +359,7 @@ class VirtSection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     PASSWORD_SALT: str = Field(
-        default="123456",
+        default="",
         description="Salt for password/encryption",
         json_schema_extra={"sensitive": True},
     )

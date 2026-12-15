@@ -333,7 +333,7 @@ def auth_virt(x_qcos_virtual_instance_id, user_manager):
         user = user_manager.create_user(
             project_id,
             user_name,
-            Constant.DEFAULT_VIRTUAL_INSTANCE_PASSWORD,
+            Config.USERS.DEFAULT_ADMIN_PASSWORD,
             [Constant.ROLE_ADMIN],
             True,
             False,

@@ -269,11 +269,7 @@ class UserManager:
 
         # init users
         # Default admin user
-        DEFAULT_ADMIN_PASSWORD = (
-            Config.USERS.DEFAULT_ADMIN_PASSWORD
-            if Config.USERS.DEFAULT_ADMIN_PASSWORD
-            else Constant.DEFAULT_ADMIN_PASSWORD
-        )
+        DEFAULT_ADMIN_PASSWORD = Config.USERS.DEFAULT_ADMIN_PASSWORD
         init_users(
             Constant.ADMIN_USERNAME,
             Constant.ADMIN_PROJECT_ID,
