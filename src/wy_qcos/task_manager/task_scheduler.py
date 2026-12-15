@@ -564,65 +564,6 @@ class TaskScheduler:
         response_info["flow_run_id"] = flow_run_id
         return response_info, None
 
-    def process_unfinished_jobs(self):
-        """Process unfinished jobs in database.
-
-        Checks all jobs in database. This handles jobs that may have been
-        interrupted or left in intermediate states during system restart.
-        """
-        if self._db_engine is None:
-            logger.warning(
-                "Database engine not initialized, skipping unfinished jobs"
-            )
-            return
-
-        try:
-            with create_db_session(self._db_engine) as db_session:
-                job_repo = JobRepository(db_session)
-                success, error, job_records = job_repo.get_jobs()
-
-                if not success or not job_records:
-                    if error:
-                        logger.warning(f"Failed to fetch jobs: {error}")
-                    return
-
-                # Define intermediate job states that will be set to FAILED
-                set_to_failed_states = {
-                    Constant.JOB_STATUS_UNKNOWN,
-                    Constant.JOB_STATUS_CANCELLING,
-                }
-
-                # Process unfinished jobs
-                unfinished_count = 0
-                for job_record in job_records:
-                    if job_record.job_status in set_to_failed_states:
-                        logger.info(
-                            f"Setting unfinished job {job_record.id} "
-                            f"(status: {job_record.job_status}) to FAILED"
-                        )
-                        job_record.job_status = Constant.JOB_STATUS_FAILED
-                        flow_run_id = job_record.flow_run_id
-                        if flow_run_id:
-                            self._task_manager.cancel_flow_runs([flow_run_id])
-                        unfinished_count += 1
-
-                # Commit changes if any jobs were updated
-                if unfinished_count > 0:
-                    try:
-                        db_session.commit()
-                        logger.info(
-                            f"Processed {unfinished_count} unfinished jobs, "
-                            f"set status to FAILED"
-                        )
-                    except Exception as commit_err:
-                        db_session.rollback()
-                        logger.error(
-                            f"Failed to commit unfinished jobs update: "
-                            f"{str(commit_err)}"
-                        )
-        except Exception as e:
-            logger.error(f"Error processing unfinished jobs: {str(e)}")
-
     def process_callbacks(self):
         """Process unfinished callbacks from database.
 
