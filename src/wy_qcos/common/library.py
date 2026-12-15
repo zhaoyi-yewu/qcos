@@ -1693,7 +1693,7 @@ class Library:
             # check timeout
             elapsed = time.time() - start_time
             if elapsed >= timeout:
-                err_msg = f"Timed out. Last error: {err_msg}"
+                err_msg = f"Timed out ({timeout}). Last error: {err_msg}"
                 return False, err_msg, None
 
             # sleep
