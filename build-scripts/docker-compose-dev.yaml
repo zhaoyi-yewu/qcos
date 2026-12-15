@@ -71,7 +71,7 @@ services:
     user: "999:999"
     restart: always
     network_mode: "host"
-    command: redis-server --requirepass "${REDIS_PASSWORD:-123456}" --bind ${REDIS_SERVER_LISTEN_IP:-127.0.0.1} --protected-mode yes --loglevel notice --logfile /var/log/qcos/redis/redis.log
+    command: redis-server --requirepass "${REDIS_PASSWORD:-123456}" --bind ${REDIS_SERVER_LISTEN_IP:-127.0.0.1} --protected-mode yes --loglevel notice --logfile /var/log/qcos/redis/redis.log --save "3600 1"
     read_only: true
     security_opt:
       - no-new-privileges:true
