@@ -45,6 +45,7 @@ DEFAULT_DATABASE_TIMEOUT = 300
 DEFAULT_LOG_FILE_SIZE_MB = 100
 ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 DATABASE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
+PATH_PATTERN = re.compile(r"^[A-Za-z0-9_./\\:~-]+$")
 
 
 @dataclass(frozen=True)
@@ -231,9 +232,27 @@ def expand_environment(value):
     return ENV_PATTERN.sub(replace, value), sorted(set(missing))
 
 
+def white_list(path):
+    """Validate a user-supplied path and return its canonical form.
+
+    The backup tool is allowed to read files from any directory, so the
+    allow-list restricts the path content instead of the directory: it
+    only accepts letters, digits, and common path characters, rejects
+    parent-directory references, expands ``~``, resolves symbolic
+    links, and rejects values that cannot designate a file name.
+    """
+    text = os.fspath(path)
+    if not text or PATH_PATTERN.fullmatch(text) is None:
+        raise ValueError(f"invalid file path: {path}")
+    candidate = Path(text).expanduser()
+    if not candidate.name or ".." in candidate.parts:
+        raise ValueError(f"invalid file path: {path}")
+    return candidate.resolve(strict=False)
+
+
 def load_databases(config_file):
     """Load QCOS and Prefect database URLs from the main configuration."""
-    with Path(config_file).open("rb") as stream:
+    with Path(white_list(config_file)).open("rb") as stream:
         config = tomllib.load(stream)
     database_url = config.get("DATABASE", {}).get(
         "QCOS_DATABASE_CONNECTION_URL", ""
@@ -632,7 +651,7 @@ def main(argv=None):
         else:
             try:
                 databases = load_databases(args.config_file)
-            except (OSError, tomllib.TOMLDecodeError) as exc:
+            except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
                 collector.record(
                     "database", "configuration", "error", str(exc)
                 )
