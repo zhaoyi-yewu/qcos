@@ -48,6 +48,27 @@ pipeline {
         persistentString(name: 'DOCKER_COMPOSE_BIN_MIRROR',
                defaultValue: '',
                description: 'docker-compose bin mirror URL. Leave empty to use default. e.g. GitLab (http://qcos-mirrors.bclinux.org/bigcloud/bc-uns/bc-uns/extra_pkgs/pkgs/docker/docker-compose/docker-compose-linux-x86_64-v5.2.0)')
+        password(name: 'REDIS_PASSWORD',
+               defaultValue: '',
+               description: 'Redis password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh (sourced by run-docker.sh). Prefer letters/digits: the value is applied via sed.')
+        password(name: 'DEFAULT_ADMIN_PASSWORD',
+               defaultValue: '',
+               description: 'QCOS default admin password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh.')
+        password(name: 'JWT_AUTH_SECRET_KEY',
+               defaultValue: '',
+               description: 'JWT authentication secret key written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh.')
+        password(name: 'PASSWORD_SALT',
+               defaultValue: '',
+               description: 'QCOS password salt written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh.')
+        password(name: 'POSTGRES_ADMIN_PASSWORD',
+               defaultValue: '',
+               description: 'PostgreSQL admin password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh when DB_BACKEND=postgres.')
+        password(name: 'QCOS_DATABASE_PASSWORD',
+               defaultValue: '',
+               description: 'QCOS database user password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh when DB_BACKEND=postgres.')
+        password(name: 'PREFECT_DATABASE_PASSWORD',
+               defaultValue: '',
+               description: 'Prefect database user password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh when DB_BACKEND=postgres.')
     }
 
     environment {
@@ -62,6 +83,15 @@ pipeline {
         PYTHON_SRC_MIRROR = "${params.PYTHON_SRC_MIRROR?: ''}"
         PYPY3_BIN_MIRROR = "${params.PYPY3_BIN_MIRROR?: ''}"
         DOCKER_COMPOSE_BIN_MIRROR = "${params.DOCKER_COMPOSE_BIN_MIRROR?: ''}"
+        // password-related env vars required by build-scripts/check-env.sh
+        // (sourced by run-docker.sh during the system-test stage)
+        REDIS_PASSWORD = "${params.REDIS_PASSWORD?: ''}"
+        DEFAULT_ADMIN_PASSWORD = "${params.DEFAULT_ADMIN_PASSWORD?: ''}"
+        JWT_AUTH_SECRET_KEY = "${params.JWT_AUTH_SECRET_KEY?: ''}"
+        PASSWORD_SALT = "${params.PASSWORD_SALT?: ''}"
+        POSTGRES_ADMIN_PASSWORD = "${params.POSTGRES_ADMIN_PASSWORD?: ''}"
+        QCOS_DATABASE_PASSWORD = "${params.QCOS_DATABASE_PASSWORD?: ''}"
+        PREFECT_DATABASE_PASSWORD = "${params.PREFECT_DATABASE_PASSWORD?: ''}"
     }
 
     options {
@@ -413,6 +443,29 @@ pipeline {
                 fi
                 sed -i 's@^QCOS_VERSION=.*@QCOS_VERSION=dev@' ./version
                 sed -i 's@^LOCAL_CICD=.*@LOCAL_CICD=True@' ./.env
+                # inject password-related env vars from Jenkins parameters
+                # into .env, required by check-env.sh (sourced by run-docker.sh)
+                if [ -n "\${REDIS_PASSWORD}" ]; then
+                    sed -i "s@^REDIS_PASSWORD=.*@REDIS_PASSWORD=\${REDIS_PASSWORD}@" ./.env
+                fi
+                if [ -n "\${DEFAULT_ADMIN_PASSWORD}" ]; then
+                    sed -i "s@^DEFAULT_ADMIN_PASSWORD=.*@DEFAULT_ADMIN_PASSWORD=\${DEFAULT_ADMIN_PASSWORD}@" ./.env
+                fi
+                if [ -n "\${JWT_AUTH_SECRET_KEY}" ]; then
+                    sed -i "s@^JWT_AUTH_SECRET_KEY=.*@JWT_AUTH_SECRET_KEY=\${JWT_AUTH_SECRET_KEY}@" ./.env
+                fi
+                if [ -n "\${PASSWORD_SALT}" ]; then
+                    sed -i "s@^PASSWORD_SALT=.*@PASSWORD_SALT=\${PASSWORD_SALT}@" ./.env
+                fi
+                if [ -n "\${POSTGRES_ADMIN_PASSWORD}" ]; then
+                    sed -i "s@^POSTGRES_ADMIN_PASSWORD=.*@POSTGRES_ADMIN_PASSWORD=\${POSTGRES_ADMIN_PASSWORD}@" ./.env
+                fi
+                if [ -n "\${QCOS_DATABASE_PASSWORD}" ]; then
+                    sed -i "s@^QCOS_DATABASE_PASSWORD=.*@QCOS_DATABASE_PASSWORD=\${QCOS_DATABASE_PASSWORD}@" ./.env
+                fi
+                if [ -n "\${PREFECT_DATABASE_PASSWORD}" ]; then
+                    sed -i "s@^PREFECT_DATABASE_PASSWORD=.*@PREFECT_DATABASE_PASSWORD=\${PREFECT_DATABASE_PASSWORD}@" ./.env
+                fi
                 # Prepare config files for system tests
                 # NOTE: In Docker-in-Docker Jenkins setup, /etc/qcos/ refers to the
                 # host path. If Jenkins runs inside a container, you may need to
