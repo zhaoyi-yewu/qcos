@@ -37,7 +37,7 @@ from qiskit.qasm2 import (
 )
 from qiskit.quantum_info import Statevector
 
-from wy_qcos.transpiler.high_performance import (  # type: ignore[attr-defined]
+from wy_qcos.transpiler.high_performance import (
     QuafuVerifier,
     VerifyParams,
     qasm_to_ir,
