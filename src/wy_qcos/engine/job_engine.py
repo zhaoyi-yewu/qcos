@@ -620,6 +620,19 @@ def driver_run(job_info, driver, num_qubits, data, transpiler=None):
 
             if mitigation_mgr.has_enabled():
                 device_configs = job_info.get("device", {}).get("configs", {})
+                # Device configs come from the device toml which does not
+                # carry basis_gates; the authoritative gate set lives on the
+                # driver (driver.supported_basis_gates). Fall back to the
+                # driver's declaration so validate_device can check technique
+                # prerequisites (e.g. ZNE needs CZ) instead of always seeing
+                # an empty gate list.
+                if "basis_gates" not in device_configs:
+                    driver_basis_gates = driver.get_supported_basis_gates()
+                    if driver_basis_gates:
+                        device_configs = {
+                            **device_configs,
+                            "basis_gates": driver_basis_gates,
+                        }
                 valid, err_msg = mitigation_mgr.validate_device(device_configs)
                 if not valid:
                     logger.warning(
