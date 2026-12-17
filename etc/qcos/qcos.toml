@@ -87,9 +87,9 @@ ACCESS_CONTROL_MODEL_FILE = "/etc/qcos/roles/casbin_model.conf"
 # access control policy file
 ACCESS_CONTROL_POLICY_FILE = "/etc/qcos/roles/policy.conf"
 # default admin user password (hashed with PASSWORD_SALT)
-DEFAULT_ADMIN_PASSWORD = ${DEFAULT_ADMIN_PASSWORD}
+DEFAULT_ADMIN_PASSWORD = ""
 # jwt secret key for authentication
-JWT_AUTH_SECRET_KEY = ${JWT_AUTH_SECRET_KEY}
+JWT_AUTH_SECRET_KEY = ""
 # jwt auth algorithm
 JWT_AUTH_ALGORITHM = "HS256"
 # jwt access token expire minutes
@@ -99,7 +99,7 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 [VIRT]
 # salt for password/encryption
-PASSWORD_SALT = ${PASSWORD_SALT}
+PASSWORD_SALT = ""
 
 [DATABASE]
 # QCOS database connection URL (sqlite or postgresql)

@@ -108,8 +108,7 @@ pipeline {
                 set -eo pipefail
                 echo "Sync issues to gitee"
 
-                ./cicd/sync-codes/sync-issues.py --gitlab-url "http://gitlab.cmss.com" --gitlab-token "\${GITLAB_TOKEN}" --gitlab-project-id "OCRI/WuYueOs" --jira-url "http://jira.cmss.com" --jira-auth "\${JIRA_AUTH}" --gitee-access-token "\${GITEE_ACCESS_TOKEN}" --gitee-user-accounts '\${GITEE_USER_ACCOUNTS}'
-                ./cicd/sync-codes/sync-issues.py --gitlab-url "http://gitlab.cmss.com" --gitlab-token "\${GITLAB_TOKEN}" --gitlab-project-id "OCRI/WuYueOs" --jira-url "http://jira.cmss.com" --jira-auth "\${JIRA_AUTH}" --gitee-access-token "\${GITEE_ACCESS_TOKEN}" --gitee-user-accounts "\${GITEE_USER_ACCOUNTS}"
+                ./cicd/sync-codes/sync-issues.py --gitlab-url "http://gitlab.cmss.com" --gitlab-token "\${GITLAB_TOKEN}" --gitlab-project-id "OCRI/WuYueOs" --jira-url "http://jira.cmss.com" --jira-auth "\${JIRA_AUTH}" --gitee-access-token "\${GITEE_ACCESS_TOKEN}" --gitee-user-accounts \"\${GITEE_USER_ACCOUNTS}\"
                 """
             }
         }
