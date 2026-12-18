@@ -40,11 +40,14 @@ from wy_qcos.cloud.service import (
     CODE_FAIL,
     CODE_SUCCESS,
     MSG_COMPILE_FAILED,
+    MSG_COMPILED_TOO_LONG,
     MSG_INVALID_PARAM,
+    MSG_QASM3_NOT_SUPPORTED,
     MSG_SUCCESS,
     MSG_TOPOLOGY_INVALID,
     MSG_VERIFY_FAILED,
     CompileError,
+    _compile_cmss,
     _build_verify_params,
     _validate_target_bits,
     compile_qasm,
@@ -510,6 +513,98 @@ class TestValidateTargetBits:
 
 
 # ---------------------------------------------------------------------------
+# Service layer: _compile_cmss (C++ compiler adapter)
+# ---------------------------------------------------------------------------
+
+
+class TestCompileCmss:
+    @staticmethod
+    def _params():
+        request = CompileRequest(
+            insLabel=3,
+            compiler=COMPILER_CMSS,
+            qasmType=2,
+            qasm=VALID_QASM,
+            extend={"targetBits": [0, 1]},
+            topology={
+                "bits": 65,
+                "basisGates": ["h", "rx", "ry", "rz", "cz"],
+                "singleParam": [
+                    {"qubit": "Q0", "singleQubitGateFidelity": 0.999},
+                    {"qubit": "Q1", "singleQubitGateFidelity": 0.998},
+                ],
+                "doubleParam": [{"linkQubit": "Q0-Q1", "cz": 0.985}],
+            },
+        )
+        return request_to_dict(request)
+
+    @staticmethod
+    def _large_qasm():
+        lines = [
+            "OPENQASM 2.0;",
+            'include "qelib1.inc";',
+            "qreg q[2];",
+            "creg c[2];",
+        ]
+        # 400 one-qubit gates, 200 per qubit. This stays within the
+        # verifier limits (depth 200, total gates 500) but serializes to
+        # more than the API response limit of 5120 characters.
+        for _ in range(100):
+            lines.extend([
+                "rx(1.2345678901234) q[0];",
+                "ry(1.2345678901234) q[0];",
+                "rx(1.2345678901234) q[1];",
+                "ry(1.2345678901234) q[1];",
+            ])
+        lines.extend([
+            "measure q[0] -> c[0];",
+            "measure q[1] -> c[1];",
+        ])
+        return "\n".join(lines) + "\n"
+
+    def test_builds_verify_params_from_api_request(self):
+        params = self._params()
+        verify_params = _build_verify_params(params)
+
+        assert verify_params.bits == 65
+        assert verify_params.basis_gates == ["h", "rx", "ry", "rz", "cz"]
+        assert verify_params.coupling_list == [(0, 1), (1, 0)]
+        assert verify_params.edge_fidelities == [0.985, 0.985]
+        assert verify_params.single_qubit_fidelities == [0.999, 0.998]
+        assert verify_params.target_bits == [0, 1]
+
+    def test_compile_cmss_uses_real_cpp_compiler(self):
+        params = self._params()
+        verify_params = _build_verify_params(params)
+
+        compiled = _compile_cmss(params, verify_params)
+
+        assert compiled.startswith("OPENQASM 2.0;")
+        assert len(compiled) <= 5120
+
+    def test_compile_qasm_reports_compiled_qasm_too_long(self):
+        request = _valid_request(
+            qasm=self._large_qasm(),
+            extend={"targetBits": [0, 1]},
+        )
+
+        resp = compile_qasm(request)
+
+        assert resp.code == CODE_FAIL
+        assert resp.msg == MSG_COMPILED_TOO_LONG
+        assert resp.data is None
+
+    def test_compile_qasm_returns_compiled_qasm_for_cmss(self):
+        resp = compile_qasm(_valid_request(extend={"targetBits": [0, 1]}))
+
+        assert resp.code == CODE_SUCCESS
+        assert resp.msg == MSG_SUCCESS
+        assert resp.data is not None
+        assert resp.data.compiled is not None
+        assert resp.data.compiled.startswith("OPENQASM 2.0;")
+
+
+# ---------------------------------------------------------------------------
 # Service layer: compile_qasm (end-to-end)
 # ---------------------------------------------------------------------------
 
@@ -520,7 +615,8 @@ class TestCompileQasm:
         assert resp.code == CODE_SUCCESS
         assert resp.msg == MSG_SUCCESS
         assert resp.data is not None
-        assert resp.data.compiled is None
+        assert resp.data.compiled is not None
+        assert resp.data.compiled.startswith("OPENQASM 2.0;")
 
     def test_vendor_compiler_only_validates(self):
         resp = compile_qasm(_valid_request(compiler="quarkcircuit"))
@@ -629,6 +725,17 @@ class TestCompileQasm:
             )
         )
         assert resp.code == CODE_FAIL
+        assert resp.msg == MSG_QASM3_NOT_SUPPORTED
+
+    def test_qasm3_metadata_rejected_even_with_qasm2_content(self):
+        # qasmType=3 is a valid API field value, but the service only
+        # supports QASM2.0. The metadata is checked before circuit parsing,
+        # so QASM2 content cannot bypass the unsupported-input-type rule.
+        resp = compile_qasm(_valid_request(qasmType=3, qasm=VALID_QASM))
+
+        assert resp.code == CODE_FAIL
+        assert resp.msg == MSG_QASM3_NOT_SUPPORTED
+        assert resp.data is None
 
     def test_unsupported_compiler(self):
         resp = compile_qasm(_valid_request(compiler="ibm"))
@@ -789,7 +896,7 @@ class TestCompileQasm:
         )
         resp = compile_qasm(req)
         assert resp.code == CODE_SUCCESS
-        assert resp.data.compiled is None
+        assert resp.data.compiled is not None
 
     @pytest.mark.parametrize("ins_label", INS_LABEL_ALL)
     def test_all_tech_stacks(self, ins_label):
@@ -891,7 +998,8 @@ class TestCompileEndpoint:
         data = r.json()
         assert data["code"] == 1
         assert data["msg"] == MSG_SUCCESS
-        assert data["data"]["compiled"] is None
+        assert data["data"]["compiled"] is not None
+        assert data["data"]["compiled"].startswith("OPENQASM 2.0;")
 
     def test_post_vendor_compiler(self, client):
         r = client.post(
@@ -1155,6 +1263,38 @@ class TestCompileEndpoint:
         assert "技术路线" in decoded
         assert "整数" in decoded
 
+    @pytest.mark.parametrize(
+        ("field", "value", "expected"),
+        [
+            ("insLabel", 1, "技术路线值低于下限2"),
+            ("insLabel", 7, "技术路线值超过上限6"),
+            ("qasmType", 1, "任务输入类型值低于下限2"),
+            ("qasmType", 4, "任务输入类型值超过上限3"),
+        ],
+    )
+    def test_post_invalid_field_range(self, client, field, value, expected):
+        # API-defined values are insLabel=2..6 and qasmType=2..3.
+        r = client.post(
+            "/compiler/qasm/compile",
+            json=self._body(**{field: value}),
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["code"] == 0
+        assert data["data"] is None
+        assert _decode_msg(data["msg"]) == expected
+
+    def test_post_qasm3_rejected_before_circuit_parsing(self, client):
+        r = client.post(
+            "/compiler/qasm/compile",
+            json=self._body(qasmType=3),
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["code"] == 0
+        assert data["msg"] == MSG_QASM3_NOT_SUPPORTED
+        assert data["data"] is None
+
     def test_post_unsupported_compiler(self, client):
         r = client.post(
             "/compiler/qasm/compile",
@@ -1187,6 +1327,7 @@ class TestCompileEndpoint:
         assert r.status_code == 200
         data = r.json()
         assert data["code"] == 1
+        assert data["data"]["compiled"] is not None
 
     def test_post_missing_required_field(self, client):
         # global exception capture: missing field -> code=0, not HTTP 422;

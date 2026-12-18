@@ -33,6 +33,7 @@ import re
 from wy_qcos.cloud.schemas import (
     COMPILER_CMSS,
     COMPILER_QUARKCIRCUIT,
+    QASM_TYPE_QASM2,
     CompileData,
     CompileRequest,
     CompileResponse,
@@ -42,6 +43,8 @@ from wy_qcos.transpiler.high_performance import (
     CMSSVerifier,
     QuafuVerifier,
     VerifyParams,
+    to_qasm2,
+    transpile_from_qasm,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,6 +72,8 @@ MSG_QASM_SYNTAX_ERROR = "qasm语法错误"
 MSG_COMPILE_FAILED = "服务内部错误"
 MSG_TOPOLOGY_INVALID = "真机拓扑结构无效"
 MSG_VERIFY_FAILED = "电路校验未通过"
+MSG_COMPILED_TOO_LONG = "编译后电路长度超过5120限制"
+COMPILED_MAX_LEN = 5120
 
 # Service-layer target_bits validation messages (compiler=quarkcircuit).
 # A target bit is accepted when it is either <= bits_num OR appears among
@@ -625,8 +630,9 @@ def _run_verifier(
     """Run circuit verification with the given verifier class.
 
     Builds verify params, validates target bits, runs the verifier,
-    and returns a CompileResponse with the result. Used by both
-    quarkcircuit (QuafuVerifier) and cmss (CMSSVerifier) compilers.
+    and returns a CompileResponse with the result. This is the
+    validation-only path used by vendor compilers such as
+    quarkcircuit.
     """
     compiler = params["compiler"]
     verify_params = _build_verify_params(params)
@@ -667,18 +673,96 @@ def _run_verifier(
         )
 
 
+def _compile_cmss(params: dict, verify_params: VerifyParams) -> str:
+    """Compile a verified circuit with the C++ CMSS compiler.
+
+    The topology values built for verification are passed unchanged to the
+    C++ transpiler, including directed coupling edges and their matching
+    fidelities, so verification and compilation always see the same machine.
+
+    Raises:
+        CompileError: when the compiled circuit exceeds the response limit.
+    """
+    result = transpile_from_qasm(
+        qasm_string=params["qasm"],
+        supp_basis_gates=verify_params.basis_gates,
+        opt_level=1,
+        coupling_list=verify_params.coupling_list,
+        edge_fidelities=verify_params.edge_fidelities,
+        single_qubit_fidelities=verify_params.single_qubit_fidelities,
+        layout_method="vf2_layout",
+        target_bits=verify_params.target_bits,
+    )
+    compiled = to_qasm2(result.basis_gate_list)
+    if len(compiled) > COMPILED_MAX_LEN:
+        logger.warning(
+            "compile failed: compiler=%s "
+            "reason=compiled circuit is too long: %d chars",
+            params["compiler"],
+            len(compiled),
+        )
+        raise CompileError(MSG_COMPILED_TOO_LONG)
+    return compiled
+
+
+def _run_cmss(params: dict) -> CompileResponse:
+    """Run the CMSS verify-then-compile workflow."""
+    verify_params = _build_verify_params(params)
+    target_bit_error = _validate_target_bits(params)
+    if target_bit_error is not None:
+        logger.warning(
+            "compile failed: compiler=%s reason=target_bits "
+            "validation failed: %s",
+            params["compiler"],
+            target_bit_error,
+        )
+        return CompileResponse(
+            code=CODE_FAIL,
+            msg=_encode_msg(_truncate_msg(target_bit_error)),
+        )
+
+    verify_result = CMSSVerifier(verify_params).verify(params["qasm"])
+    if not verify_result.passed:
+        logger.warning(
+            "compile failed: compiler=%s "
+            "reason=circuit verification failed: %s",
+            params["compiler"],
+            verify_result.message,
+        )
+        translated = _translate_verifier_message(verify_result.message)
+        return CompileResponse(
+            code=CODE_FAIL,
+            msg=_encode_msg(_truncate_msg(translated)),
+        )
+
+    compiled = _compile_cmss(params, verify_params)
+    logger.info(
+        "compile succeeded: compiler=%s qasm_type=%s compiled_len=%d",
+        params["compiler"],
+        params["qasm_type"],
+        len(compiled),
+    )
+    return CompileResponse(
+        code=CODE_SUCCESS,
+        msg=MSG_SUCCESS,
+        data=CompileData(compiled=compiled),
+    )
+
+
 def compile_qasm(request: CompileRequest) -> CompileResponse:
     """Run the cloud compiler workflow for a single request.
 
     The request is first flattened into a dict (see
     :func:`request_to_dict`). Then the compiler name selects the path:
 
+    - qasmType=3 is rejected before parsing because the current service
+      only supports QASM2.0.
     - quarkcircuit: validate the circuit with :class:`QuafuVerifier`
       and return the result (code=1 if it passes, code=0 with the
       verifier's failure message otherwise).
     - cmss: validate the circuit with :class:`CMSSVerifier`
-      and return the result (code=1 if it passes, code=0 with the
-      verifier failure message otherwise).
+      and compile it with the C++ transpiler. A successful response
+      carries the compiled QASM in data.compiled.
     - any other compiler name: returns code=0 with an
       "invalid request parameter" message.
 
@@ -693,10 +777,22 @@ def compile_qasm(request: CompileRequest) -> CompileResponse:
         _log_request_params(params)
         compiler = params["compiler"]
 
+        if params["qasm_type"] != QASM_TYPE_QASM2:
+            logger.warning(
+                "compile failed: compiler=%s qasm_type=%s "
+                "reason=unsupported qasm type",
+                compiler,
+                params["qasm_type"],
+            )
+            return CompileResponse(
+                code=CODE_FAIL,
+                msg=MSG_QASM3_NOT_SUPPORTED,
+            )
+
         if compiler == COMPILER_QUARKCIRCUIT:
             return _run_verifier(QuafuVerifier, params)
         elif compiler == COMPILER_CMSS:
-            return _run_verifier(CMSSVerifier, params)
+            return _run_cmss(params)
         else:
             logger.warning(
                 "compile failed: compiler=%s reason=unsupported compiler",

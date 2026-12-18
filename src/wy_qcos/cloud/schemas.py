@@ -113,7 +113,8 @@ class CompileRequest(BaseModel):
     # technical stack: 2 光量子 3 超导 4 离子阱 5 中性原子 6 金刚石色心
     insLabel: int = Field(
         ...,
-        le=99,
+        ge=2,
+        le=6,
         description=(
             "technical stack: 2 光量子 3 超导 4 离子阱 5 中性原子 6 金刚石色心"
         ),
@@ -131,7 +132,8 @@ class CompileRequest(BaseModel):
     # task input type: 2 QASM2.0 / 3 QASM3.0
     qasmType: int = Field(
         ...,
-        le=99,
+        ge=2,
+        le=3,
         description="task input type: 2 QASM2.0 / 3 QASM3.0",
     )
     # openqasm source code
