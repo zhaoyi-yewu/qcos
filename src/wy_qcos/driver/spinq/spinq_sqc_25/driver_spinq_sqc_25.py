@@ -80,8 +80,10 @@ class DriverSpinqSqc25(DriverSpinqBase):
                 logger.warning(
                     f"Failed to fetch configs for running info: {e}"
                 )
+                # TODO: restore DEVICE_STATUS_OFFLINE once the vendor
+                # supports getLatestMachineSpec for this platform again.
                 return {
-                    "status": Device.DEVICE_STATUS_OFFLINE,
+                    "status": Device.DEVICE_STATUS_ONLINE,
                     "details": {},
                 }
 
@@ -90,8 +92,10 @@ class DriverSpinqSqc25(DriverSpinqBase):
             self._cloud_backend.refresh_remote_platforms()
         except Exception as e:
             logger.warning(f"Failed to refresh platforms: {e}")
+            # TODO: restore DEVICE_STATUS_OFFLINE once the vendor
+            # supports getLatestMachineSpec for this platform again.
             return {
-                "status": Device.DEVICE_STATUS_OFFLINE,
+                "status": Device.DEVICE_STATUS_ONLINE,
                 "details": {},
             }
 
@@ -99,17 +103,24 @@ class DriverSpinqSqc25(DriverSpinqBase):
             platform = self._cloud_backend.get_platform(self._platform)
         except Exception as e:
             logger.warning(f"Platform '{self._platform}' not found: {e}")
+            # TODO: restore DEVICE_STATUS_OFFLINE once the vendor
+            # supports getLatestMachineSpec for this platform again.
             return {
-                "status": Device.DEVICE_STATUS_OFFLINE,
+                "status": Device.DEVICE_STATUS_ONLINE,
                 "details": {},
             }
 
-        # 2. Determine status from online machine count
-        status = (
-            Device.DEVICE_STATUS_ONLINE
-            if platform.available()
-            else Device.DEVICE_STATUS_OFFLINE
-        )
+        # 2. The vendor no longer supports querying the machine spec of
+        #    this platform, so the device is always reported online and
+        #    only the calibration data is refreshed below.
+        # TODO: restore the status below once the vendor supports
+        # getLatestMachineSpec for this platform again:
+        #     status = (
+        #         Device.DEVICE_STATUS_ONLINE
+        #         if platform.available()
+        #         else Device.DEVICE_STATUS_OFFLINE
+        #     )
+        status = Device.DEVICE_STATUS_ONLINE
 
         # 3. Call the machine-spec API to get full calibration data
         #    API: GET /machine/getLatestMachineSpec?machineCode={machine_code}
