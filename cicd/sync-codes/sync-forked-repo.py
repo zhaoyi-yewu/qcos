@@ -221,7 +221,7 @@ def main(argv=None):
         print(f"Forked:  {forked_owner}/{gitee_repo_name}, branch: {forked_branch}")
 
         # 1. clone forked repo into a private temporary directory
-        work_root = "/tmp/{local_work_dir_prefix}"
+        work_root = f"/tmp/{local_work_dir_prefix}"
         local_work_dir = os.path.join(work_root, gitee_repo_name)
         clone_forked_repo(forked_owner, gitee_repo_name,
                            forked_branch, local_work_dir)

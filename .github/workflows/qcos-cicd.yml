@@ -14,8 +14,8 @@ on:
     tags:
       - "v*"
   schedule:
-    # trigger on every night (14:00 UTC / 22:00 CST)
-    - cron: '0 14 * * *'
+    # trigger on every night (14:17 UTC / 22:17 CST)
+    - cron: '17 14 * * *'
   workflow_dispatch:
 
 permissions:
@@ -498,26 +498,26 @@ jobs:
 
           # inject password-related env vars from GitHub secrets into .env,
           # required by check-env.sh which is sourced by run-docker.sh
-          if [ -n "${QCOS_REDIS_PASSWORD}" ]; then
-            sed -i "s@^REDIS_PASSWORD=.*@REDIS_PASSWORD=${QCOS_REDIS_PASSWORD}@" ./.env
+          if [ -n "${{ secrets.QCOS_REDIS_PASSWORD }}" ]; then
+            sed -i "s@^REDIS_PASSWORD=.*@REDIS_PASSWORD=${{ secrets.QCOS_REDIS_PASSWORD }}@" ./.env
           fi
-          if [ -n "${QCOS_DEFAULT_ADMIN_PASSWORD}" ]; then
-            sed -i "s@^DEFAULT_ADMIN_PASSWORD=.*@DEFAULT_ADMIN_PASSWORD=${QCOS_DEFAULT_ADMIN_PASSWORD}@" ./.env
+          if [ -n "${{ secrets.QCOS_DEFAULT_ADMIN_PASSWORD }}" ]; then
+            sed -i "s@^DEFAULT_ADMIN_PASSWORD=.*@DEFAULT_ADMIN_PASSWORD=${{ secrets.QCOS_DEFAULT_ADMIN_PASSWORD }}@" ./.env
           fi
-          if [ -n "${QCOS_JWT_AUTH_SECRET_KEY}" ]; then
-            sed -i "s@^JWT_AUTH_SECRET_KEY=.*@JWT_AUTH_SECRET_KEY=${QCOS_JWT_AUTH_SECRET_KEY}@" ./.env
+          if [ -n "${{ secrets.QCOS_JWT_AUTH_SECRET_KEY }}" ]; then
+            sed -i "s@^JWT_AUTH_SECRET_KEY=.*@JWT_AUTH_SECRET_KEY=${{ secrets.QCOS_JWT_AUTH_SECRET_KEY }}@" ./.env
           fi
-          if [ -n "${QCOS_PASSWORD_SALT}" ]; then
-            sed -i "s@^PASSWORD_SALT=.*@PASSWORD_SALT=${QCOS_PASSWORD_SALT}@" ./.env
+          if [ -n "${{ secrets.QCOS_PASSWORD_SALT }}" ]; then
+            sed -i "s@^PASSWORD_SALT=.*@PASSWORD_SALT=${{ secrets.QCOS_PASSWORD_SALT }}@" ./.env
           fi
-          if [ -n "${QCOS_POSTGRES_ADMIN_PASSWORD}" ]; then
-            sed -i "s@^POSTGRES_ADMIN_PASSWORD=.*@POSTGRES_ADMIN_PASSWORD=${QCOS_POSTGRES_ADMIN_PASSWORD}@" ./.env
+          if [ -n "${{ secrets.QCOS_POSTGRES_ADMIN_PASSWORD }}" ]; then
+            sed -i "s@^POSTGRES_ADMIN_PASSWORD=.*@POSTGRES_ADMIN_PASSWORD=${{ secrets.QCOS_POSTGRES_ADMIN_PASSWORD }}@" ./.env
           fi
-          if [ -n "${QCOS_DATABASE_PASSWORD}" ]; then
-            sed -i "s@^QCOS_DATABASE_PASSWORD=.*@QCOS_DATABASE_PASSWORD=${QCOS_DATABASE_PASSWORD}@" ./.env
+          if [ -n "${{ secrets.QCOS_DATABASE_PASSWORD }}" ]; then
+            sed -i "s@^QCOS_DATABASE_PASSWORD=.*@QCOS_DATABASE_PASSWORD=${{ secrets.QCOS_DATABASE_PASSWORD }}@" ./.env
           fi
-          if [ -n "${QCOS_PREFECT_DATABASE_PASSWORD}" ]; then
-            sed -i "s@^PREFECT_DATABASE_PASSWORD=.*@PREFECT_DATABASE_PASSWORD=${QCOS_PREFECT_DATABASE_PASSWORD}@" ./.env
+          if [ -n "${{ secrets.QCOS_PREFECT_DATABASE_PASSWORD }}" ]; then
+            sed -i "s@^PREFECT_DATABASE_PASSWORD=.*@PREFECT_DATABASE_PASSWORD=${{ secrets.QCOS_PREFECT_DATABASE_PASSWORD }}@" ./.env
           fi
           mkdir -p /etc/qcos/
           cp -rf ${TOP_DIR}/etc/qcos/st-conf.d /etc/qcos/

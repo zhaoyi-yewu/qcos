@@ -48,25 +48,25 @@ pipeline {
         persistentString(name: 'DOCKER_COMPOSE_BIN_MIRROR',
                defaultValue: '',
                description: 'docker-compose bin mirror URL. Leave empty to use default. e.g. GitLab (http://qcos-mirrors.bclinux.org/bigcloud/bc-uns/bc-uns/extra_pkgs/pkgs/docker/docker-compose/docker-compose-linux-x86_64-v5.2.0)')
-        password(name: 'REDIS_PASSWORD',
+        persistentString(name: 'REDIS_PASSWORD',
                defaultValue: '',
                description: 'Redis password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh (sourced by run-docker.sh). Prefer letters/digits: the value is applied via sed.')
-        password(name: 'DEFAULT_ADMIN_PASSWORD',
+        persistentString(name: 'DEFAULT_ADMIN_PASSWORD',
                defaultValue: '',
                description: 'QCOS default admin password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh.')
-        password(name: 'JWT_AUTH_SECRET_KEY',
+        persistentString(name: 'JWT_AUTH_SECRET_KEY',
                defaultValue: '',
                description: 'JWT authentication secret key written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh.')
-        password(name: 'PASSWORD_SALT',
+        persistentString(name: 'PASSWORD_SALT',
                defaultValue: '',
                description: 'QCOS password salt written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh.')
-        password(name: 'POSTGRES_ADMIN_PASSWORD',
+        persistentString(name: 'POSTGRES_ADMIN_PASSWORD',
                defaultValue: '',
                description: 'PostgreSQL admin password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh when DB_BACKEND=postgres.')
-        password(name: 'QCOS_DATABASE_PASSWORD',
+        persistentString(name: 'QCOS_DATABASE_PASSWORD',
                defaultValue: '',
                description: 'QCOS database user password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh when DB_BACKEND=postgres.')
-        password(name: 'PREFECT_DATABASE_PASSWORD',
+        persistentString(name: 'PREFECT_DATABASE_PASSWORD',
                defaultValue: '',
                description: 'Prefect database user password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh when DB_BACKEND=postgres.')
     }
@@ -136,6 +136,9 @@ pipeline {
                 fi
                 if [ -n "\${NPM_MIRROR}" ]; then
                     sed -i "s@^NPM_MIRROR=.*@NPM_MIRROR=\${NPM_MIRROR}@" ./.env
+                fi
+                if [ -n "\${NODE_BIN_MIRROR}" ]; then
+                    sed -i "s@^NODE_BIN_MIRROR=.*@NODE_BIN_MIRROR=\${NODE_BIN_MIRROR}@" ./.env
                 fi
                 if [ -n "\${PYTHON_SRC_MIRROR}" ]; then
                     sed -i "s@^PYTHON_SRC_MIRROR=.*@PYTHON_SRC_MIRROR=\${PYTHON_SRC_MIRROR}@" ./.env
@@ -307,6 +310,9 @@ pipeline {
                 fi
                 if [ -n "\${NODE_BIN_MIRROR}" ]; then
                     sed -i "s@^NODE_BIN_MIRROR=.*@NODE_BIN_MIRROR=\${NODE_BIN_MIRROR}@" ./.env
+                fi
+                if [ -n "\${PIP_MIRROR}" ]; then
+                    sed -i "s@^PIP_MIRROR=.*@PIP_MIRROR=\${PIP_MIRROR}@" ./.env
                 fi
                 sed -i "s@^BUILD_WHEEL_IN_SANDBOX=.*@BUILD_WHEEL_IN_SANDBOX=False@" ./.env
 

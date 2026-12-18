@@ -263,17 +263,35 @@ export default defineConfig(({ command }) => {
       assetsDir: 'static',
       sourcemap: false,
       chunkSizeWarningLimit: 5000,
+      // Vite 8 minifies CSS with lightningcss by default, whose native
+      // binary ships as the platform-only optional package
+      // 'lightningcss-linux-x64-gnu'. That package is not available on
+      // the offline npm mirror used by the image build (the lockfile
+      // cannot carry it cross-platform either), so the build dies inside
+      // vite:css-post with "Cannot find module
+      // '../lightningcss.linux-x64-gnu.node'". Disable CSS minification
+      // until the mirror carries the platform package; JS minification
+      // via rolldown/oxc is unaffected.
+      cssMinify: false,
       rollupOptions: {
         output: {
-          manualChunks: {
-            'element-plus': ['element-plus', '@element-plus/icons-vue'],
-            echarts: ['echarts'],
-            'monaco-editor': ['monaco-editor/esm/vs/editor/editor.api'],
+          // Rolldown only supports the function form of manualChunks;
+          // the Rollup-style object shorthand now fails the build with
+          // "TypeError: manualChunks is not a function".
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return
+            if (id.includes('element-plus')) return 'element-plus'
+            if (id.includes('echarts')) return 'echarts'
+            if (id.includes('monaco-editor')) return 'monaco-editor'
             // Split TDesign (chat + core) into its own chunk so the
             // ~300KB gzipped overhead is only paid when the AI agent
-            // drawer / floating window is actually opened.
-            'tdesign-chat': ['@tdesign-vue-next/chat'],
-            'tdesign-core': ['tdesign-vue-next', 'tdesign-icons-vue-next']
+            // drawer / floating window is actually opened. The chat
+            // check must come first: its path also contains the plain
+            // 'tdesign-vue-next' substring.
+            if (id.includes('@tdesign-vue-next/chat')) return 'tdesign-chat'
+            if (id.includes('tdesign-vue-next') || id.includes('tdesign-icons-vue-next')) {
+              return 'tdesign-core'
+            }
           }
         }
       }

@@ -93,7 +93,8 @@ def config(conf):
     conf['DEFAULT']['MAX_QUEUED_JOBS'] = ${MAX_QUEUED_JOBS:-1000}
     conf['DEFAULT']['AUTH_MODE'] = '${_AUTH_MODE}'
     conf['USERS']['MAX_JOBS'] = ${MAX_JOBS_PER_USER:-100}
-    conf['USERS']['DEFAULT_ADMIN_PASSWORD'] = '${DEFAULT_ADMIN_PASSWORD:-P*ssword1}'
+    conf['USERS']['DEFAULT_ADMIN_PASSWORD'] = '${DEFAULT_ADMIN_PASSWORD:-123456}'
+    conf['USERS']['JWT_AUTH_SECRET_KEY'] = '${JWT_AUTH_SECRET_KEY:-123456}'
     conf['VIRT']['PASSWORD_SALT'] = '${PASSWORD_SALT:-123456}'
 
     conf['API_SERVER']['API_WORKERS'] = ${API_WORKERS:-8}
@@ -113,8 +114,6 @@ def config(conf):
     conf['DATABASE']['QCOS_DATABASE_CONNECTION_URL'] = '${QCOS_DATABASE_CONNECTION_URL:-sqlite:////var/qcos/db/qcos.db?timeout=30&journal_mode=WAL}'
 
     conf['LOG']['API_LOG_FILE'] = '${API_LOG_FILE:-/var/log/qcos/qcos-api.log}'
-    conf['LOG']['LOG_FORMAT'] = '%(asctime)s | %(levelname)s | %(module)s:%(lineno)s %(message)s'
-
     conf['DEVICES']['DEVICE_LIST'] = [${DEVICE_LIST:-\"dummy\", \"qutip_sim\"}]
 
 ###############

@@ -23,9 +23,11 @@ services:
       - "8080:8080"
       - "50000:50000"
     volumes:
-      - ./jenkins_home:/var/jenkins_home
-      - /var/run/docker.sock:/var/run/docker.sock 
+      - /var/jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
       - /etc/localtime:/etc/localtime:ro
+      - /root/.ssh:/root/.ssh:ro
+      - /etc/qcos:/etc/qcos
       - /etc/hosts:/etc/hosts
     environment:
       - TZ=Asia/Shanghai
