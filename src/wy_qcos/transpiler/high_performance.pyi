@@ -2304,6 +2304,13 @@ def qasm_to_ir(
     """
     ...
 
+@overload
+def to_qasm2(circuit: high_performance.QuantumCircuit) -> str: ...
+@overload
+def to_qasm2(
+    operations: collections.abc.Sequence[high_performance.BaseOperation],
+    num_qubits: int = -1,
+) -> str: ...
 def create_gate(
     name: str,
     targets: collections.abc.Sequence[int] = [],
