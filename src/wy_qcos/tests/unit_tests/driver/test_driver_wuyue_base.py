@@ -413,7 +413,7 @@ class TestDriverWuyueBase:
         assert results["lineResult"]["10"] == 9
         assert results["grid"] == "grid_info"
         assert results["optimization"] == "optimization"
-        assert machine_profiling["machine_duration"] == 5045004.00
+        assert machine_profiling["machine_duration"] == 5.045004
         assert machine_profiling["machine_started_at"] == 1783045402.076
         assert machine_profiling["machine_ended_at"] == 1783045407.121
 

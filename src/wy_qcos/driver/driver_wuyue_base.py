@@ -563,9 +563,12 @@ class DriverWuyueBase(DriverGateBase):
                     "machine_ended_at": exec_end_time / 1000
                     if exec_end_time
                     else None,
-                    "machine_duration": float(time_consume)
-                    if time_consume
-                    else None,
+                    # timeConsume is reported by the device in
+                    # microseconds; convert to seconds to match the
+                    # machine_started_at / machine_ended_at fields.
+                    "machine_duration": (
+                        float(time_consume) / 1000000 if time_consume else None
+                    ),
                 }
 
                 if task_status == self.task_status_failed:
