@@ -189,6 +189,6 @@ class TestDriverWuyuehanyuanSim:
         assert results["00"] == 10
         assert results["01"] == 11
         assert results["10"] == 9
-        assert machine_time_info["machine_duration"] == 5045004.00
+        assert machine_time_info["machine_duration"] == 5.045004
         assert machine_time_info["machine_started_at"] == 1783045402.076
         assert machine_time_info["machine_ended_at"] == 1783045407.121
