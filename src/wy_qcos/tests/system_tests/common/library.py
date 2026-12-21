@@ -33,6 +33,14 @@ class StLibrary:
     # Default keyfile path used by the spinq st-conf.d configs.
     SPINQ_TEST_KEYFILE = "/etc/qcos/st-conf.d/spinq/spinq_pri.key"
 
+    # Extra wait (seconds) after a job reaches a terminal status so
+    # that the worker subprocess can exit and the work queue slot can
+    # be released before the next job is submitted. On slow machines
+    # (e.g. CI virtual machines) this cleanup takes noticeably longer,
+    # and submitting the next job too early may leave it stuck in
+    # QUEUED until the test times out.
+    JOB_CLEANUP_WAIT_SECONDS = 20
+
     @staticmethod
     def ensure_spinq_test_keyfile(keyfile=SPINQ_TEST_KEYFILE):
         """Generate a test RSA keyfile for SpinQ Cloud auth if absent.
@@ -202,7 +210,7 @@ class StLibrary:
             job_info["job_id"],
         )
         # wait for additional time for job to finish resource cleanup
-        time.sleep(5)
+        time.sleep(StLibrary.JOB_CLEANUP_WAIT_SECONDS)
 
         # check results
         job_result = StLibrary.get_job_results(client, job_info["job_id"])
