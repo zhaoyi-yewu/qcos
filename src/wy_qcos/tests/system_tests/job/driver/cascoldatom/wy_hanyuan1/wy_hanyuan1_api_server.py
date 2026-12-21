@@ -22,7 +22,7 @@ import logging
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.backends import default_backend
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from wy_qcos.common.library import _s
 from wy_qcos.log import init_console_logger
 
@@ -244,7 +244,10 @@ def main(port=18609):
     )
 
     server_address = ("", port)
-    httpd = HTTPServer(server_address, Hanyuan1DataHandler)
+    # Use the threading server so that concurrent requests from the
+    # driver and the device monitor do not queue up on slow machines
+    # (each request involves RSA encrypt/decrypt, which is CPU-heavy).
+    httpd = ThreadingHTTPServer(server_address, Hanyuan1DataHandler)
     logger.info(f"Mock Wuyue Hanyuan1 API server started on port {port}")
     try:
         httpd.serve_forever()

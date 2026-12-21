@@ -312,6 +312,20 @@ def _observe_real_submission(guard, job_id="real-job-123"):
     return job_id
 
 
+def _serialize_stream_events(events):
+    """Serialize SSE events without the random done-event message ID.
+
+    The done event carries a random UUID ``message_id`` whose hex digits can
+    coincidentally contain hallucination markers such as "600"; excluding it
+    keeps the substring assertions deterministic.
+    """
+    scrubbed = [
+        {key: value for key, value in event.items() if key != "message_id"}
+        for event in events
+    ]
+    return json.dumps(scrubbed, ensure_ascii=False)
+
+
 class TestJobExecutionGuard:
     def test_fallback_wraps_complete_qasm_as_one_source_item(self):
         """The image fallback must not send a raw string to MCP."""
@@ -626,7 +640,7 @@ class TestJobExecutionStreamIntegrity:
                 )
             ]
 
-        serialized = json.dumps(events, ensure_ascii=False)
+        serialized = _serialize_stream_events(events)
         assert len(fake_agent.prompts) == 2
         assert "本轮请求的当前时间：" in fake_agent.prompts[0]
         assert "不得使用训练知识中的日期代替" in fake_agent.prompts[0]
@@ -713,7 +727,7 @@ class TestJobExecutionStreamIntegrity:
             event for event in events if event["type"] == "tool_call"
         ]
         assert [event["tool"] for event in tool_calls] == ["qcos_submit_job"]
-        serialized = json.dumps(events, ensure_ascii=False)
+        serialized = _serialize_stream_events(events)
         assert "pydantic-real-job" in serialized
         assert "OPENQASM 2.0" in serialized
         assert "fake-job" not in serialized
@@ -771,7 +785,7 @@ class TestJobExecutionStreamIntegrity:
         assert mock_submit.await_args.kwargs["job_name"] == "ai_circuit_image"
         assert any(event["type"] == "thinking" for event in events)
         assert any(event["type"] == "tool_call" for event in events)
-        serialized = json.dumps(events, ensure_ascii=False)
+        serialized = _serialize_stream_events(events)
         assert "vision-fallback-real-job" in serialized
         assert "fake-job" not in serialized
         assert "600" not in serialized
