@@ -109,6 +109,7 @@ function check_docker_image {
 function build_qcos_base_image {
   echo -e "\nBuilding docker image: ${QCOS_BASE_IMAGE_NAME}:${QCOS_BASE_IMAGE_VERSION}"
   QCOS_BASE_CONTAINER_NAME=qcos-base
+  docker version
 
   # build qcos building-system: qcos-base
   cd ${BUILD_SCRIPTS_DIR}
