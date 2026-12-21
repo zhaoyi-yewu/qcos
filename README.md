@@ -43,7 +43,11 @@ WUYUEQbit量子计算操作系统：QCOS（Quantum Computing Operating System）
 
 **ReadTheDocs在线文档:** [https://qcos.readthedocs.io](https://qcos.readthedocs.io)
 
-## 3.1 编译部署手册
+## 3.1 快速开始
+
+[快速开始（DockerHub预置镜像快速部署QCOS与WebUI）](https://qcos.readthedocs.io/zh-cn/latest/user-guide/quick-start.html)
+
+## 3.2 编译部署手册
 
 [编译部署（基于Docker，推荐）](https://qcos.readthedocs.io/zh-cn/latest/user-guide/deploy-guide/build-run-docker.html)
 
@@ -51,7 +55,7 @@ WUYUEQbit量子计算操作系统：QCOS（Quantum Computing Operating System）
 
 [编译部署（基于wheel）](https://qcos.readthedocs.io/zh-cn/latest/user-guide/deploy-guide/build-run-wheel.html)
 
-## 3.2 用户指导
+## 3.3 用户指导
 
 [命令行手册](https://qcos.readthedocs.io/zh-cn/latest/user-guide/cli/index.html)
 

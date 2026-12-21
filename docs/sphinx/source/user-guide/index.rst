@@ -6,10 +6,12 @@
 .. toctree::
    :maxdepth: 2
 
+   quick-start
    deploy-guide/index.rst
    operations
    compatibility
    cli/index
+   webui/index
    scenario/index
    sdk
    mcp/index
