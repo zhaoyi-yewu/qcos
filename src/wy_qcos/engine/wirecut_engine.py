@@ -87,6 +87,13 @@ WIRECUT_SUBJOB_REDIS_TTL = 7 * 24 * 60 * 60
 # but PUBLISH is lost) can never hang the parent flow forever.
 POLL_MESSAGE_TIMEOUT = 5.0
 
+# Retry settings for submitting a child flow run to the Prefect API.
+# On slow machines this API call may occasionally time out; retry a
+# few times before failing the whole parent flow.
+SUBFLOW_SUBMIT_TIMEOUT = 120
+SUBFLOW_SUBMIT_RETRY_INTERVAL = 5
+SUBFLOW_SUBMIT_MAX_ATTEMPTS = 3
+
 _import_module = importlib.import_module
 
 
@@ -896,6 +903,24 @@ def subqubo_schedule(
     ]
 
 
+def _create_flow_run_from_deployment(sync_client, **kwargs):
+    """Create a child flow run, adapting exceptions to loop_with_timeout.
+
+    Args:
+        sync_client: prefect sync client for flow run operations.
+        **kwargs: arguments for create_flow_run_from_deployment.
+
+    Returns:
+        (success, err_msg, flow_run) triple.
+    """
+    try:
+        flow_run = sync_client.create_flow_run_from_deployment(**kwargs)
+        return True, None, flow_run
+    except Exception as e:
+        logger.warning(f"Create flow run from deployment failed: {e}")
+        return False, str(e), None
+
+
 def submit_jobs(
     schedule_results,
     job_info,
@@ -980,52 +1005,57 @@ def submit_jobs(
             "global": job_info["global"],
         }
 
-        # submit sub-flow via prefect client
-        try:
-            wirecut_flow_run_name = (
-                f"{Constant.WIRECUT_FLOW_RUN_PREFIX}{sub_job_id}"
-            )
-            wirecut_work_queue_name = (
-                f"{Constant.WORK_POOL_DEV}|{device_name}_"
-                f"{Constant.SUB_WIRECUT_PRIORITY}"
-            )
-            wirecut_parameters = {
-                "job_info": wirecut_job_info,
-            }
-            wirecut_flow_run = sync_client.create_flow_run_from_deployment(
-                name=wirecut_flow_run_name,
-                deployment_id=wirecut_deploy_id,
-                work_queue_name=wirecut_work_queue_name,
-                parameters=wirecut_parameters,
-            )
-            wirecut_flow_run_id = wirecut_flow_run.id
-            logger.info(
-                f"Submitted sub-flow ... job_id:{sub_job_id}, "
-                f"device={device_name}, "
-                f"driver={device_schedule['driver_class_name']}, "
-                f"deploy_id={wirecut_deploy_id}, "
-                f"work_queue={wirecut_work_queue_name}"
-            )
-            logger.info(
-                f"Submitted sub-flow for sub-circuit or subqubo: "
-                f"job_id:{sub_job_id}, "
-                f"flow_run_name={wirecut_flow_run_name}, "
-                f"flow_run_id={wirecut_flow_run_id}, "
-                f"device={device_name}"
-            )
-            wirecut_job = {
-                "flow_run_id": wirecut_flow_run_id,
-                "job_id": sub_job_id,
-                "circuit": None,
-            }
-            wirecut_job_list.append(wirecut_job)
-        except Exception as e:
+        # submit sub-flow via prefect client, with retries to tolerate
+        # transient Prefect API timeouts on slow machines
+        wirecut_flow_run_name = (
+            f"{Constant.WIRECUT_FLOW_RUN_PREFIX}{sub_job_id}"
+        )
+        wirecut_work_queue_name = (
+            f"{Constant.WORK_POOL_DEV}|{device_name}_"
+            f"{Constant.SUB_WIRECUT_PRIORITY}"
+        )
+        wirecut_parameters = {
+            "job_info": wirecut_job_info,
+        }
+        success, err_msg, wirecut_flow_run = Library.loop_with_timeout(
+            _create_flow_run_from_deployment,
+            SUBFLOW_SUBMIT_TIMEOUT,
+            SUBFLOW_SUBMIT_RETRY_INTERVAL,
+            sync_client,
+            name=wirecut_flow_run_name,
+            deployment_id=wirecut_deploy_id,
+            work_queue_name=wirecut_work_queue_name,
+            parameters=wirecut_parameters,
+            max_attempts=SUBFLOW_SUBMIT_MAX_ATTEMPTS,
+        )
+        if not success:
             err_msg = (
                 f"Failed to submit sub-flow for sub-circuit "
-                f"or subqubo: {str(e)}"
+                f"or subqubo: {err_msg}"
             )
             logger.error(err_msg)
             raise ValueError(err_msg)
+        wirecut_flow_run_id = wirecut_flow_run.id
+        logger.info(
+            f"Submitted sub-flow ... job_id:{sub_job_id}, "
+            f"device={device_name}, "
+            f"driver={device_schedule['driver_class_name']}, "
+            f"deploy_id={wirecut_deploy_id}, "
+            f"work_queue={wirecut_work_queue_name}"
+        )
+        logger.info(
+            f"Submitted sub-flow for sub-circuit or subqubo: "
+            f"job_id:{sub_job_id}, "
+            f"flow_run_name={wirecut_flow_run_name}, "
+            f"flow_run_id={wirecut_flow_run_id}, "
+            f"device={device_name}"
+        )
+        wirecut_job = {
+            "flow_run_id": wirecut_flow_run_id,
+            "job_id": sub_job_id,
+            "circuit": None,
+        }
+        wirecut_job_list.append(wirecut_job)
     return wirecut_job_list
 
 
