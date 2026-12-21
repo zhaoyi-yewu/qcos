@@ -46,6 +46,12 @@ class DriverTiangongBase(DriverQuboBase):
     task_status_completed = 2
     task_status_failed = 3
 
+    # HTTP call settings for backend API requests. Use a longer timeout
+    # and retries to tolerate slow environments (e.g. CI virtual machines)
+    # where a single short-timeout request may fail spuriously.
+    http_timeout = 30
+    http_retries = 3
+
     def __init__(self):
         super().__init__()
         self.transpiler = Constant.TRANSPILER_DUMMY
@@ -419,6 +425,8 @@ class DriverTiangongBase(DriverQuboBase):
             HttpMethod.GET,
             headers=self.auth_headers,
             func_name="get_task_realtime_result",
+            timeout=self.http_timeout,
+            retries=self.http_retries,
         )
         if status_code == HttpCode.SUCCESS_OK:
             response = json.loads(text)

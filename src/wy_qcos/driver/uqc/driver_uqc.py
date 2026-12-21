@@ -117,13 +117,29 @@ class DriverUQCMatrix2(DriverGateBase):
         self.uqc_host = extra_configs.get("uqc_host", "127.0.0.1")
         self.uqc_port = extra_configs.get("uqc_port", 8003)
         self.backend_device_name = extra_configs.get("backend_device_name", "")
-        try:
-            uqc_config.SERVER_HOST = self.uqc_host
-            uqc_config.SERVER_PORT = self.uqc_port
-            uqc_config.DEFAULT_TASKS_FILE_PATH = "/dev/null"
-            self._uqc = uqc_client.UQC(self.token)
-        except Exception as e:
-            raise ValueError(f"UQC exception: {e}") from e
+        # The UQC client is created lazily on first use (see
+        # _get_uqc_client) instead of here: the socket.io connection
+        # established at init time stays idle until run() submits a
+        # task, and on slow machines the engine.io heartbeat may
+        # expire in that window, silently dropping the connection and
+        # losing the submit message.
+        self._uqc = None
+
+    def _get_uqc_client(self):
+        """Create the UQC client lazily on first use.
+
+        Returns:
+            UQC client instance
+        """
+        if self._uqc is None:
+            try:
+                uqc_config.SERVER_HOST = self.uqc_host
+                uqc_config.SERVER_PORT = self.uqc_port
+                uqc_config.DEFAULT_TASKS_FILE_PATH = "/dev/null"
+                self._uqc = uqc_client.UQC(self.token)
+            except Exception as e:
+                raise ValueError(f"UQC exception: {e}") from e
+        return self._uqc
 
     def cancel(self, job_id):
         """Cancel running job in driver.
@@ -207,7 +223,7 @@ class DriverUQCMatrix2(DriverGateBase):
         # 2. Submit task
         logger.info("2. submit task")
         self.set_progress_by_task(self.TASK_STAGE_SUBMIT_TASK)
-        task_id = self._uqc.submit_task(
+        task_id = self._get_uqc_client().submit_task(
             final_code, self.backend_device_name, shots
         )
 
@@ -265,7 +281,7 @@ class DriverUQCMatrix2(DriverGateBase):
         Returns:
             success or fail, err_msg, status
         """
-        status = self._uqc.get_task_status(task_id)
+        status = self._get_uqc_client().get_task_status(task_id)
         if status in expect_task_status:
             return True, None, status
         err_msg = (
@@ -284,7 +300,7 @@ class DriverUQCMatrix2(DriverGateBase):
         Returns:
             success or fail, task results
         """
-        resp_json = self._uqc.get_task_result(task_id)
+        resp_json = self._get_uqc_client().get_task_result(task_id)
         if resp_json is None:
             return False, None
         return True, resp_json

@@ -62,6 +62,12 @@ class DriverWuyueBase(DriverGateBase):
         "accept-language": "zh-CN",
     }
 
+    # HTTP call settings for backend API requests. Use a longer timeout
+    # and retries to tolerate slow environments (e.g. CI virtual machines)
+    # where a single short-timeout request may fail spuriously.
+    http_timeout = 30
+    http_retries = 3
+
     def __init__(self):
         super().__init__()
         self.transpiler = Constant.TRANSPILER_DUMMY
@@ -446,6 +452,8 @@ class DriverWuyueBase(DriverGateBase):
             data=task_data,
             headers=headers,
             func_name="submit_tasks",
+            timeout=self.http_timeout,
+            retries=self.http_retries,
         )
         logger.info(f"status_code :{status_code}")
         if status_code == HttpCode.SUCCESS_OK:
@@ -529,6 +537,8 @@ class DriverWuyueBase(DriverGateBase):
             data=query_data,
             headers=headers,
             func_name="get_task_realtime_result",
+            timeout=self.http_timeout,
+            retries=self.http_retries,
         )
         realtime_status = None
         if status_code == HttpCode.SUCCESS_OK:
@@ -693,6 +703,8 @@ class DriverWuyueBase(DriverGateBase):
             data=encrypted_data,
             headers=headers,
             func_name="get_device_info",
+            timeout=self.http_timeout,
+            retries=self.http_retries,
         )
         if status_code == HttpCode.SUCCESS_OK:
             response = self.decrypt_by_private_key(text)
