@@ -529,7 +529,7 @@ jobs:
           # waiting for qcos docker running
           QCOS_SERVER_IP=127.0.0.1
           QCOS_SERVER_PORT=18400
-          MAX_ATTEMPTS=30
+          MAX_ATTEMPTS=60
           SLEEP_INTERVAL=10
           count=0
           echo "qcos-api: http://${QCOS_SERVER_IP}:${QCOS_SERVER_PORT}"
