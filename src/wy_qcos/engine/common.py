@@ -16,11 +16,26 @@
 # ----------------------------------------------------------------------
 
 import logging
+import os
 import sys
+from functools import partial
 
 from loguru import logger
 
 from wy_qcos.common.config import Config
+from wy_qcos.log import (
+    compress_log_file,
+    sanitize_log_message,
+    secure_file_opener,
+)
+
+
+def _allow_log_record(record):
+    """Return whether a Loguru record should reach configured sinks."""
+    name = record["name"] or ""
+    if record["level"].no < logging.INFO:
+        return name.partition(".")[0] not in ("websockets", "httpcore")
+    return True
 
 
 class InterceptHandler(logging.Handler):
@@ -35,6 +50,14 @@ class InterceptHandler(logging.Handler):
     """
 
     def emit(self, record):
+        # Third-party configuration may reset logger levels at runtime.
+        # Filter noisy records at the final bridge as a second safeguard.
+        if record.levelno < logging.INFO and record.name.partition(".")[0] in (
+            "websockets",
+            "httpcore",
+        ):
+            return
+
         # Loguru expects a level name; fall back to the numeric
         # level when the name is not recognised.
         try:
@@ -51,8 +74,14 @@ class InterceptHandler(logging.Handler):
             depth += 1
 
         logger.opt(depth=depth, exception=record.exc_info).log(
-            level, record.getMessage()
+            level, sanitize_log_message(record.getMessage())
         )
+
+
+def secure_loguru_format(record, log_format):
+    """Sanitize a Loguru message and retain exception formatting."""
+    record["message"] = sanitize_log_message(record["message"])
+    return f"{log_format}\n{{exception}}"
 
 
 def convert_log_format_to_loguru(log_format):
@@ -62,17 +91,29 @@ def convert_log_format_to_loguru(log_format):
         log_format: Standard Python logging format string
 
     Returns:
-        Loguru format string
-        e.g., "{time:YYYY-MM-DD HH:mm:ss} | {level} | {name}:{line} {message}"
+        Loguru format string, with millisecond timestamps:
+        "{time:YYYY-MM-DD HH:mm:ss,SSS} | {level} | {name}:{line} | {message}"
+
+    Note:
+        Standard logging renders ``%(asctime)s`` with milliseconds by
+        default (``2026-11-03 17:16:39,917``). The loguru conversion
+        must keep milliseconds too, otherwise the fluent-bit parser
+        (which expects ``%H:%M:%S,%L``) fails to match device worker
+        log lines. In loguru tokens, milliseconds are ``SSS`` and the
+        fractional separator is a literal comma.
     """
     if log_format is None:
-        return "{time:YYYY-MM-DD HH:mm:ss} | {level} | {name}:{line} {message}"
+        return (
+            "{time:YYYY-MM-DD HH:mm:ss,SSS} | {level} | "
+            "{name}:{line} | {message}"
+        )
 
     # Convert format string
     result = log_format
 
-    # Replace %(asctime)s with loguru time format
-    result = result.replace("%(asctime)s", "{time:YYYY-MM-DD HH:mm:ss}")
+    # Replace %(asctime)s with loguru time format (keep milliseconds
+    # to stay parser-compatible and to match standard logging output)
+    result = result.replace("%(asctime)s", "{time:YYYY-MM-DD HH:mm:ss,SSS}")
 
     # Replace %(levelname)s with loguru level
     result = result.replace("%(levelname)s", "{level}")
@@ -105,6 +146,17 @@ def convert_log_format_to_loguru(log_format):
     return result
 
 
+def _configure_third_party_log_levels():
+    """Keep third-party DEBUG chatter out of application debug logs."""
+    for name in (
+        "websockets",
+        "websockets.client",
+        "httpcore",
+        "httpcore.http11",
+    ):
+        logging.getLogger(name).setLevel(logging.INFO)
+
+
 def init_logger(
     log_file_path,
     debug=False,
@@ -121,9 +173,18 @@ def init_logger(
         log_format: Custom log format (defaults to Config.LOG.LOG_FORMAT)
                    Standard Python logging format string
         log_rotate_max_size_mb: Max size for log rotation in MB
-        log_rotate_backup_count: Number of backup log files to retain
+        log_rotate_backup_count: Number of backup log files to retain;
+                                 -1 means unlimited (translated to a
+                                 huge retention count for loguru)
         log_rotate_compression: Enable gzip compression for rotated logs
     """
+    # Device logs live in per-device subdirectories
+    # (/var/log/qcos/devices/<name>/...); loguru does create missing
+    # parent dirs on recent versions, but do it explicitly so the
+    # sink setup cannot fail on older versions or exotic paths.
+    log_dir = os.path.dirname(os.path.abspath(log_file_path))
+    os.makedirs(log_dir, exist_ok=True)
+
     # Use global Config as default if not provided
     if log_format is None:
         log_format = Config.LOG.LOG_FORMAT
@@ -133,9 +194,14 @@ def init_logger(
         log_rotate_backup_count = Config.LOG.LOG_ROTATE_BACKUP_COUNT
     if log_rotate_compression is None:
         log_rotate_compression = Config.LOG.LOG_ROTATE_COMPRESSION
+    # -1 (unlimited) is a QCOS convention; loguru needs a concrete
+    # large retention count, so translate the sentinel here.
+    if log_rotate_backup_count == -1:
+        log_rotate_backup_count = 1000000
 
     # Convert standard log format to loguru format
     loguru_format = convert_log_format_to_loguru(log_format)
+    loguru_formatter = partial(secure_loguru_format, log_format=loguru_format)
 
     # Config Loguru
     # pylint: disable=duplicate-code
@@ -146,7 +212,8 @@ def init_logger(
     logger.add(
         sys.stdout,
         level="DEBUG" if debug else "INFO",
-        format=loguru_format,
+        format=loguru_formatter,
+        filter=_allow_log_record,
         colorize=True,
     )
 
@@ -155,9 +222,13 @@ def init_logger(
         log_file_path,
         level="DEBUG" if debug else "INFO",
         rotation=f"{log_rotate_max_size_mb} MB",
-        compression="gz" if log_rotate_compression else None,
+        compression=compress_log_file if log_rotate_compression else None,
         retention=log_rotate_backup_count,
-        format=loguru_format,
+        format=loguru_formatter,
+        filter=_allow_log_record,
+        encoding="utf-8",
+        errors="backslashreplace",
+        opener=secure_file_opener,
     )
 
     # Bridge the standard logging module into loguru so that
@@ -185,8 +256,7 @@ def init_logger(
     # Also install InterceptHandler on the root as a catch-all for
     # any other library; if Prefect later resets the root handlers the
     # per-library handlers above still keep working.
-    logging.basicConfig(
-        level=level,
-        handlers=[intercept],
-    )
-    logging.getLogger().handlers = [intercept]
+    root_logger = logging.getLogger()
+    root_logger.handlers = [intercept]
+    root_logger.setLevel(level)
+    _configure_third_party_log_levels()

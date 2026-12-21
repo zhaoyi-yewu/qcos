@@ -319,14 +319,29 @@
                "id": 1,
                "method": "get_jobs",
                "params": {
-                 // 可选过滤参数
-                 "filters": {
-                   "all_projects": true,             // [可选] 选择所有项目, 只有管理员可用
-                   "all_users": true,                // [可选] 选择项目下所有用户, 只有管理员可用
-                   "project_id": "project-uuid",     // [可选] 按项目ID过滤
-                   "user_id": "user-uuid",           // [可选] 按用户ID过滤
-                   "job_ids": ["id1", "id2"],        // [可选] 按任务ID列表过滤
-                 }
+                 // [可选] 过滤、分页、排序参数，与 body 并列在 params 顶层
+                 "query": {
+                   // [可选] 过滤条件
+                   "filters": {
+                     "all_projects": true,             // [可选] 选择所有项目, 只有管理员可用
+                     "all_users": true,                // [可选] 选择项目下所有用户, 只有管理员可用
+                     "project_id": "project-uuid",     // [可选] 按项目ID过滤
+                     "user_id": "user-uuid",           // [可选] 按用户ID过滤
+                     "job_ids": ["id1", "id2"],        // [可选] 按任务ID列表过滤
+                   },
+                   // [可选] 全局搜索关键字，对可搜索字段做 OR 模糊匹配
+                   // 支持 SQL LIKE 通配符: % (任意字符序列), _ (单个字符)
+                   // 多关键字空格分隔默认 OR 逻辑, 前缀 + 表示 AND 逻辑
+                   "search": "bell",
+                   // [可选] 分页参数，不传时返回全部记录
+                   "pagination": {
+                     "page": 1,                         // 页码，从1开始
+                     "page_size": 50                    // 每页条数，-1表示不分页
+                   },
+                   // 分页返回格式: {"items": [...], "total": 53, "page": 3, "page_size": 50, "total_pages": 2}
+                   // [可选] 排序参数，'-'前缀表示降序
+                   "sort": ["-created_at", "job_name"]
+                 },
                }
              }
 
@@ -495,11 +510,11 @@
                "params": {
                  "body": {
                    "job_id": "00000000-0000-4000-8000-000000000001",
-                   // 作业名称 [可选]
+                   // 作业名称 [可选, 任意状态可改]
                    "job_name": "updated-job-name",
-                   // 作业描述 [可选]
+                   // 作业描述 [可选, 任意状态可改]
                    "description": "updated description",
-                   // 作业调度优先级1-10 [可选]
+                   // 作业调度优先级1-10 [可选, 仅 QUEUED 状态可改]
                    // 最高优先级：1， 最低优先级：10
                    "job_priority": 10,
                  }

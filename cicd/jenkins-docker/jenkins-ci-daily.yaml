@@ -36,8 +36,11 @@ pipeline {
         persistentString(name: 'NPM_MIRROR',
                defaultValue: '',
                description: 'NPM mirror URL. Leave empty to use default. e.g. GitLab (http://qcos-mirrors.bclinux.org:28081/repository/qcos/)')
-        persistentString(name: 'PYTHON_SRC_MIRROR',
+        persistentString(name: 'NODE_BIN_MIRROR',
                defaultValue: '',
+               description: 'Node.js binary tarball mirror URL (used by the qcos-webui image build). Leave empty to use default. e.g. GitLab (http://qcos-mirrors.bclinux.org/bigcloud/bc-uns/bc-uns/extra_pkgs/pkgs/nodejs/node-v22.14.0-linux-x64.tar.gz)')
+        persistentString(name: 'PYTHON_SRC_MIRROR',
+               defaultValue: 'false',
                description: 'PYTHON source mirror URL. Leave empty to use default. e.g. GitLab (http://qcos-mirrors.bclinux.org/bigcloud/bc-uns/bc-uns/extra_pkgs/pkgs/python/python-src/3.11.6/Python-3.11.6.tgz)')
         persistentString(name: 'PYPY3_BIN_MIRROR',
                defaultValue: '',
@@ -45,6 +48,27 @@ pipeline {
         persistentString(name: 'DOCKER_COMPOSE_BIN_MIRROR',
                defaultValue: '',
                description: 'docker-compose bin mirror URL. Leave empty to use default. e.g. GitLab (http://qcos-mirrors.bclinux.org/bigcloud/bc-uns/bc-uns/extra_pkgs/pkgs/docker/docker-compose/docker-compose-linux-x86_64-v5.2.0)')
+        persistentString(name: 'REDIS_PASSWORD',
+               defaultValue: '',
+               description: 'Redis password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh (sourced by run-docker.sh). Prefer letters/digits: the value is applied via sed.')
+        persistentString(name: 'DEFAULT_ADMIN_PASSWORD',
+               defaultValue: '',
+               description: 'QCOS default admin password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh.')
+        persistentString(name: 'JWT_AUTH_SECRET_KEY',
+               defaultValue: '',
+               description: 'JWT authentication secret key written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh.')
+        persistentString(name: 'PASSWORD_SALT',
+               defaultValue: '',
+               description: 'QCOS password salt written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh.')
+        persistentString(name: 'POSTGRES_ADMIN_PASSWORD',
+               defaultValue: '',
+               description: 'PostgreSQL admin password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh when DB_BACKEND=postgres.')
+        persistentString(name: 'QCOS_DATABASE_PASSWORD',
+               defaultValue: '',
+               description: 'QCOS database user password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh when DB_BACKEND=postgres.')
+        persistentString(name: 'PREFECT_DATABASE_PASSWORD',
+               defaultValue: '',
+               description: 'Prefect database user password written into build-scripts/.env for the system-test deployment. Required by build-scripts/check-env.sh when DB_BACKEND=postgres.')
     }
 
     environment {
@@ -55,9 +79,19 @@ pipeline {
         YUM_MIRROR = "${params.YUM_MIRROR?: ''}"
         PIP_MIRROR = "${params.PIP_MIRROR?: ''}"
         NPM_MIRROR = "${params.NPM_MIRROR?: ''}"
+        NODE_BIN_MIRROR = "${params.NODE_BIN_MIRROR?: ''}"        
         PYTHON_SRC_MIRROR = "${params.PYTHON_SRC_MIRROR?: ''}"
         PYPY3_BIN_MIRROR = "${params.PYPY3_BIN_MIRROR?: ''}"
         DOCKER_COMPOSE_BIN_MIRROR = "${params.DOCKER_COMPOSE_BIN_MIRROR?: ''}"
+        // password-related env vars required by build-scripts/check-env.sh
+        // (sourced by run-docker.sh during the system-test stage)
+        REDIS_PASSWORD = "${params.REDIS_PASSWORD?: ''}"
+        DEFAULT_ADMIN_PASSWORD = "${params.DEFAULT_ADMIN_PASSWORD?: ''}"
+        JWT_AUTH_SECRET_KEY = "${params.JWT_AUTH_SECRET_KEY?: ''}"
+        PASSWORD_SALT = "${params.PASSWORD_SALT?: ''}"
+        POSTGRES_ADMIN_PASSWORD = "${params.POSTGRES_ADMIN_PASSWORD?: ''}"
+        QCOS_DATABASE_PASSWORD = "${params.QCOS_DATABASE_PASSWORD?: ''}"
+        PREFECT_DATABASE_PASSWORD = "${params.PREFECT_DATABASE_PASSWORD?: ''}"
     }
 
     options {
@@ -102,6 +136,9 @@ pipeline {
                 fi
                 if [ -n "\${NPM_MIRROR}" ]; then
                     sed -i "s@^NPM_MIRROR=.*@NPM_MIRROR=\${NPM_MIRROR}@" ./.env
+                fi
+                if [ -n "\${NODE_BIN_MIRROR}" ]; then
+                    sed -i "s@^NODE_BIN_MIRROR=.*@NODE_BIN_MIRROR=\${NODE_BIN_MIRROR}@" ./.env
                 fi
                 if [ -n "\${PYTHON_SRC_MIRROR}" ]; then
                     sed -i "s@^PYTHON_SRC_MIRROR=.*@PYTHON_SRC_MIRROR=\${PYTHON_SRC_MIRROR}@" ./.env
@@ -249,6 +286,52 @@ pipeline {
         }
 
         // =============================================================
+        // Build Stage 5: Build qcos-webui Docker image
+        // Mirrors build-qcos-webui-image in .github/workflows/qcos-cicd.yml:
+        // spins up qcos-sandbox-temp and runs build-images.sh -w -t dev
+        // inside it (the webui Dockerfile only needs the sandbox image,
+        // not the qcos base image, so no qcos image load step here).
+        // =============================================================
+        stage('Build QCOS-WEBUI Image') {
+            steps {
+                sh """#!/bin/bash
+                set -eo pipefail
+                cd build-scripts
+                if [ -e /usr/libexec/docker/cli-plugins/docker-compose ] && [ ! -e /usr/bin/docker-compose ] && [ ! -L /usr/bin/docker-compose ]; then
+                    ln -sf /usr/libexec/docker/cli-plugins/docker-compose /usr/bin/docker-compose
+                fi
+                source ./version
+                cp ./env.template ./.env
+                if [ -n "\${YUM_MIRROR}" ]; then
+                    sed -i "s@^YUM_MIRROR=.*@YUM_MIRROR=\${YUM_MIRROR}@" ./.env
+                fi
+                if [ -n "\${NPM_MIRROR}" ]; then
+                    sed -i "s@^NPM_MIRROR=.*@NPM_MIRROR=\${NPM_MIRROR}@" ./.env
+                fi
+                if [ -n "\${NODE_BIN_MIRROR}" ]; then
+                    sed -i "s@^NODE_BIN_MIRROR=.*@NODE_BIN_MIRROR=\${NODE_BIN_MIRROR}@" ./.env
+                fi
+                if [ -n "\${PIP_MIRROR}" ]; then
+                    sed -i "s@^PIP_MIRROR=.*@PIP_MIRROR=\${PIP_MIRROR}@" ./.env
+                fi
+                sed -i "s@^BUILD_WHEEL_IN_SANDBOX=.*@BUILD_WHEEL_IN_SANDBOX=False@" ./.env
+
+                df -h
+                cp ./docker-compose-sandbox.yaml ./docker-compose-sandbox-temp.yaml
+                sed -i 's/qcos-sandbox:/qcos-sandbox-temp:/' ./docker-compose-sandbox-temp.yaml
+                ./run-sandbox.sh -n qcos-sandbox-temp -f ./docker-compose-sandbox-temp.yaml
+                export BUILD_WHEEL_IN_SANDBOX=false
+                docker exec qcos-sandbox-temp sh -c "source /root/.bashrc; cd /root/qcos-project/build-scripts; ./build-images.sh -w -t dev"
+                """
+            }
+            post {
+                always {
+                    qcosCleanup()
+                }
+            }
+        }
+
+        // =============================================================
         // Test Stage 1: Run cpp unit tests for qcos
         // =============================================================
         stage('Run CPP UT/Coverage - QCOS') {
@@ -366,6 +449,29 @@ pipeline {
                 fi
                 sed -i 's@^QCOS_VERSION=.*@QCOS_VERSION=dev@' ./version
                 sed -i 's@^LOCAL_CICD=.*@LOCAL_CICD=True@' ./.env
+                # inject password-related env vars from Jenkins parameters
+                # into .env, required by check-env.sh (sourced by run-docker.sh)
+                if [ -n "\${REDIS_PASSWORD}" ]; then
+                    sed -i "s@^REDIS_PASSWORD=.*@REDIS_PASSWORD=\${REDIS_PASSWORD}@" ./.env
+                fi
+                if [ -n "\${DEFAULT_ADMIN_PASSWORD}" ]; then
+                    sed -i "s@^DEFAULT_ADMIN_PASSWORD=.*@DEFAULT_ADMIN_PASSWORD=\${DEFAULT_ADMIN_PASSWORD}@" ./.env
+                fi
+                if [ -n "\${JWT_AUTH_SECRET_KEY}" ]; then
+                    sed -i "s@^JWT_AUTH_SECRET_KEY=.*@JWT_AUTH_SECRET_KEY=\${JWT_AUTH_SECRET_KEY}@" ./.env
+                fi
+                if [ -n "\${PASSWORD_SALT}" ]; then
+                    sed -i "s@^PASSWORD_SALT=.*@PASSWORD_SALT=\${PASSWORD_SALT}@" ./.env
+                fi
+                if [ -n "\${POSTGRES_ADMIN_PASSWORD}" ]; then
+                    sed -i "s@^POSTGRES_ADMIN_PASSWORD=.*@POSTGRES_ADMIN_PASSWORD=\${POSTGRES_ADMIN_PASSWORD}@" ./.env
+                fi
+                if [ -n "\${QCOS_DATABASE_PASSWORD}" ]; then
+                    sed -i "s@^QCOS_DATABASE_PASSWORD=.*@QCOS_DATABASE_PASSWORD=\${QCOS_DATABASE_PASSWORD}@" ./.env
+                fi
+                if [ -n "\${PREFECT_DATABASE_PASSWORD}" ]; then
+                    sed -i "s@^PREFECT_DATABASE_PASSWORD=.*@PREFECT_DATABASE_PASSWORD=\${PREFECT_DATABASE_PASSWORD}@" ./.env
+                fi
                 # Prepare config files for system tests
                 # NOTE: In Docker-in-Docker Jenkins setup, /etc/qcos/ refers to the
                 # host path. If Jenkins runs inside a container, you may need to
@@ -381,7 +487,7 @@ pipeline {
                 # Wait for qcos-api to become ready
                 QCOS_SERVER_IP=127.0.0.1
                 QCOS_SERVER_PORT=18400
-                MAX_ATTEMPTS=30
+                MAX_ATTEMPTS=60
                 SLEEP_INTERVAL=10
                 count=0
                 echo "Try to access qcos-api: http://\${QCOS_SERVER_IP}:\${QCOS_SERVER_PORT} ..."
@@ -398,8 +504,8 @@ pipeline {
                     docker logs qcos
                     echo "Print /var/log/qcos/qcos-api.log ..."
                     cat /var/log/qcos/qcos-api.log || true
-                    echo "Print /var/log/qcos/postgresql.log ..."
-                    cat /var/log/qcos/postgresql.log || true
+                    echo "Print /var/log/qcos/pgsql/postgresql.log ..."
+                    cat /var/log/qcos/pgsql/postgresql.log || true
                     exit 1
                 fi
                 # Run system tests in qcos container
@@ -413,7 +519,7 @@ pipeline {
                 docker exec qcos sh -c "source /root/.bashrc; echo 'Transpiler list:'; qcos-cli list-transpilers; echo 'Driver list:'; qcos-cli list-drivers; echo 'Device list:'; qcos-cli list-devices; echo 'Job list:'; qcos-cli list-jobs; cd /root/qcos-project; ./cicd/run-tests.sh -s all" || TEST_EXIT_CODE=\$?
                 # Print log files for debug purpose
                 echo -e "\\n----------------------------------\\nPrint log files for debug purpose:"
-                awk 'FNR==1{print "\\n\\n--- Log File: " FILENAME " ---"} {print} END{print ""}' /var/log/qcos/qcos-api.log /var/log/qcos/postgresql.log /var/log/qcos/device*.log || true
+                awk 'FNR==1{print "\\n\\n--- Log File: " FILENAME " ---"} {print} END{print ""}' /var/log/qcos/qcos-api.log /var/log/qcos/pgsql/postgresql.log /var/log/qcos/devices/*/*.log || true
                 exit \${TEST_EXIT_CODE}
                 """
             }

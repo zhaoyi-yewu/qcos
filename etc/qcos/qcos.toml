@@ -34,6 +34,11 @@ API_WORKERS = 8
 API_SERVER_LISTEN_IP = ""
 # API server listen port
 API_SERVER_LISTEN_PORT = 18400
+# CORS allowed origins for the WebUI.
+# Use ["*"] to allow any origin (insecure, only for development).
+# For production, list the exact origins of the WebUI, e.g.:
+# CORS_ALLOWED_ORIGINS = ["https://qcos.example.com", "https://qcos.example.com:8443"]
+CORS_ALLOWED_ORIGINS = ["*"]
 
 [SCHEDULER]
 # enable auto scheduling (select device automatically when backend
@@ -41,21 +46,21 @@ API_SERVER_LISTEN_PORT = 18400
 ENABLE_AUTO_SCHEDULE = true
 # enabled filter class names; empty list uses all DEFAULT_FILTERS
 # available filters:
-#   CodeTypeFilter, InputConstraintsFilter, DeviceStatusFilter,
-#   QubitCountFilter, TechTypeFilter, GateFidelityFilter,
-#   QueueLimitFilter, DeviceAvailabilityFilter, DeviceNameFilter,
-#   DeviceGroupFilter
+# CodeTypeFilter, InputConstraintsFilter, DeviceStatusFilter,
+# TechTypeFilter, QueueLimitFilter, GateFidelityFilter,
+# DeviceAvailabilityFilter, DeviceNameFilter, DeviceGroupFilter,
+# QubitCountFilter
 ENABLED_FILTERS = [
     "CodeTypeFilter",
     "InputConstraintsFilter",
     "DeviceStatusFilter",
     "TechTypeFilter",
-    "QubitCountFilter",
     "QueueLimitFilter",
     "GateFidelityFilter",
     "DeviceAvailabilityFilter",
     "DeviceNameFilter",
     "DeviceGroupFilter",
+    "QubitCountFilter",  # must be last for auto wirecut
 ]
 # enabled weigher class names; empty list uses all DEFAULT_WEIGHERS
 # available weighers: DeviceAvailabilityWeigher, DeviceLoadWeigher,
@@ -82,9 +87,9 @@ ACCESS_CONTROL_MODEL_FILE = "/etc/qcos/roles/casbin_model.conf"
 # access control policy file
 ACCESS_CONTROL_POLICY_FILE = "/etc/qcos/roles/policy.conf"
 # default admin user password (hashed with PASSWORD_SALT)
-DEFAULT_ADMIN_PASSWORD = "P*ssword1"
+DEFAULT_ADMIN_PASSWORD = ""
 # jwt secret key for authentication
-JWT_AUTH_SECRET_KEY = "47pW_6k8A4iU1Z8-r8G2j4_xN9M5V3L7Q9p2X1Y4Z0A"
+JWT_AUTH_SECRET_KEY = ""
 # jwt auth algorithm
 JWT_AUTH_ALGORITHM = "HS256"
 # jwt access token expire minutes
@@ -94,7 +99,7 @@ REFRESH_TOKEN_EXPIRE_DAYS = 7
 
 [VIRT]
 # salt for password/encryption
-PASSWORD_SALT = "123456"
+PASSWORD_SALT = ""
 
 [DATABASE]
 # QCOS database connection URL (sqlite or postgresql)
@@ -112,33 +117,40 @@ PREFECT_API_URL = "http://127.0.0.1:4200/api"
 # eg:
 # pgsql: "postgresql+asyncpg://prefect:${password}@127.0.0.1:5432/qcos"
 # sqlite: "sqlite+aiosqlite:////var/qcos/db/prefect.db?timeout=30&journal_mode=WAL"
-PREFECT_SERVER_DATABASE_CONNECTION_URL = "postgresql+asyncpg://prefect:${PREFECT_DATABASE_PASSWORD}@127.0.0.1:5432/prefect"
+# NOTE: pool_size and max_overflow are appended as query parameters to
+# increase the asyncpg connection pool for Prefect's PostgreSQL backend.
+# Default asyncpg pool is ~5-10 connections; large QUBO payloads (8MB+)
+# can hold connections for extended periods, exhausting the pool and
+# causing TimeoutError on subsequent requests. Increasing pool_size to
+# 20 and max_overflow to 40 provides headroom for concurrent large jobs.
+PREFECT_SERVER_DATABASE_CONNECTION_URL = "postgresql+asyncpg://prefect:${PREFECT_DATABASE_PASSWORD}@127.0.0.1:5432/prefect?pool_size=200&max_overflow=400"
 PREFECT_WORKER_QUERY_SECONDS = 2
 PREFECT_WORKER_PREFETCH_SECONDS = 2
 PREFECT_WORKER_HEARTBEAT_SECONDS = 30
 PREFECT_LOCAL_STORAGE_PATH = "/var/qcos/storage"
 PREFECT_LOGGING_LEVEL = "INFO"
+# Timeout (seconds) for create_flow_run_from_deployment calls.
+# Large parameter payloads (e.g. big QUBO matrices) can cause the
+# Prefect API to hang if the PostgreSQL connection pool is exhausted.
+# This timeout ensures QCOS fails fast instead of hanging indefinitely.
+QCOS_FLOW_RUN_TIMEOUT = 600
 
-[METRICS_SERVER]
-# metrics server listen ip.
-# listen on all IPv4+IPv6 address (Default): METRICS_SERVER_LISTEN_IP = ""
-# listen on all IPV4 address: METRICS_SERVER_LISTEN_IP = "0.0.0.0"
-# listen on all IPv6 address: METRICS_SERVER_LISTEN_IP = "::"
-METRICS_SERVER_LISTEN_IP = ""
-# API server listen port
-METRICS_SERVER_LISTEN_PORT = 19400
+[DEVICES]
+# DEVICE_LIST example:
+# DEVICE_LIST = ["dummy", "hanyuan1", "wy_hanyuan1", "wy_hanyuan1_sim", "tiangong100", "tiangong550_v2", "tiangong1000_v2", "spinq_rpc", "spinq_gemini", "spinq_triangulum", "spinq_sqc_25", "uqc_matrix2", "qiskit_aer_sim", "qiskit_qasm_sim", "qutip_sim", "qutip_ashn_sim", "ciqtek_ion_1", "quafu_dongling", "quafu_shenglian", "quafu_baihua", "quafu_ling", "quafu_hongluo", "quafu_haituo", "hanyuan1_pulse", "lq_qz01_surface", "lq_mq02", "lq_agate100", "lq_qz02", "lq_qz01_repetition", "lq_mq02_pulse", "lq_qz03", "cetc_baihua", "qudoor_abaqu100"]
+DEVICE_LIST = ["dummy", "qutip_sim"]
 
 [LOG]
 # api log file
 API_LOG_FILE = "/var/log/qcos/qcos-api.log"
 # log format
-LOG_FORMAT = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s %(message)s"
+# log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
 # log rotate, max_size (MB). default: 10MB
-LOG_ROTATE_MAX_SIZE_MB = 10
-# log rotate, backup count. default: 10
-LOG_ROTATE_BACKUP_COUNT = 10
+# LOG_ROTATE_MAX_SIZE_MB = 10
+# log rotate, backup count. default: -1 (-1 means unlimited)
+# LOG_ROTATE_BACKUP_COUNT = -1
 # log rotate, compression. default: true
-LOG_ROTATE_COMPRESSION = true
+# LOG_ROTATE_COMPRESSION = true
 
 [SSL]
 # Enable HTTPS for API server
@@ -152,7 +164,204 @@ USE_SSL = false
 # eg. KEY_FILE = "/etc/qcos/ssl/ssl.key"
 # KEY_FILE =
 
-[DEVICES]
-# DEVICE_LIST example:
-# DEVICE_LIST = ["dummy", "hanyuan1", "wy_hanyuan1", "wy_hanyuan1_sim", "tiangong100", "tiangong550_v2", "tiangong1000_v2", "spinq_rpc", "spinq_gemini", "spinq_triangulum", "spinq_sqc_25", "uqc_matrix2", "qiskit_aer_sim", "qiskit_qasm_sim", "qutip_sim", "qutip_ashn_sim", "ciqtek_ion_1", "quafu", "hanyuan1_pulse", "lq_qz01_surface", "lq_mq02", "lq_agate100", "lq_qz02", "lq_qz01_repetition", "cetc_baihua"]
-DEVICE_LIST = ["dummy", "qutip_sim"]
+[METRICS_SERVER]
+# metrics server listen ip.
+# listen on all IPv4+IPv6 address (Default): METRICS_SERVER_LISTEN_IP = ""
+# listen on all IPV4 address: METRICS_SERVER_LISTEN_IP = "0.0.0.0"
+# listen on all IPv6 address: METRICS_SERVER_LISTEN_IP = "::"
+METRICS_SERVER_LISTEN_IP = ""
+# API server listen port
+METRICS_SERVER_LISTEN_PORT = 19400
+# VictoriaLogs DEBUG-and-lower log audit interval in seconds (default: 600)
+VICTORIALOGS_AUDIT_INTERVAL_SECONDS = 600
+# Timeout for each VictoriaLogs audit query in seconds (default: 5)
+VICTORIALOGS_AUDIT_QUERY_TIMEOUT_SECONDS = 5
+
+[PROXY]
+# Reverse-proxy upstream endpoints mounted under /v1/proxy/<service>.
+#
+# Field semantics:
+#   - Non-empty string: forward requests for that service through the
+#     QCOS API reverse proxy to this URL. For example, with
+#     PROMETHEUS_BASE_URL = "http://127.0.0.1:9090", the WebUI can
+#     reach Prometheus via /v1/proxy/prometheus/*.
+#   - Empty string "": disable that proxy endpoint; the matching
+#     /v1/proxy/<service>/* routes are not registered and the health
+#     check (list_proxies) reports the item as status="disabled".
+#     When all three fields are empty, the reverse-proxy mount loop
+#     skips every item, effectively disabling the whole proxy.
+#
+# Example: disable all reverse proxies
+#   PROMETHEUS_BASE_URL = ""
+#   ALERTMANAGER_BASE_URL = ""
+#   VICTORIALOGS_BASE_URL = ""
+#
+# Prometheus base URL (used by /v1/proxy/prometheus/*).
+# Set to "" to disable the prometheus proxy endpoint.
+PROMETHEUS_BASE_URL = "http://127.0.0.1:9090"
+# Alertmanager base URL (used by /v1/proxy/alertmanager/*).
+# Set to "" to disable the alertmanager proxy endpoint.
+ALERTMANAGER_BASE_URL = "http://127.0.0.1:9093"
+# VictoriaLogs base URL (used by /v1/proxy/victorialogs/* and log audit).
+# Set to "" to disable both the proxy endpoint and periodic log audit.
+VICTORIALOGS_BASE_URL = "http://127.0.0.1:9428"
+
+[ALERTS]
+# Built-in default alert rules YAML. Imported into the QCOS database at
+# startup ONLY when the database contains no alert rules at all; it can
+# also be imported manually (idempotent). Imported default rules are
+# read-only except for the enable switch. When the deployed file does
+# not exist, the source-tree copy (etc/prometheus/rules/qcos-default-alerts.yml)
+# is used. This file is never modified or renamed by QCOS.
+DEFAULT_RULES_FILE = "/etc/qcos/prometheus/rules/qcos-default-alerts.yml"
+# Generated rule file containing all ENABLED rules (default + user).
+# Prometheus loads ONLY this file (rule_files in prometheus.yml), so it
+# must stay at the path referenced there (/etc/prometheus/rules/ in the
+# container, backed by /etc/qcos/prometheus on the host).
+# On startup, on every rule change and on manual "sync" requests, QCOS
+# rewrites this file from the database and calls Prometheus /-/reload.
+RULES_OUTPUT_FILE = "/etc/qcos/prometheus/rules/qcos-managed-alerts.yml"
+# Write RULES_OUTPUT_FILE and call Prometheus POST /-/reload after
+# every rule change. Requires Prometheus --web.enable-lifecycle
+# (already enabled in docker-compose-metrics.yaml).
+PROMETHEUS_SYNC_ENABLED = true
+# Only accept Alertmanager webhook calls (POST /v1/alerts/webhook)
+# from loopback addresses.
+WEBHOOK_LOCAL_ONLY = true
+# Optional shared secret. When non-empty, Alertmanager webhook calls
+# must carry header "X-Qcos-Alert-Token: <value>".
+WEBHOOK_TOKEN = ""
+
+[AI]
+# Global master switch for the whole AI feature family.
+# When false, both the MCP server endpoint (/v1/ai/mcp) and the AI
+# agent chat API (/v1/ai/*) are disabled regardless of their own
+# ENABLED flags below.
+ENABLED = false
+
+[AI.MCP_SERVER]
+# Enable the MCP server endpoint (/v1/ai/mcp) which exposes QCOS
+# tools to external LLM clients (Claude Desktop, IDEs, ...).
+# Effective only when [AI].ENABLED is also true.
+ENABLED = false
+
+[AI.AGENT]
+# Master switch for the AI agent chat feature (/v1/ai/*).
+# Effective only when [AI].ENABLED is also true.
+ENABLED = false
+# Shared default sampling parameters; each [[AI.AGENT.MODELS]] entry
+# may override them with TEMPERATURE / MAX_TOKENS /
+# REASONING_EFFORT / MODEL_SETTINGS_ENABLED / TIMEOUT / SYSTEM_PROMPT /
+# VISION_SYSTEM_PROMPT.
+LLM_TEMPERATURE = 0.3
+LLM_MAX_TOKENS = 4096
+# Reasoning effort: "" (provider default), "low", "medium", or "high".
+# OpenAI-compatible requests use reasoning_effort; Anthropic maps this to
+# thinking.budget_tokens. Empty keeps the request body unchanged.
+LLM_REASONING_EFFORT = ""
+# Keep false for providers with strict or fixed sampling parameters.
+# Set true only when the model accepts temperature and max_tokens.
+LLM_MODEL_SETTINGS_ENABLED = false
+# Shared default LLM HTTP request timeout in seconds (default: 60).
+# Guards against hung LLM endpoints: on expiry the chat stream returns
+# RUN_ERROR to the frontend instead of spinning forever.
+LLM_TIMEOUT = 60.0
+# Custom text-agent system prompt. Set to "" to use the built-in default.
+# TOML multi-line literal strings make the full template easy to edit.
+SYSTEM_PROMPT = ""
+# Custom vision-agent system prompt. Empty falls back to the built-in default.
+VISION_SYSTEM_PROMPT = ""
+# Image attachment limits
+IMAGE_MAX_COUNT_PER_MESSAGE = 4
+IMAGE_MAX_BYTES_PER_IMAGE = 5242880
+IMAGE_MAX_TOTAL_BYTES_PER_SESSION = 52428800
+# Embedding
+# eg. EMBEDDING_BASE_URL = "http://embedding:8001/v1"
+EMBEDDING_BASE_URL = "http://127.0.0.1:18500/v1"
+EMBEDDING_API_KEY = ""
+EMBEDDING_MODEL = "bge-m3"
+EMBEDDING_DIM = 1024
+# Session
+SESSION_TTL_SECONDS = 604800
+RAG_TOP_K = 8
+
+# Model list: the FIRST entry is the default model. Clients reference
+# entries by ID only; DISPLAY_NAME is shown in WebUI/CLI. Each entry
+# owns an independent provider connection (PROVIDER / BASE_URL /
+# API_KEY / MODEL). VISION_ENABLED=true allows image attachments;
+# unset VISION_* fields fall back to the entry's own connection.
+# Optional per-entry overrides: TEMPERATURE / MAX_TOKENS /
+# REASONING_EFFORT / CONTEXT_WINDOW / MODEL_SETTINGS_ENABLED / TIMEOUT /
+# SYSTEM_PROMPT / VISION_SYSTEM_PROMPT (unset means inherit the shared
+# default above where available). CONTEXT_WINDOW is the model's actual
+# capacity in tokens; leave unset when unknown instead of guessing.
+# Both TOML forms are accepted: an inline-table array (shown here; it
+# may sit anywhere in [AI.AGENT]) or [[AI.AGENT.MODELS]] tables (which
+# must come after all other [AI.AGENT] keys).
+MODELS = [
+  # eg. BASE_URL = "http://vllm:8000/v1"
+  # { ID = "kimi-k3", DISPLAY_NAME = "Kimi-K3", PROVIDER = "openai_compatible", BASE_URL = "http://gateway-a.example/v1", API_KEY = "", MODEL = "moma/kimi-k3", VISION_ENABLED = true, VISION_MODEL = "", TEMPERATURE = 0.2, MAX_TOKENS = 2048, CONTEXT_WINDOW = 1000000, TIMEOUT = 45.0 },
+  # Example of a second model with its own gateway and vision support:
+  # { ID = "glm-m5.3", DISPLAY_NAME = "GLM-5.3", PROVIDER = "openai_compatible", BASE_URL = "http://gateway-b.example/v1", API_KEY = "", MODEL = "glm/glm-5.3", VISION_ENABLED = false, CONTEXT_WINDOW = 1000000 },
+]
+
+[TERMINAL]
+# Master switch for the in-browser terminal. Default off; flip to true
+# to expose /v1/terminal/ws and /v1/terminal/files on the API server.
+ENABLED = false
+
+# Idle session timeout in seconds; sessions idle longer than this are
+# reaped by the background task. 0 disables the reaper.
+IDLE_TIMEOUT_SECONDS = 1800
+
+# Per-user and global concurrent session caps.
+MAX_SESSIONS_PER_USER = 4
+MAX_SESSIONS_TOTAL = 128
+
+# Default shell path inside the sandbox (used when ENTRY_COMMAND is empty).
+DEFAULT_SHELL = "/bin/bash"
+
+# Entry command spawned inside the sandbox. Change to
+# "qcos-cli interactive" for a QCOS-native REPL.
+ENTRY_COMMAND = "/bin/bash"
+
+# Use bwrap for per-user isolation. false runs a bare host shell
+# (debug only - do NOT use in production).
+#
+# NOTE: requires the qcos-api container to run with CAP_SYS_ADMIN
+# (and seccomp=unconfined) for bwrap to create user/mount namespaces.
+# If you see "bwrap: Creating new namespace failed: Operation not
+# permitted", either grant those capabilities or set this to false.
+SANDBOX_ENABLED = false
+
+# Host directory holding one subdir per user UUID (mode 0700).
+SANDBOX_ROOT = "/var/qcos/users"
+
+# Path bind-mounted read-only inside the sandbox (QCOS install root).
+QCOS_ROOT = "/bin/"
+
+# seccomp blacklist profile name or path to a custom BPF file.
+SECCOMP_PROFILE = "default"
+
+# Sandbox network policy:
+#   "none"           - default, fully disconnected (adds --unshare-net)
+#   "local-api-only" - allow only 127.0.0.1:QCOS_API_PORT via host firewall
+#   "full"           - no restriction (debug only)
+NET_POLICY = "local-api-only"
+
+# QCOS API listen port override; used by NET_POLICY=local-api-only as
+# the only allowed egress target. When commented out / omitted, the
+# value falls back to [API_SERVER].API_SERVER_LISTEN_PORT so operators
+# do not need to keep two port fields in sync.
+# QCOS_API_PORT = 18400
+
+# Per-file upload size cap in megabytes for /v1/terminal/files/upload.
+MAX_UPLOAD_MB = 100
+
+# Record asciinema .cast transcripts of each session. Default off;
+# transcripts may contain sensitive output.
+RECORD_TRANSCRIPT = false
+
+# Root directory for transcripts. Per-user files land in
+# {TRANSCRIPT_DIR}/users/{USER_UUID}/ with mode 0700.
+TRANSCRIPT_DIR = "/var/log/qcos/terminal"

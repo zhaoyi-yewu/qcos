@@ -1,10 +1,10 @@
 [build-system]
 build-backend = "setuptools.build_meta"
-requires = ["setuptools>=61.0", "wheel>=0.37.1"]
+requires = ["setuptools>=84.1.0", "wheel>=0.46.2"]
 
 [project]
 name = "wy-qcos-client"
-version = "1.8.0"
+version = "2.0.0"
 description = """WuYue QCOS Client and CLI. \
 WuYue QCOS (Quantum Computing Operating System), \
 is an open-source, general-purpose Quantum Computing Operating System \
@@ -15,7 +15,8 @@ NMR, etc.) and drive the ecological development of quantum computing. \
 """
 readme = "README.md"
 requires-python = ">=3.10,<3.14"
-license = { file = "LICENSE" }
+license = "MulanPSL-2.0"
+license-files = ["LICENSE"]
 authors = [
     {name = "Zhao Yi", email = "zhaoyi_yewu@cmss.chinamobile.com"},
     {name = "Ji Dalong", email = "jidalong_yewu@cmss.chinamobile.com"},
@@ -46,7 +47,8 @@ dependencies = [
     # requirements
     "alembic==1.18.5",
     "argcomplete==3.7.0",
-    "cliff==4.15.0",
+    "click==8.4.2",
+    "cliff==4.17.0",
     "jsonrpcclient==4.0.3",
     "requests==2.34.2",
     "schema==0.7.8",
@@ -72,7 +74,7 @@ include-package-data = true
 [tool.setuptools.packages.find]
 where = ["../../src"]
 include = ["wy_qcos_client*"]
-exclude = []
+exclude = ["*__pycache__*"]
 
 [tool.isort]
 profile = "black"

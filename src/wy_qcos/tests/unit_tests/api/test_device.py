@@ -15,6 +15,8 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+"""Unit tests for device API routes."""
+
 import pytest
 
 from unittest.mock import MagicMock, Mock, patch
@@ -49,14 +51,18 @@ from wy_qcos.task_manager import TaskScheduler
 
 
 class TestDevice:
+    """Test device API routes."""
+
     @classmethod
     def setup_class(cls):
+        """Initialize shared test constants."""
         cls.dummy = Constant.TRANSPILER_DUMMY
 
     @pytest.mark.smoke
     @patch.object(DeviceManager, "get_devices")
     @patch.object(TaskScheduler, "get_device_manager")
     def test_get_devices(self, mock_get_device_manager, mock_get_devices):
+        """Test listing devices when none are registered."""
         mock_get_devices.return_value = {}
         mock_get_device_manager.return_value = DeviceManager(
             Config(), DriverManager()
@@ -76,6 +82,7 @@ class TestDevice:
         mock_get_device,
         mock_get_device_manager,
     ):
+        """Test retrieving device details."""
         mock_get_driver.return_value = DriverDummy()
         device = Device("dummy", DriverDummy())
         device.status = Device.DEVICE_STATUS_ONLINE
@@ -105,6 +112,7 @@ class TestDevice:
 
         response_info = get_device(mock_client, None)
         assert response_info.status == Device.DEVICE_STATUS_ONLINE
+        assert response_info.vendor_name == "QCOS"
         assert response_info.details["double_qubit_prop"] is None
         assert response_info.details["topo_configs"] is None
         assert response_info.details["single_qubit_prop"] is not None
@@ -185,6 +193,7 @@ class TestDevice:
             Constant.JOB_STATUS_QUEUED: 3,
             Constant.JOB_STATUS_RUNNING: 1,
         }
+        mock_repo.count_consecutive_failed.return_value = 2
 
         response_info = get_device(mock_client, None, job_repo=mock_repo)
         # _get_job_count normalizes keys to lowercase
@@ -201,11 +210,14 @@ class TestDevice:
         for status in Constant.JOB_STATUSES:
             assert status.lower() in response_info.job_count
         assert Constant.JOB_STATUS_TOTAL.lower() in response_info.job_count
+        assert response_info.job_count["consecutive_failed"] == 2
         # count_by_status called once (single GROUP BY query)
         mock_repo.count_by_status.assert_called_once_with("dummy")
+        mock_repo.count_consecutive_failed.assert_called_once_with("dummy")
 
     @patch.object(TaskScheduler, "submit_manage_job")
     def test_calibrate(self, mock_submit_manage_job):
+        """Test submitting a device calibration job."""
         mock_submit_manage_job.return_value = None
         mock_client = Mock(spec=CalibrateDeviceRequest)
         mock_client.device_name = self.dummy
@@ -222,6 +234,7 @@ class TestDevice:
         mock_get_device,
         mock_get_device_manager,
     ):
+        """Test retrieving device calibration results."""
         mock_get_device.return_value = Device("dummy", DriverDummy())
         mock_get_device.calibrate_info = None
         mock_get_device_manager.return_value = DeviceManager(
@@ -239,6 +252,7 @@ class TestDevice:
         self,
         mock_submit_manage_job,
     ):
+        """Test submitting device option updates."""
         mock_submit_manage_job.return_value = None
         mock_client = Mock(spec=SetDeviceOptionsRequest)
         mock_client.device_name = self.dummy
@@ -254,6 +268,7 @@ class TestDevice:
         mock_get_device,
         mock_get_device_manager,
     ):
+        """Test retrieving device options."""
         mock_get_device.return_value = Device("dummy", DriverDummy())
         mock_get_device.device_options_info = {}
         mock_get_device_manager.return_value = DeviceManager(
@@ -275,6 +290,7 @@ class TestDevice:
         mock_get_devices,
         mock_validate_virtual_instance,
     ):
+        """Test skipping an unauthorized device."""
         mock_get_devices.return_value = {
             "device_a": Device("device_a", DriverDummy())
         }
@@ -289,8 +305,9 @@ class TestDevice:
         assert response_info == {}
 
     def test_get_device_info_hides_configs_for_virtual_instance_user(self):
+        """Test hiding device configuration from virtual instance users."""
         device = Device("dummy", DriverDummy())
-        device.configs = {"password": "secret"}
+        device.configs = {"password": None}
         device.details = {"key": "value"}
         auth_data = {
             Constant.AUTH_MODE_KEY: Constant.AUTH_MODE_VIRTUAL_INSTANCE,
@@ -316,6 +333,7 @@ class TestDevice:
         mock_validate_virtual_instance,
         mock_handle_error_not_found,
     ):
+        """Test reporting an unauthorized device as not found."""
         mock_get_device.return_value = Device("dummy", DriverDummy())
         mock_get_device_manager.return_value = DeviceManager(
             Config(), DriverManager()
@@ -344,6 +362,7 @@ class TestDevice:
         mock_get_device,
         mock_handle_error_not_found,
     ):
+        """Test handling a missing device during calibration lookup."""
         mock_get_device.return_value = None
         mock_get_device_manager.return_value = DeviceManager(
             Config(), DriverManager()
@@ -365,6 +384,7 @@ class TestSetDevice:
 
     @classmethod
     def setup_class(cls):
+        """Initialize the dummy device name."""
         cls.dummy = Constant.TRANSPILER_DUMMY
 
     def _make_device(self):
@@ -663,3 +683,79 @@ class TestSetDevice:
         assert result.available_qubits == (
             device.get_driver().get_available_qubits()
         )
+
+
+class TestDeviceHelpers:
+    """Test device helper functions."""
+
+    def test_compute_avg_1q_fidelity(self):
+        """Test _compute_avg_1q_fidelity with valid data."""
+        from wy_qcos.api.posiq.routes_jsonrpc.device import (
+            _compute_avg_1q_fidelity,
+        )
+
+        details = {
+            "calibration": {
+                "qubit_metrics": [
+                    {"xeb_fidelity": 0.999},
+                    {"xeb_fidelity": 0.998},
+                ]
+            }
+        }
+        result = _compute_avg_1q_fidelity(details)
+        assert result == 0.9985
+
+    def test_compute_avg_1q_fidelity_invalid(self):
+        """Test _compute_avg_1q_fidelity with invalid data."""
+        from wy_qcos.api.posiq.routes_jsonrpc.device import (
+            _compute_avg_1q_fidelity,
+        )
+
+        assert _compute_avg_1q_fidelity(None) is None
+        assert _compute_avg_1q_fidelity({}) is None
+        assert _compute_avg_1q_fidelity({"calibration": {}}) is None
+        assert (
+            _compute_avg_1q_fidelity({"calibration": {"qubit_metrics": []}})
+            is None
+        )
+
+    def test_compute_avg_2q_fidelity(self):
+        """Test _compute_avg_2q_fidelity with valid data."""
+        from wy_qcos.api.posiq.routes_jsonrpc.device import (
+            _compute_avg_2q_fidelity,
+        )
+
+        details = {
+            "calibration": {
+                "coupler_metrics": [
+                    {"cz_fidelity": 0.95},
+                    {"cz_fidelity": 0.96},
+                ]
+            }
+        }
+        result = _compute_avg_2q_fidelity(details)
+        assert result == 0.955
+
+    def test_compute_avg_2q_fidelity_invalid(self):
+        """Test _compute_avg_2q_fidelity with invalid data."""
+        from wy_qcos.api.posiq.routes_jsonrpc.device import (
+            _compute_avg_2q_fidelity,
+        )
+
+        assert _compute_avg_2q_fidelity(None) is None
+        assert _compute_avg_2q_fidelity({}) is None
+        assert _compute_avg_2q_fidelity({"calibration": {}}) is None
+        assert (
+            _compute_avg_2q_fidelity({"calibration": {"coupler_metrics": []}})
+            is None
+        )
+
+    def test_set_availability_collector(self):
+        """Test set_availability_collector."""
+        from wy_qcos.api.posiq.routes_jsonrpc.device import (
+            set_availability_collector,
+        )
+
+        mock_collector = MagicMock()
+        set_availability_collector(mock_collector)
+        set_availability_collector(None)

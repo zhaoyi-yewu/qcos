@@ -18,8 +18,10 @@
 #include <gtest/gtest.h>
 
 #include <set>
+#include <stdexcept>
 #include <vector>
 
+#include "mapping/component_routing.h"
 #include "mapping/sabre_routing.h"
 
 using namespace qcos;
@@ -76,6 +78,301 @@ TEST(SabreRouting, DisconnectedTopology) {
   }
 }
 
+TEST(SabreRouting, MultiplePhysicalComponents) {
+  std::vector<std::pair<int, int>> coupling_list = {{0, 1}, {2, 3}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1), make_2q_gate("cx", 2, 3)};
+
+  SABRE sabre(coupling_list);
+  sabre.execute(circuit);
+  const auto& phys = sabre.get_physical_gates();
+
+  int swap_count = 0;
+  std::vector<std::pair<int, int>> physical_edges;
+  for (const auto& gate : phys) {
+    if (gate->name == "swap") {
+      ++swap_count;
+    } else if (gate->name == "cx" && gate->targets.size() == 2) {
+      physical_edges.push_back({gate->targets[0], gate->targets[1]});
+    }
+  }
+  EXPECT_EQ(swap_count, 0);
+  ASSERT_EQ(physical_edges.size(), 2u);
+  for (const auto& [qubit_a, qubit_b] : physical_edges) {
+    bool valid_edge =
+        (qubit_a == 0 && qubit_b == 1) || (qubit_a == 1 && qubit_b == 0) ||
+        (qubit_a == 2 && qubit_b == 3) || (qubit_a == 3 && qubit_b == 2);
+    EXPECT_TRUE(valid_edge);
+  }
+
+  const auto& initial_mapping = sabre.get_initial_mapping();
+  ASSERT_EQ(initial_mapping.size(), 4u);
+  std::set<int> first_component = {initial_mapping[0], initial_mapping[1]};
+  std::set<int> second_component = {initial_mapping[2], initial_mapping[3]};
+  EXPECT_TRUE((first_component == std::set<int>{0, 1} ||
+               first_component == std::set<int>{2, 3}));
+  EXPECT_TRUE((second_component == std::set<int>{0, 1} ||
+               second_component == std::set<int>{2, 3}));
+  EXPECT_NE(first_component, second_component);
+}
+
+TEST(SabreRouting, MultiplePhysicalTargetBits) {
+  std::vector<std::pair<int, int>> coupling_list = {{0, 1}, {2, 3}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1), make_2q_gate("cx", 2, 3)};
+
+  SABRE sabre(coupling_list, {}, {}, "vf2_layout", {0, 1, 2, 3});
+  sabre.execute(circuit);
+  const auto& phys = sabre.get_physical_gates();
+
+  int swap_count = 0;
+  for (const auto& gate : phys) {
+    if (gate->name == "swap") ++swap_count;
+    for (int target : gate->targets) {
+      EXPECT_TRUE(target == 0 || target == 1 || target == 2 || target == 3);
+    }
+  }
+  EXPECT_EQ(swap_count, 0);
+}
+
+TEST(SabreRouting, LogicalComponentTooLargeForPhysicalComponents) {
+  std::vector<std::pair<int, int>> coupling_list = {{0, 1}, {2, 3}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1), make_2q_gate("cx", 1, 2),
+      make_2q_gate("cx", 2, 3)};
+
+  SABRE sabre(coupling_list);
+  EXPECT_THROW(sabre.execute(circuit), std::invalid_argument);
+}
+
+TEST(SabreRouting, MultipleLogicalComponentsInOnePhysicalComponent) {
+  // 物理分量 {0,1} 放不下 4 个逻辑比特，两个逻辑分量应一起放入 {2,3,4,5}。
+  std::vector<std::pair<int, int>> coupling_list = {
+      {0, 1}, {2, 3}, {3, 4}, {4, 5}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1), make_2q_gate("cx", 2, 3)};
+
+  SABRE sabre(coupling_list);
+  sabre.execute(circuit);
+
+  const auto& initial_mapping = sabre.get_initial_mapping();
+  ASSERT_EQ(initial_mapping.size(), 4u);
+  std::set<int> mapped_qubits(initial_mapping.begin(), initial_mapping.end());
+  EXPECT_EQ(mapped_qubits, (std::set<int>{2, 3, 4, 5}));
+
+  int swap_count = 0;
+  for (const auto& gate : sabre.get_physical_gates()) {
+    if (gate->name == "swap") ++swap_count;
+  }
+  EXPECT_EQ(swap_count, 0);
+}
+
+TEST(SabreRouting, ComponentAssignmentKeepsDeterministicOrderWithoutFidelity) {
+  std::vector<std::pair<int, int>> coupling_list = {{0, 1}, {10, 11}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1), make_1q_gate("h", 2)};
+
+  SABRE sabre(coupling_list);
+  sabre.execute(circuit);
+
+  const auto& mapping = sabre.get_initial_mapping();
+  ASSERT_EQ(mapping.size(), 3u);
+  EXPECT_EQ((std::set<int>{mapping[0], mapping[1]}), (std::set<int>{0, 1}));
+  EXPECT_EQ(mapping[2], 10);
+}
+
+TEST(SabreRouting, ComponentRoutingKeepsLargestComponent) {
+  // 电路能放入最大物理分量 {0,1,2,3} 时，即使其质量低也优先使用它。
+  // 因为实际测试过程中，考虑连通分量的保真度，对效果影响不大。
+  std::vector<std::pair<int, int>> coupling_list = {
+      {0, 1}, {1, 2}, {2, 3}, {10, 11}};
+  std::vector<double> edge_fidelities = {0.50, 0.50, 0.50, 0.99};
+  std::vector<double> single_fidelities(12, 0.0);
+  single_fidelities[0] = 0.40;
+  single_fidelities[1] = 0.41;
+  single_fidelities[2] = 0.42;
+  single_fidelities[3] = 0.43;
+  single_fidelities[10] = 0.99;
+  single_fidelities[11] = 0.99;
+
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1), make_1q_gate("h", 2)};
+
+  SABRE sabre(coupling_list, edge_fidelities, single_fidelities, "vf2_layout",
+              {}, 0.0, 1.0, 20, 0.5, 0.001);
+  sabre.execute(circuit);
+
+  const auto& mapping = sabre.get_initial_mapping();
+  ASSERT_EQ(mapping.size(), 3u);
+  std::set<int> mapped_qubits(mapping.begin(), mapping.end());
+  EXPECT_TRUE(mapped_qubits.count(10) == 0u);
+  EXPECT_TRUE(mapped_qubits.count(11) == 0u);
+  for (int physical : mapped_qubits) {
+    EXPECT_GE(physical, 0);
+    EXPECT_LE(physical, 3);
+  }
+}
+
+TEST(ComponentRouting, RejectsDuplicatePhysicalQubitsAcrossComponents) {
+  const std::vector<GateOperation> gate_ops = {
+      GateOperation("h", {0}, {}, OperationType::SINGLE_QUBIT_OPERATION),
+      GateOperation("h", {1}, {}, OperationType::SINGLE_QUBIT_OPERATION)};
+
+  EXPECT_THROW(component_routing::build_component_initial_mapping(
+                   gate_ops, {}, {}, {}, {{5}, {5}}, "vf2_layout", 0.5, 2),
+               std::runtime_error);
+}
+
+TEST(ComponentRouting, RejectsEdgeFidelitySizeMismatch) {
+  const std::vector<GateOperation> valid_gates = {
+      GateOperation("h", {0}, {}, OperationType::SINGLE_QUBIT_OPERATION),
+      GateOperation("h", {1}, {}, OperationType::SINGLE_QUBIT_OPERATION)};
+  const std::vector<std::pair<int, int>> coupling_list = {{0, 1}};
+  const std::vector<std::vector<int>> phy_sets = {{0, 1}};
+
+  EXPECT_THROW(component_routing::build_component_initial_mapping(
+                   valid_gates, coupling_list, {0.99, 0.99}, {}, phy_sets,
+                   "vf2_layout", 0.5, 2),
+               std::invalid_argument);
+}
+
+TEST(ComponentRouting, AssignsManySingletonComponents) {
+  std::vector<GateOperation> gate_ops = {
+      GateOperation("cx", {0, 1}, {}, OperationType::DOUBLE_QUBIT_OPERATION)};
+  std::vector<std::pair<int, int>> coupling_list;
+  std::vector<std::vector<int>> phy_sets;
+  for (int component = 0; component < 20; ++component) {
+    int qubit_a = component * 2;
+    int qubit_b = qubit_a + 1;
+    coupling_list.emplace_back(qubit_a, qubit_b);
+    phy_sets.push_back({qubit_a, qubit_b});
+    if (component > 0 && component < 19) {
+      gate_ops.push_back(GateOperation("h", {component + 1}, {},
+                                       OperationType::SINGLE_QUBIT_OPERATION));
+    }
+  }
+
+  const std::vector<int> mapping =
+      component_routing::build_component_initial_mapping(
+          gate_ops, coupling_list, {}, {}, phy_sets, "vf2_layout", 0.5, 20);
+  ASSERT_EQ(mapping.size(), 20u);
+  const std::set<int> mapped_qubits(mapping.begin(), mapping.end());
+  EXPECT_EQ(mapped_qubits.size(), 20u);
+}
+
+TEST(ComponentRouting, AssignsMultiAndSingletonComponents) {
+  const std::vector<GateOperation> gate_ops = {
+      GateOperation("cx", {0, 1}, {}, OperationType::DOUBLE_QUBIT_OPERATION),
+      GateOperation("cx", {1, 2}, {}, OperationType::DOUBLE_QUBIT_OPERATION),
+      GateOperation("h", {3}, {}, OperationType::SINGLE_QUBIT_OPERATION),
+      GateOperation("h", {4}, {}, OperationType::SINGLE_QUBIT_OPERATION),
+      GateOperation("h", {5}, {}, OperationType::SINGLE_QUBIT_OPERATION),
+      GateOperation("h", {6}, {}, OperationType::SINGLE_QUBIT_OPERATION)};
+  const std::vector<std::pair<int, int>> coupling_list = {
+      {0, 1}, {1, 2}, {2, 3}, {10, 11}, {11, 12}};
+  const std::vector<std::vector<int>> phy_sets = {{0, 1, 2, 3}, {10, 11, 12}};
+
+  const std::vector<int> mapping =
+      component_routing::build_component_initial_mapping(
+          gate_ops, coupling_list, {}, {}, phy_sets, "vf2_layout", 0.5, 7);
+
+  ASSERT_EQ(mapping.size(), 7u);
+  const std::set<int> mapped_qubits(mapping.begin(), mapping.end());
+  EXPECT_EQ(mapped_qubits.size(), 7u);
+}
+
+TEST(ComponentRouting, BacktracksAcrossPhysicalCapacities) {
+  std::vector<GateOperation> gate_ops;
+  auto append_chain = [&gate_ops](int first, int last) {
+    for (int qubit = first; qubit < last; ++qubit) {
+      gate_ops.push_back(GateOperation("cx", {qubit, qubit + 1}, {},
+                                       OperationType::DOUBLE_QUBIT_OPERATION));
+    }
+  };
+  append_chain(0, 5);
+  append_chain(6, 10);
+  append_chain(11, 14);
+  append_chain(15, 17);
+
+  std::vector<std::pair<int, int>> coupling_list;
+  auto append_component = [&coupling_list](int first, int last) {
+    for (int qubit = first; qubit < last; ++qubit) {
+      coupling_list.emplace_back(qubit, qubit + 1);
+    }
+  };
+  append_component(0, 6);
+  append_component(10, 15);
+  append_component(20, 24);
+
+  const std::vector<std::vector<int>> phy_sets = {
+      {0, 1, 2, 3, 4, 5, 6}, {10, 11, 12, 13, 14, 15}, {20, 21, 22, 23, 24}};
+
+  const std::vector<int> mapping =
+      component_routing::build_component_initial_mapping(
+          gate_ops, coupling_list, {}, {}, phy_sets, "vf2_layout", 0.5, 18);
+
+  ASSERT_EQ(mapping.size(), 18u);
+  const std::set<int> mapped_qubits(mapping.begin(), mapping.end());
+  EXPECT_EQ(mapped_qubits.size(), 18u);
+}
+
+TEST(SabreRouting, SparsePhysicalQubitIds) {
+  std::vector<std::pair<int, int>> coupling_list = {{10, 11}, {20, 21}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1), make_2q_gate("cx", 2, 3)};
+
+  SABRE sabre(coupling_list);
+  sabre.execute(circuit);
+
+  int swap_count = 0;
+  for (const auto& gate : sabre.get_physical_gates()) {
+    if (gate->name == "swap") {
+      ++swap_count;
+    } else if (gate->name == "cx" && gate->targets.size() == 2) {
+      int q0 = gate->targets[0];
+      int q1 = gate->targets[1];
+      bool valid_edge = (q0 == 10 && q1 == 11) || (q0 == 11 && q1 == 10) ||
+                        (q0 == 20 && q1 == 21) || (q0 == 21 && q1 == 20);
+      EXPECT_TRUE(valid_edge);
+    }
+  }
+  EXPECT_EQ(swap_count, 0);
+}
+
+TEST(SabreRouting, MultipleComponentsWithMeasureOnlyQubit) {
+  std::vector<std::pair<int, int>> coupling_list = {{0, 1}, {2, 3}, {5, 6}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1),
+      make_2q_gate("cx", 2, 3),
+      std::make_shared<Measure>(std::vector<int>{4}),
+  };
+
+  SABRE sabre(coupling_list);
+  sabre.execute(circuit);
+
+  const auto& final_mapping = sabre.get_final_mapping();
+  ASSERT_EQ(final_mapping.size(), 5u);
+  std::set<int> mapped_qubits(final_mapping.begin(), final_mapping.end());
+  EXPECT_EQ(mapped_qubits.size(), 5u);
+  for (int physical : mapped_qubits) {
+    EXPECT_TRUE(physical == 0 || physical == 1 || physical == 2 ||
+                physical == 3 || physical == 5 || physical == 6);
+  }
+}
+
+TEST(SabreRouting, EdgeFidelitySizeMismatchThrows) {
+  std::vector<std::pair<int, int>> coupling_list = {{0, 1}};
+  std::vector<double> edge_fidelities = {0.99, 0.99};
+
+  EXPECT_THROW(SABRE(coupling_list, edge_fidelities), std::invalid_argument);
+}
+
+TEST(SabreRouting, NegativeCouplingQubitThrows) {
+  std::vector<std::pair<int, int>> coupling_list = {{-1, 0}};
+
+  EXPECT_THROW(SABRE{coupling_list}, std::invalid_argument);
+}
+
 TEST(SabreRouting, FidelityAwareRouting) {
   // 线性拓扑 0-1-2-3，边 0-1 保真度低 (0.5)，其他边高 (0.99)
   std::vector<std::pair<int, int>> coupling_list = {{0, 1}, {1, 2}, {2, 3}};
@@ -104,6 +401,35 @@ TEST(SabreRouting, FidelityAwareRouting) {
     }
   }
 }
+
+TEST(SabreRouting, FidelityWeightAffectsSinglePhysicalComponentLayout) {
+  // 0-1 是高保真尾巴，{1,2,3} 是低保真三角形。
+  // fidelity_weight=0 时 DenseLayout 以密度优先选择三角形；
+  // fidelity_weight=1 时以保真度优先选择包含 q0 的候选子图。
+  std::vector<std::pair<int, int>> coupling_list = {
+      {0, 1}, {1, 2}, {2, 3}, {3, 1}};
+  std::vector<double> edge_fidelities = {0.99, 0.80, 0.80, 0.80};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1), make_2q_gate("cx", 1, 2)};
+
+  SABRE density_layout(coupling_list, edge_fidelities, {}, "dense_layout", {},
+                       0.0, 0.0);
+  density_layout.execute(circuit);
+  const std::vector<int> density_mapping =
+      density_layout.get_initial_mapping();
+  std::set<int> density_qubits(density_mapping.begin(), density_mapping.end());
+  EXPECT_EQ(density_qubits, (std::set<int>{1, 2, 3}));
+
+  SABRE fidelity_layout(coupling_list, edge_fidelities, {}, "dense_layout", {},
+                        0.0, 1.0);
+  fidelity_layout.execute(circuit);
+  const std::vector<int> fidelity_mapping =
+      fidelity_layout.get_initial_mapping();
+  std::set<int> fidelity_qubits(fidelity_mapping.begin(),
+                                fidelity_mapping.end());
+  EXPECT_EQ(fidelity_qubits, (std::set<int>{0, 1, 2}));
+}
+
 // 多比特门 + target_bits + 编号空缺: cx q[0],q[3], target_bits=[1,2]
 // 稠密化前 SABRE 需 4 个物理位(编号空间), 诱导子图仅 2 节点 -> 失败
 // 稠密化后 logic_qubit_num_=2, 诱导子图 2 节点, 路由成功

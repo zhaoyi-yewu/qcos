@@ -1,7 +1,7 @@
 [ciqtek_ion_1]
-alias_name = "国仪量子-离子阱驱动"
+alias_name = "国仪量子 Ion1"
 driver = "DriverCiqtekIon1"
-description = "国仪量子-离子阱驱动"
+description = "国仪量子 Ion1"
 
 # [Optional] enable or disable the device
 # enable = true
@@ -11,36 +11,35 @@ description = "国仪量子-离子阱驱动"
 
 # [Optional] debug
 # debug = false
-debug = false
 
 # [Optional] device log file path
-# device_log_file = /var/log/qcos/device_ciqtek_ion1.log
-device_log_file = "/var/log/qcos/device_ciqtek_ion1.log"
+# device_log_file = /var/log/qcos/devices/ciqtek_ion_1/dev-ciqtek_ion_1.log
 
 # [Optional] device manager log file path
-# mgr_log_file = /var/log/qcos/device_mgr_ciqtek_ion1.log
+# mgr_log_file = /var/log/qcos/devices/ciqtek_ion_1/mgr-ciqtek_ion_1.log
 
 # [Optional] log format string
-# log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s %(message)s"
+# log_format = "%(asctime)s | %(levelname)s | %(module)s:%(lineno)s | %(message)s"
 
 # [Optional] log rotate, max_size (MB). default: 10MB
 # log_rotate_max_size_mb = 10
 
-# [Optional] log rotate, backup count. default: 10
-# log_rotate_backup_count = 10
+# [Optional] log rotate, backup count. default: -1 (-1 means unlimited)
+# log_rotate_backup_count = -1
 
 # [Optional] log rotate, compression. default: true
 # log_rotate_compression = true
 
 # [Optional] max queued jobs, -1 means unlimited
-max_queued_jobs = -1
+# max_queued_jobs = -1
 
 # [Optional] max job wait time, default value is 604800 seconds (7 days)
-max_job_wait_time = 604800
+# max_job_wait_time = 604800
 
 # [Optional] job query interval, default value is 5 seconds
-job_query_interval = 5
+# job_query_interval = 5
 
+# [Required] backend credentials
 host = "127.0.0.1"
 port = 18605
 device_id = "123456789"
@@ -50,7 +49,7 @@ device_id = "123456789"
 enable_device_monitor = false
 
 # [Optional] device monitor log file path
-monitor_log_file = "/var/log/qcos/device_monitor_ciqtek_ion1.log"
+# monitor_log_file = "/var/log/qcos/devices/ciqtek_ion_1/mon-ciqtek_ion_1.log"
 
 # [Optional] monitor polling interval (secs)
-polling_interval = 60
+# polling_interval = 60

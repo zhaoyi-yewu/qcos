@@ -35,6 +35,9 @@ pip-log.txt
 latest-commit-id.txt
 *.log
 
+# ai configs
+.github/copilot-instructions.md
+
 # Unit test / coverage reports (QCOS)
 cicd/reports
 
@@ -48,10 +51,15 @@ htmlcov
 docs/api-docs/js/
 docs/api-docs/dist/
 docs/sphinx/source/api/
+docs/sphinx/source/_static/qcos-api-docs.html
+docs/sphinx/source/_static/qcos-mcp-docs.html
+docs/sphinx/source/_static/js/
+docs/openapi-docs/dist/
 
 # WEBUI
-webui/package-lock.json
 webui/node_modules
+webui/public/docs/
+webui/vite.verify.config.mjs
 
 # build temp files
 build-scripts/.build-context/
@@ -60,6 +68,7 @@ build-scripts/images/
 build-scripts/output/
 build-scripts/cli/output/
 build-scripts/.*
+deploy-scripts/docker/.env
 
 # others
 requirements/requirements/

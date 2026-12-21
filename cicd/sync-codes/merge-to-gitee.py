@@ -20,7 +20,7 @@ Merge local git branch to remote branch / Split commits to single branches
 
 Prerequisite:
 yum install -y git
-pip3 install --break-system-packages git-filter-repo GitPython
+pip3 install --break-system-packages requests git-filter-repo GitPython
 
 1. Initialize git repo (Init only once, no need to run in the next time)
 mkdir WuYue
@@ -28,9 +28,9 @@ cd WuYue
 git init
 git remote add origin ssh://git@gitlab.cmss.com:2223/OCRI/WuYueOs.git
 git remote add gitee git@gitee.com:OpenWuYue/qcos.git
-git checkout --orphan dev_gitee
-git pull origin dev_gitee --allow-unrelated-histories
-git branch --set-upstream-to=origin/dev_gitee dev_gitee
+git checkout --orphan develop
+git pull origin develop --allow-unrelated-histories
+git branch --set-upstream-to=origin/develop develop
 
 git checkout --orphan temp
 git rm -rf .
@@ -78,7 +78,7 @@ gitee_remote_branch = "develop"
 gitee_local_branch = "gitee-develop"
 
 cmss_remote = "origin"
-cmss_local_branch = "dev_gitee"
+cmss_local_branch = "develop"
 cmss_local_merge_branch = "gitee-merge"
 
 branch_prefix = "feature_new-"
@@ -223,7 +223,7 @@ def get_commits_dict(branch_name, since_str=None, repo_path="."):
         for d in diffs:
             diff = re.sub(ignore_pattern, b'', d.diff, flags=re.MULTILINE)
             full_diff_text += diff
-        content_hash = hashlib.md5(full_diff_text).hexdigest()
+        content_hash = hashlib.sha256(full_diff_text).hexdigest()
 
         # store commit info
         if (
@@ -271,7 +271,26 @@ def get_unsynced_commits(start_since=None, skip_commits=None):
 
     cmss_keys = set(cmss_commits_dict.keys())
     gitee_keys = set(gitee_commits_dict.keys())
-    only_in_cmss = [k for k in cmss_keys if k not in gitee_keys]
+
+    # Build a set of tree_hash values from gitee commits for
+    # tree_hash-based matching: if a cmss commit's tree_hash matches
+    # any gitee commit's tree_hash, the content is considered synced
+    # even if the content_hash (dict key) differs.
+    gitee_tree_hashes = set()
+    for commit_info in gitee_commits_dict.values():
+        tree_hash = commit_info.get("tree_hash")
+        if tree_hash:
+            gitee_tree_hashes.add(tree_hash)
+
+    only_in_cmss = []
+    for k in cmss_keys:
+        if k in gitee_keys:
+            continue
+        # Check if tree_hash matches any gitee commit
+        cmss_tree_hash = cmss_commits_dict[k].get("tree_hash")
+        if cmss_tree_hash and cmss_tree_hash in gitee_tree_hashes:
+            continue
+        only_in_cmss.append(k)
 
     unsynced_commits = []
     if only_in_cmss:
@@ -310,7 +329,21 @@ def diff_branches(start_since):
     cmss_keys = set(cmss_commits_dict.keys())
     gitee_keys = set(gitee_commits_dict.keys())
 
-    only_in_cmss = [k for k in cmss_keys if k not in gitee_keys]
+    # Build gitee tree_hash set for tree_hash-based matching
+    gitee_tree_hashes = set()
+    for commit_info in gitee_commits_dict.values():
+        tree_hash = commit_info.get("tree_hash")
+        if tree_hash:
+            gitee_tree_hashes.add(tree_hash)
+
+    only_in_cmss = []
+    for k in cmss_keys:
+        if k in gitee_keys:
+            continue
+        cmss_tree_hash = cmss_commits_dict[k].get("tree_hash")
+        if cmss_tree_hash and cmss_tree_hash in gitee_tree_hashes:
+            continue
+        only_in_cmss.append(k)
     print(only_in_cmss)
     only_in_gitee = [k for k in gitee_keys if k not in cmss_keys]
 
@@ -376,7 +409,10 @@ def sanitize_message(message):
     Returns:
         Desensitized commit message
     """
-    key_to_remove = {"Jira:", "Code Source From", "市场项目", "AI Co-author:"}
+    key_to_remove = {"Jira:", "Code Source From", "市场项目",
+                     "AI Co-author:",
+                     "Add #CMSS", "Add: #CMSS",
+                     "Fix #CMSS", "Fix: #CMSS"}
     new_messages = []
     for line in message.split("\n"):
         # Check whether contains keywords that need to be removed
@@ -394,8 +430,7 @@ def sanitize_message(message):
             )
         new_messages.append(line.strip())
 
-    new_message = "\n".join(new_messages)
-    new_message = re.sub(r"(\s*\n)+$", "", new_message)
+    new_message = "\n".join(new_messages).rstrip()
     new_message = re.sub(r"\n\s*\n", "\n\n", new_message)
     new_message = re.sub(r"\n{3,}", "\n", new_message)
     return new_message
@@ -457,11 +492,8 @@ def create_single_commit_branch(
     run_command(amend_cmd)
 
     if new_message != message:
-        msg_file = "/tmp/git_commit_msg.txt"
-        with open(msg_file, "w", encoding="utf-8") as f:
-            f.write(new_message)
         run_command(
-            ["git", "commit", "--amend", "--no-edit", "-F", msg_file]
+            ["git", "commit", "--amend", "-m", new_message]
         )
 
     new_commit_hash = run_command(
@@ -666,11 +698,8 @@ def merge_branches(commit_id):
         run_command(amend_cmd)
 
         if new_message != message:
-            msg_file = "/tmp/git_commit_msg.txt"
-            with open(msg_file, "w", encoding="utf-8") as f:
-                f.write(new_message)
             run_command(
-                ["git", "commit", "--amend", "--no-edit", "-F", msg_file]
+                ["git", "commit", "--amend", "-m", new_message]
             )
 
         merged_commit = run_command(

@@ -60,7 +60,7 @@ extensions = [
     "sphinx.ext.extlinks",
     "sphinx.ext.graphviz",
     "sphinx.ext.imgconverter",
-    "sphinxcontrib.rsvgconverter",
+    # "sphinxcontrib.rsvgconverter",
     "sphinx.ext.intersphinx",
     "sphinx.ext.napoleon",
     "sphinx_rtd_theme",
@@ -91,16 +91,19 @@ autodoc_mock_imports = [
     "fastapi_jsonrpc.api",
     "fastapi_jsonrpc.base",
     "fastapi_jsonrpc.core",
+    "jsonrpcclient",
     "loguru",
     "mqt",
     # "networkx",  # required for docstring-check.sh / sphinx-build -b html
     # "numpy",  # required for autodoc
     "numexpr",
     "openqasm3",
-    "pydantic",
-    "pydantic_core",
-    "pydantic_settings",
-    "pydantic.functional_serializers",
+    # NOTE: Do NOT mock pydantic / pydantic_core / pydantic_settings /
+    # pydantic.functional_serializers here. sphinxcontrib.autodoc_pydantic
+    # needs the real pydantic 2.x types (e.g. AnyHttpUrl) at import time;
+    # mocking them turns `AnyHttpUrl | None` into a MagicMock __or__ call
+    # and crashes plugin initialization with:
+    #   TypeError: unsupported operand type(s) for |: 'AnyHttpUrl' and 'NoneType'
     "ply",
     "prefect",
     "prometheus_client",
@@ -125,12 +128,14 @@ autodoc_mock_imports = [
     "wy_qcos_client.shell",
     "wy_qcos_client.tests",
     "wy_qcos.driver.casoldatom",
+    "wy_qcos.driver.cascoldatom.driver_hanyuan1",
     "wy_qcos.driver.qboson",
     "wy_qcos.driver.qiskit",
     "wy_qcos.driver.qutip",
     "wy_qcos.driver.spinq",
     "wy_qcos.driver.uqc",
     "wy_qcos.driver.logical_qubit",
+    "wy_qcos.driver.quafu",
     "wy_qcos.server",
     "wy_qcos.tests",
     "wy_qcos.transpiler.cmss.compiler.openqasm3",
@@ -141,6 +146,13 @@ autodoc_mock_imports = [
     "wy_qcos.transpiler.cmss.transpiler_cmss",
     "wy_qcos.transpiler.cmss.transpiler_cmss_for_cpp",
     "wy_qcos.transpiler.common.pulse_ir",
+    # Legacy modules retained for source-history reference; their submodule
+    # dependencies (instructions, utils, qpd, cut_finding) have been removed.
+    "wy_qcos.transpiler.common.qpd_cutting.automated_cut_finding",
+    "wy_qcos.transpiler.common.qpd_cutting.conversion",
+    "wy_qcos.transpiler.common.qpd_cutting.cutting_decomposition",
+    "wy_qcos.transpiler.common.qpd_cutting.cutting_experiments",
+    "wy_qcos.transpiler.common.qpd_cutting.cutting_reconstruction",
     "wy_qcos.transpiler.dummy.transpiler_dummy",
     "wy_qcos.transpiler.high_performance",
 ]
@@ -151,6 +163,7 @@ suppress_warnings = [
     "ref.ref",
     "ref.python",
     "myst.xref_missing",
+    "duplicate_object",
 ]
 
 
@@ -167,7 +180,7 @@ def skip_modules(app, what, name, obj, skip, options):
 
 def run_apidoc():
     """Run apidoc."""
-    apidoc.main(["-H", "QCOS API文档", "-f", "-o", sphinx_api_dir, f"{src_dir}"])
+    apidoc.main(["-H", "代码API参考文档", "-f", "-o", sphinx_api_dir, f"{src_dir}"])
 
 
 def _patch_imgconverter():

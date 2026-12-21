@@ -15,6 +15,8 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+import copy
+
 from wy_qcos.transpiler.cmss.circuit.dag_circuit import DAGCircuit
 from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit
 from wy_qcos.common.cmss.register import QuantumRegister
@@ -34,6 +36,7 @@ class Cut:
         self.circuit = circuit
         self.MIP_result = MIP_result
         self.dag = DAGCircuit.circuit_to_dag(self.circuit)
+        self.operation_subcircuits = {}
 
     def cut_circuit(self):
         """Cutting circuit.
@@ -45,11 +48,11 @@ class Cut:
             eg. ubit_allocation_map[input circuit qubit]
             = [{subcircuit_idx, subcircuit_qubit}]
         """
-        # Initialize encoding and translate MIP encoding
-        gate_depth_encodings = self._initialize_gate_depth_encodings()
+        # Initialize encodings and map partitioned gates to subcircuits.
+        self._initialize_gate_depth_encodings()
         # Allocate subcircuits for qubits and construct the mapping
         subcircuit_operations, subcircuit_width, qubit_allocation_map = (
-            self._assign_qubits_to_subcircuits(gate_depth_encodings)
+            self._assign_qubits_to_subcircuits()
         )
         # Update subcircuit qubit information
         qubit_allocation_map = self._update_path_elements(
@@ -65,25 +68,15 @@ class Cut:
         return subcircuits, qubit_allocation_map
 
     def _initialize_gate_depth_encodings(self):
-        """Initialize the gate depth encodings.
-
-        Returns:
-            dict: The gate depth encodings.
-        """
+        """Map partitioned two-qubit gates to their subcircuits."""
         num = self.circuit._num_qubits
-        all_gate_counter = {x: 0 for x in range(num)}
         two_qubit_gate_counter = {qubit: 0 for qubit in range(num)}
-        gate_encoding_map = {}
-        # Generate codes for each operation node
+        partition_by_encoding = {
+            gate: subcircuit_idx
+            for subcircuit_idx, gates in enumerate(self.MIP_result)
+            for gate in gates
+        }
         for op_node in self.dag.topological_op_nodes():
-            full_encoding = " ".join([
-                f"q[{qarg}]{all_gate_counter[qarg]}" for qarg in op_node.qargs
-            ])
-            gate_encoding_map[op_node] = full_encoding
-            # Update all door counters
-            for qarg in op_node.qargs:
-                all_gate_counter[qarg] += 1
-            # Generate special encoding for two-qubit gates and perform mapping
             if len(op_node.qargs) == 2:
                 mip_encoding = " ".join([
                     f"q[{qarg}]{two_qubit_gate_counter[qarg]}"
@@ -92,23 +85,81 @@ class Cut:
                 # Update the counter for two-qubit gates
                 for qarg in op_node.qargs:
                     two_qubit_gate_counter[qarg] += 1
-                # Update subcircuit gate mapping
-                for sc_idx, sc_gates in enumerate(self.MIP_result):
-                    for gate_idx, gate in enumerate(sc_gates):
-                        if gate == mip_encoding:
-                            self.MIP_result[sc_idx][gate_idx] = full_encoding
-                            break
-        return gate_encoding_map
+                subcircuit_idx = partition_by_encoding.get(mip_encoding)
+                if subcircuit_idx is None:
+                    raise ValueError(
+                        "Partition result does not contain two-qubit gate "
+                        f"{mip_encoding}"
+                    )
+                self.operation_subcircuits[op_node] = subcircuit_idx
 
-    def _assign_qubits_to_subcircuits(self, gate_encoding_map):
+    @staticmethod
+    def _is_ignored_operation(operation_node):
+        """Return whether an operation does not define wire ownership."""
+        return (
+            isinstance(operation_node.op, Measure)
+            or len(operation_node.qargs) > 2
+        )
+
+    def _assign_single_qubit_operations(self):
+        """Assign single-qubit operations without adding artificial cuts."""
+        operation_subcircuits = dict(self.operation_subcircuits)
+        for qubit in self.dag.qubits:
+            operations = [
+                operation
+                for operation in self.dag.nodes_on_wire(
+                    wire=qubit, only_ops=True
+                )
+                if not self._is_ignored_operation(operation)
+            ]
+            partitioned_positions = [
+                (position, operation_subcircuits[operation])
+                for position, operation in enumerate(operations)
+                if operation in operation_subcircuits
+            ]
+
+            for position, operation in enumerate(operations):
+                if operation in operation_subcircuits:
+                    continue
+
+                previous = [
+                    item
+                    for item in partitioned_positions
+                    if item[0] < position
+                ]
+                following = [
+                    item
+                    for item in partitioned_positions
+                    if item[0] > position
+                ]
+                previous_gate = previous[-1] if previous else None
+                following_gate = following[0] if following else None
+
+                if previous_gate is None and following_gate is None:
+                    subcircuit_idx = 0
+                elif previous_gate is None:
+                    subcircuit_idx = following_gate[1]
+                elif following_gate is None:
+                    subcircuit_idx = previous_gate[1]
+                else:
+                    previous_distance = position - previous_gate[0]
+                    following_distance = following_gate[0] - position
+                    subcircuit_idx = (
+                        previous_gate[1]
+                        if previous_distance <= following_distance
+                        else following_gate[1]
+                    )
+                operation_subcircuits[operation] = subcircuit_idx
+
+        self.operation_subcircuits = operation_subcircuits
+
+    def _assign_qubits_to_subcircuits(self):
         """Assign subcircuits to qubits and construct qubit allocation map.
-
-        Args:
-            gate_encoding_map (dict): Mapping of gate encodings to subcircuits.
 
         Returns:
             dict: Updated qubit allocation map.
         """
+        self._assign_single_qubit_operations()
         subcircuit_operations = {
             idx: [] for idx in range(len(self.MIP_result))
         }
@@ -119,26 +170,10 @@ class Cut:
             qubit_operations = list(
                 self.dag.nodes_on_wire(wire=qubit, only_ops=True)
             )
-            for _, op in enumerate(qubit_operations):
-                if isinstance(op.op, Measure):
+            for op in qubit_operations:
+                if self._is_ignored_operation(op):
                     continue
-                gate_encoding = gate_encoding_map[op]
-                closest_sc_idx = -1
-                closest_distance = float("inf")
-                for sc_idx, sc_gates in enumerate(self.MIP_result):
-                    current_distance = float("inf")
-                    for gate in sc_gates:
-                        # Skip the comparison of single-qubit gates
-                        if len(gate.split(" ")) > 1:
-                            current_distance = min(
-                                current_distance,
-                                self.compute_gate_distance(
-                                    gate_encoding, gate
-                                ),
-                            )
-                    if current_distance < closest_distance:
-                        closest_distance = current_distance
-                        closest_sc_idx = sc_idx
+                closest_sc_idx = self.operation_subcircuits[op]
 
                 path_element = {
                     "subcircuit_idx": closest_sc_idx,
@@ -151,8 +186,12 @@ class Cut:
                 ):
                     path_mapping[qubit].append(path_element)
                     subcircuit_widths[closest_sc_idx] += 1
-                # Record the subcircuit to which the operation node belongs to
-                subcircuit_operations[closest_sc_idx].append(op)
+
+        for operation in self.dag.topological_op_nodes():
+            if self._is_ignored_operation(operation):
+                continue
+            subcircuit_idx = self.operation_subcircuits[operation]
+            subcircuit_operations[subcircuit_idx].append(operation)
         return subcircuit_operations, subcircuit_widths, path_mapping
 
     def _update_path_elements(self, path_mapping, subcircuit_widths):
@@ -240,6 +279,8 @@ class Cut:
         for operation_node in dag.topological_op_nodes():
             if isinstance(operation_node.op, Measure):
                 continue
+            if operation_node not in self.operation_subcircuits:
+                continue
             containing_subcircuits = [
                 sc_idx
                 for sc_idx in subcircuit_operations.keys()
@@ -250,14 +291,14 @@ class Cut:
             for qarg in operation_node.qargs:
                 current_pointer = qubit_position_tracker[qarg]
                 current_path = path_mapping[qarg][current_pointer]
-                if current_path["subcircuit_idx"] != target_subcircuit:
+                while current_path["subcircuit_idx"] != target_subcircuit:
                     qubit_position_tracker[qarg] += 1
                     current_pointer = qubit_position_tracker[qarg]
                     current_path = path_mapping[qarg][current_pointer]
                 # Add target qubit
                 target_qargs.append(current_path["subcircuit_qubit"])
             # Add operation to subcircuit.
-            operation_node.qargs = tuple(target_qargs)
-            operation_node.op.targets = tuple(target_qargs)
-            circuit_list[target_subcircuit].append(operation_node.op)
+            operation = copy.copy(operation_node.op)
+            operation.targets = tuple(target_qargs)
+            circuit_list[target_subcircuit].append(operation)
         return circuit_list

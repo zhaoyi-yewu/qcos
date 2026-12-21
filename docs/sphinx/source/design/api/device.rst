@@ -79,9 +79,45 @@
                        "qubits": [0, 1],
                        "cz_fidelity": 0.9941850270405544
                      }
-                   ]
+                   ],
+                    "timing": {
+                      "t1_min": 86400000,
+                      "t2_min": 100,
+                      "t1_avg": 86400000,
+                      "t2_avg": 600,
+                      "t1_opt": 86400000,
+                      "t2_opt": 800000
+                    },
+                    "single_qubit_fidelity": {
+                      "fidelity_min": 95.0,
+                      "fidelity_avg": 98.0,
+                      "fidelity_opt": 99.0
+                    },
+                    "double_qubit_fidelity": {
+                      "fidelity_min": 80.0,
+                      "fidelity_avg": 95.0,
+                      "fidelity_opt": 97.0
+                    },
+                    "spam_error": {
+                      "min": 0.06,
+                      "avg": 0.035,
+                      "opt": 0.008
+                    }
                  },
                  "topo_configs": null,
+                 "job_count": {
+                   "total": 8,
+                   "queued": 2,
+                   "running": 1,
+                   "failed": 3,
+                   "completed": 2,
+                   "cancelling": 0,
+                   "cancelled": 0,
+                   "deleting": 0,
+                   "deleted": 0,
+                   "unknown": 0,
+                   "consecutive_failed": 3
+                 },
                  "metrics": {
                    "availability_hourly": 0.95,
                    "availability_total": 0.93,
@@ -106,7 +142,18 @@
                "id": 1,
                "method": "get_devices",
                "params": {
-                 "filters": {}  // 过滤
+                 "query": {
+                   "filters": {},  // [可选] 过滤条件
+                   // [可选] 全局搜索关键字，对可搜索字段做 OR 模糊匹配
+                   // 支持 SQL LIKE 通配符: % (任意字符序列), _ (单个字符)
+                   // 多关键字空格分隔默认 OR 逻辑, 前缀 + 表示 AND 逻辑
+                   "search": "dummy",
+                   // [可选] 分页，不传返回全部
+                   "pagination": {"page": 1, "page_size": 50},
+                    // 分页返回格式: {"items": [...], "total": 53, "page": 3, "page_size": 50, "total_pages": 2}
+                   // [可选] 排序，'-'前缀降序
+                   "sort": ["-name"]
+                 },
                }
              }
      - .. container:: table-code-small-font
@@ -441,6 +488,20 @@
    * - readout_fidelity_state1
      - 无(0-1)
      - 读取状态|1⟩的正确概率
+
+作业计数 (job_count)
+^^^^^^^^^^^^^^^^^^^^
+
+``get_device`` 和 ``get_devices`` 响应中的 ``job_count`` 包含该设备的作业计数：
+
+- 小写状态键（``queued``、``running``、``failed``、``completed`` 等）表示
+  对应状态的作业数量；``total`` 为所有作业状态数量之和。
+- ``consecutive_failed`` 表示最近一次 ``COMPLETED`` 作业之后连续发生的
+  ``FAILED`` 作业数量。出现新的成功作业后该值变为 ``0``；从未成功时累计
+  全部失败作业。``CANCELLED``、``RUNNING`` 等其他状态不会清零或增加该值。
+- 连续失败次数根据现有作业记录的 ``ended_at`` 计算（为空时依次使用
+  ``updated_at``、``created_at``），不新增 SQL 数据库字段，也不计入
+  ``total``。
 
 上线率指标 (metrics)
 ^^^^^^^^^^^^^^^^^^^^^

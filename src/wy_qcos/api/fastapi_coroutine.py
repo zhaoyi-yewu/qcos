@@ -22,11 +22,14 @@ from contextlib import asynccontextmanager
 from typing import Protocol
 
 import fastapi_jsonrpc as jsonrpc
+import httpx
 
 from wy_qcos.common.config import Config
+from wy_qcos.metrics import init_metrics_collector
 from wy_qcos.metrics.metrics_server import MetricsServer
 from wy_qcos.metrics.metrics_scheduler import MetricsScheduler
 from wy_qcos.metrics.metrics_task import set_app, init_metrics
+from wy_qcos.metrics.victorialogs_audit import VictoriaLogsAuditScheduler
 from wy_qcos.metrics.device_availability_collector import (
     DeviceAvailabilityCollector,
 )
@@ -117,6 +120,12 @@ async def app_lifespan(app: jsonrpc.API):
     # Pass app instance to device_availability_task as well
     set_availability_app(app)
 
+    # Initialize the MetricsCollector singleton explicitly. Importing
+    # wy_qcos.metrics no longer creates it at import time, so the
+    # collector must be initialized here before any middleware /
+    # background task records metrics.
+    init_metrics_collector()
+
     # Initialize metrics module (verify app and db engine available)
     init_metrics()
 
@@ -125,6 +134,10 @@ async def app_lifespan(app: jsonrpc.API):
     # Register metrics schedule
     metrics_schedule = MetricsScheduler()
     manager.add_service(metrics_schedule)
+
+    # Register the independent VictoriaLogs log audit schedule
+    victorialogs_audit = VictoriaLogsAuditScheduler()
+    manager.add_service(victorialogs_audit)
 
     # Register metrics server
     metrics_server = MetricsServer()
@@ -155,8 +168,45 @@ async def app_lifespan(app: jsonrpc.API):
     # Start all background services
     await manager.start_all()
 
+    # Initialize MCP server lifespan (MCP 2.x requires task group
+    # init). Skip when the MCP endpoint is disabled via config.
+    mcp_lifespan_ctx = None
+
+    if Config.is_ai_mcp_server_enabled():
+        try:
+            from wy_qcos.api.mcp.mcp_server import init_mcp_lifespan
+
+            mcp_lifespan_ctx = await init_mcp_lifespan()
+        except Exception as e:
+            logger.warning(f"Failed to initialize MCP server: {e}")
+    else:
+        logger.info(
+            "MCP server lifespan skipped "
+            "([AI].ENABLED or [AI.MCP_SERVER].ENABLED is false)"
+        )
+
+    # Shared httpx.AsyncClient used by reverse-proxy sub-apps mounted
+    # under /v1/proxy/<service>. Storing on app.state avoids creating
+    # a new connection pool per request. Closed in the finally block.
+    app.state.http_client = httpx.AsyncClient(
+        timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
+        follow_redirects=False,
+    )
+
     try:
         yield
     finally:
+        # Cleanup MCP server lifespan
+        from wy_qcos.api.mcp.mcp_server import cleanup_mcp_lifespan
+
+        await cleanup_mcp_lifespan(mcp_lifespan_ctx)
+        # Close shared HTTP client used by reverse-proxy sub-apps
+        http_client = getattr(app.state, "http_client", None)
+        if http_client is not None:
+            try:
+                await http_client.aclose()
+            except Exception as e:
+                logger.warning(f"Error closing shared http_client: {e}")
+            app.state.http_client = None
         # Stop all background services
         await manager.stop_all()

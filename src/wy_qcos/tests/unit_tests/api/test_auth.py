@@ -37,10 +37,23 @@ from wy_qcos.user.user_manager import UserManager
 # Import Constant for JWT audience
 JWT_AUDIENCE = Constant.JWT_AUTH_AUDIENCE
 
+# Test-only JWT secret key. The config default is an empty string, which
+# PyJWT rejects for HMAC algorithms when no config file is loaded.
+TEST_JWT_SECRET_KEY = _s("test-jwt-secret-key-for-unit-tests")
+
 # Suppress warning logs during tests (expected warnings for invalid tokens)
 logging.getLogger(
     "wy_qcos.api.posiq.routes_jsonrpc.dependencies.authentication"
 ).setLevel(logging.ERROR)
+
+
+@pytest.fixture(autouse=True)
+def jwt_secret_key():
+    """Provide a non-empty JWT secret key for all tests in this module."""
+    with patch.object(
+        Config.USERS, "JWT_AUTH_SECRET_KEY", TEST_JWT_SECRET_KEY
+    ):
+        yield
 
 
 class TestDecodeJwtToken:
@@ -633,6 +646,10 @@ class TestAuth:
     ):
         """Test authentication with expired JWT token."""
         mock_config.DEFAULT.AUTH_MODE = Constant.AUTH_MODE_JWT
+        mock_config.USERS.JWT_AUTH_SECRET_KEY = (
+            Config.USERS.JWT_AUTH_SECRET_KEY
+        )
+        mock_config.USERS.JWT_AUTH_ALGORITHM = Config.USERS.JWT_AUTH_ALGORITHM
 
         # Create an expired JWT token
         payload = {
@@ -672,6 +689,10 @@ class TestAuth:
     ):
         """Test JWT authentication when user is disabled."""
         mock_config.DEFAULT.AUTH_MODE = Constant.AUTH_MODE_JWT
+        mock_config.USERS.JWT_AUTH_SECRET_KEY = (
+            Config.USERS.JWT_AUTH_SECRET_KEY
+        )
+        mock_config.USERS.JWT_AUTH_ALGORITHM = Config.USERS.JWT_AUTH_ALGORITHM
 
         # Create a valid JWT token
         payload = {
@@ -728,6 +749,10 @@ class TestAuth:
         from uuid import UUID
 
         mock_config.DEFAULT.AUTH_MODE = Constant.AUTH_MODE_JWT
+        mock_config.USERS.JWT_AUTH_SECRET_KEY = (
+            Config.USERS.JWT_AUTH_SECRET_KEY
+        )
+        mock_config.USERS.JWT_AUTH_ALGORITHM = Config.USERS.JWT_AUTH_ALGORITHM
 
         # Create a valid JWT token
         payload = {

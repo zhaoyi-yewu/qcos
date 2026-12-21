@@ -79,6 +79,11 @@ job Worker 不只监听单个队列，而是同时监听 ``MAX_JOB_PRIORITY``（
 队列名格式为 ``{device_pool_name}_{priority}``。提交时 :meth:`exec_task` 根据作业优先级
 选择对应 work queue，Prefect 按队列顺序消费，从而实现优先级调度。
 
+初始化队列时，Prefect 自动创建的 ``default`` 队列会被重命名并复用为 priority
+最小的队列：保留默认队列 ID，应用目标队列的名称和配置，并删除原目标队列。
+因此队列列表中不再保留 ``default``，未显式指定队列的部署仍可沿原默认队列 ID
+进入最小 priority 队列。
+
 Worker 生命周期
 ^^^^^^^^^^^^^^^^^
 

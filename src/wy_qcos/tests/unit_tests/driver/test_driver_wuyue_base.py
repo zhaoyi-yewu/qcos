@@ -14,6 +14,9 @@
 # MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
+# pylint: disable=bad-continuation
+
+"""Unit tests for the DriverWuyueBase class."""
 
 import json
 import pytest
@@ -22,6 +25,7 @@ from unittest.mock import patch, MagicMock
 
 from wy_qcos.common.constant import Constant, HttpCode
 from wy_qcos.common.library import Library, _s
+from wy_qcos.device.device import Device
 from wy_qcos.driver.driver_wuyue_base import DriverWuyueBase
 
 
@@ -143,16 +147,12 @@ class TestDriverWuyueBase:
     def test_validate_driver_configs_invalid_port(self):
         """Test validate_driver_configs with invalid port."""
         test_configs = {
-            "ip_address": "100.100.100.2",
+            "ip_address": "localhost",
             "port": "invalid port",
             "client_id": "test_client_id",
             "eng_code": "test_eng_code",
             "password_secret": "test_password_secret",
-            "password_pub_key": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC/ktW/a"
-            "O0W1NM4QXb1TYo6SHQjTMt4cfhvh9a35VZ4QdKxP+HjZE"
-            "0ub94gzTIYagWSowLJcgXKuhUEueRIEoR1HiuK11DyPJN"
-            "Mn6J8Z3pk/7e8CPZwoCPZW+R1H384+AfUUZYZnqk7lvMP"
-            "RhAaDUGcTA+rAp9c4IVrJK2azYbI2wIDAQAB",
+            "password_pub_key": driver_wuyue_base.password_pub_key,
             "password_pri_key": "",
         }
 
@@ -165,16 +165,12 @@ class TestDriverWuyueBase:
     def test_validate_driver_configs_success(self):
         """Test validate_driver_configs with valid configs."""
         test_configs = {
-            "ip_address": "100.100.100.2",
+            "ip_address": "localhost",
             "port": 12345,
             "client_id": "test_client_id",
             "eng_code": "test_eng_code",
             "password_secret": "test_password_secret",
-            "password_pub_key": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC/ktW/a"
-            "O0W1NM4QXb1TYo6SHQjTMt4cfhvh9a35VZ4QdKxP+HjZE"
-            "0ub94gzTIYagWSowLJcgXKuhUEueRIEoR1HiuK11DyPJN"
-            "Mn6J8Z3pk/7e8CPZwoCPZW+R1H384+AfUUZYZnqk7lvMP"
-            "RhAaDUGcTA+rAp9c4IVrJK2azYbI2wIDAQAB",
+            "password_pub_key": driver_wuyue_base.password_pub_key,
             "password_pri_key": "",
             "max_job_wait_time": 10000,
             "job_query_interval": 10,
@@ -185,7 +181,7 @@ class TestDriverWuyueBase:
         )
         assert success is True
         assert err_msg is None
-        assert driver_wuyue_base.ip_addr == "100.100.100.2"
+        assert driver_wuyue_base.ip_addr == "localhost"
         assert driver_wuyue_base.port == 12345
         assert driver_wuyue_base.client_id == "test_client_id"
         assert driver_wuyue_base.eng_code == "test_eng_code"
@@ -346,13 +342,18 @@ class TestDriverWuyueBase:
 
     @patch.object(DriverWuyueBase, "decrypt_by_private_key")
     @patch.object(Library, "call_http_api")
-    def test_check_task_status_failure(
+    def test_check_task_status_query_error(
         self, mock_call_http_api, mock_decrypt_by_private_key
     ):
-        """Test check_task_status with failed status check."""
+        """Test check_task_status when the query API returns an error code.
+
+        A query error (e.g. TIMEOUT_ERROR) means the task status is
+        unknown: success stays False so the driver keeps polling, and
+        the reported status is only for logging.
+        """
         mock_response = {
             "code": 0,
-            "msg": "Error",
+            "msg": "TIMEOUT_ERROR",
             "data": [{"taskStatus": driver_wuyue_base.task_status_queuing}],
         }
         mock_call_http_api.return_value = (
@@ -366,7 +367,7 @@ class TestDriverWuyueBase:
             "test_task_id", [driver_wuyue_base.task_status_completed]
         )
         assert success is False
-        assert err_msg is not None
+        assert "TIMEOUT_ERROR" in err_msg
         assert task_status == driver_wuyue_base.task_status_failed
 
     @patch.object(DriverWuyueBase, "decrypt_by_private_key")
@@ -412,7 +413,7 @@ class TestDriverWuyueBase:
         assert results["lineResult"]["10"] == 9
         assert results["grid"] == "grid_info"
         assert results["optimization"] == "optimization"
-        assert machine_profiling["machine_duration"] == 5045004.00
+        assert machine_profiling["machine_duration"] == 5.045004
         assert machine_profiling["machine_started_at"] == 1783045402.076
         assert machine_profiling["machine_ended_at"] == 1783045407.121
 
@@ -630,29 +631,44 @@ class TestDriverWuyueBase:
 
     @patch.object(DriverWuyueBase, "get_device_info")
     def test_fetch_running_info_success(self, mock_get_device_info):
+        """Test fetching running information successfully."""
         driver = DriverWuyueBase()
         mock_get_device_info.return_value = (
             True,
             None,
             {
                 "horizontalRelaxationTime": 132,
+                "verticalRelaxationTime": 132,
                 "doubleFidelity": 0.9,
                 "singleFidelity": 0.95,
                 "tweezersNum": 200,
+                "SPAMError": 0.05,
+                "time": "2025-12-23 17-49-54",
             },
         )
         result = driver.fetch_running_info()
         assert "details" in result
-        assert result["details"]["horizontalRelaxationTime"] == 132
-        assert result["details"]["doubleFidelity"] == 0.9
-        assert result["details"]["singleFidelity"] == 0.95
-        assert result["details"]["tweezersNum"] == 200
+        assert result["details"]["calibration"]["timing"]["t1_avg"] == 132
+        assert (
+            result["details"]["calibration"]["double_qubit_fidelity"][
+                "fidelity_avg"
+            ]
+            == 0.9
+        )
+        assert (
+            result["details"]["calibration"]["single_qubit_fidelity"][
+                "fidelity_avg"
+            ]
+            == 0.95
+        )
 
     @patch.object(DriverWuyueBase, "get_device_info")
     def test_fetch_running_info_exception(self, mock_get_device_info):
+        """Test fetching running information when device query fails."""
         driver = DriverWuyueBase()
         mock_get_device_info.return_value = (False, "test error", None)
         result = driver.fetch_running_info()
+        assert result["status"] == Device.DEVICE_STATUS_OFFLINE
         assert result["details"] == {}
 
     @patch.object(DriverWuyueBase, "update_device_info")

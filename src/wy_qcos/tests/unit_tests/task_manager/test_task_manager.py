@@ -100,6 +100,49 @@ class TestTaskFlowManager(unittest.TestCase):
         results = asyncio.run(self.task_manager.create_queues(["queue"]))
         assert results is None
 
+    def test_create_queues_replaces_default_with_min_priority(self):
+        """Reuse default with the minimum-priority queue configuration."""
+        mock_client = AsyncMock()
+        default_queue = Mock()
+        default_queue.id = "default-id"
+        default_queue.name = "default"
+        default_queue.priority = 1
+        default_queue.concurrency_limit = None
+        default_queue.is_paused = False
+
+        min_queue = Mock()
+        min_queue.id = "min-id"
+        min_queue.name = "queue_1"
+        min_queue.priority = 1
+        min_queue.concurrency_limit = 5
+        min_queue.is_paused = True
+
+        other_queue = Mock()
+        other_queue.id = "other-id"
+        other_queue.name = "queue_2"
+        other_queue.priority = 2
+        other_queue.concurrency_limit = 10
+        other_queue.is_paused = False
+
+        mock_client.read_work_queues.side_effect = [
+            [],
+            [default_queue, other_queue, min_queue],
+        ]
+        self.task_manager._client = mock_client
+
+        asyncio.run(self.task_manager.create_queues(["queue"]))
+
+        mock_client.delete_work_queue_by_id.assert_awaited_once_with(
+            min_queue.id
+        )
+        mock_client.update_work_queue.assert_awaited_once_with(
+            default_queue.id,
+            name=min_queue.name,
+            priority=min_queue.priority,
+            concurrency_limit=min_queue.concurrency_limit,
+            is_paused=min_queue.is_paused,
+        )
+
     @patch("wy_qcos.task_manager.task_manager.job_flow")
     def test_create_deployments(self, mock_job_flow):
         mock_client = AsyncMock()
@@ -577,29 +620,6 @@ class TestTaskFlowManager(unittest.TestCase):
         assert result == {"ok": True}
         assert err is None
 
-    def test_get_flow_list_by_client_filters_invalid_and_monitor(self):
-        monitor_flow = Mock()
-        monitor_flow.name = Constant.DEVICE_MONITOR_PREFIX + "abc"
-        invalid_flow = Mock()
-        invalid_flow.name = "not-uuid"
-        completed_flow = Mock()
-        completed_flow.name = ConstantForTest.job_id
-        completed_flow.state = Mock()
-        completed_flow.state.name = Constant.PREFECT_STATE_COMPLETED
-        completed_flow.state.result.return_value = {"done": True}
-        completed_flow.parameters = {"x": 1}
-
-        with patch.object(
-            self.task_manager,
-            "get_flow_runs_with_filters",
-            return_value=[monitor_flow, invalid_flow, completed_flow],
-        ):
-            result = self.task_manager.get_flow_list_by_client(tags=None)
-
-        assert len(result) == 1
-        assert result[0]["id"] == ConstantForTest.job_id
-        assert result[0]["results"] == {"done": True}
-
     def test_get_flow_run_object_not_found(self):
         mock_client = Mock()
         mock_client.read_flow_run.side_effect = Exception("boom")
@@ -647,6 +667,8 @@ class TestTaskFlowManager(unittest.TestCase):
 
         assert result == ["flow"]
         mock_client.read_flow_runs.assert_called_once()
+        call_kwargs = mock_client.read_flow_runs.call_args.kwargs
+        assert call_kwargs["work_pool_filter"].name.any_ == ["pool1"]
 
     def test_read_all_flow_runs_single_page(self):
         """Fewer than page_size returns after a single request."""
@@ -688,7 +710,10 @@ class TestTaskFlowManager(unittest.TestCase):
             sync_client, flow_run_filter=flow_run_filter, page_size=200
         )
         sync_client.read_flow_runs.assert_called_once_with(
-            flow_run_filter=flow_run_filter, limit=200, offset=0
+            flow_run_filter=flow_run_filter,
+            work_pool_filter=None,
+            limit=200,
+            offset=0,
         )
 
     # --- Aggregation-related test cases ---
@@ -1261,14 +1286,14 @@ class TestTaskFlowManager(unittest.TestCase):
         assert self.task_manager.loop == mock_loop
 
         # Verify create_pools called with device pool names
-        mock_create_pools.assert_any_call(pool_names=["device|test_device"])
+        mock_create_pools.assert_any_call(pool_names=["dev|test_device"])
         # Verify create_pools called with monitor device names
-        mock_create_pools.assert_any_call(pool_names=["monitor|test_device"])
+        mock_create_pools.assert_any_call(pool_names=["mon|test_device"])
         # Verify create_pools called with manager device names
         mock_create_pools.assert_any_call(pool_names=["mgr|test_device"])
         # Verify create_queues called
         mock_create_queues.assert_called_once_with(
-            queue_names=["device|test_device"]
+            pool_names=["dev|test_device"]
         )
         # Verify delete_task_flow_by_name called
         mock_delete_flow.assert_called_once_with("device-monitor-flow")
@@ -1479,12 +1504,13 @@ class TestTaskFlowManager(unittest.TestCase):
                                         ) as mock_run_monitor:
                                             self.task_manager.start()
 
-        # Verify create_pools for device pool names only (no monitor/mgr pools)
-        mock_create_pools.assert_called_once_with(
-            pool_names=["device|test_device"]
-        )
+        # Verify create_pools for device pool names only (no monitor/mgr
+        # pools) plus the virtual device (wirecut) pool
+        mock_create_pools.assert_any_call(pool_names=["dev|test_device"])
+        mock_create_pools.assert_any_call(pool_names=["vdev|wirecut"])
+        self.assertEqual(mock_create_pools.call_count, 2)
         mock_create_queues.assert_called_once_with(
-            queue_names=["device|test_device"]
+            pool_names=["dev|test_device"]
         )
         mock_gen_deploy.assert_called_once()
         mock_create_deploy.assert_called_once()
@@ -1620,20 +1646,20 @@ class TestTaskFlowManager(unittest.TestCase):
         # Verify create_pools calls
         mock_create_pools.assert_any_call(
             pool_names=[
-                "device|device_a",
-                "device|device_b",
-                "device|device_c",
+                "dev|device_a",
+                "dev|device_b",
+                "dev|device_c",
             ]
         )
         mock_create_pools.assert_any_call(
-            pool_names=["monitor|device_a", "monitor|device_b"]
+            pool_names=["mon|device_a", "mon|device_b"]
         )
         mock_create_pools.assert_any_call(pool_names=["mgr|device_a"])
 
         mock_create_queues.assert_called_once_with(
-            queue_names=[
-                "device|device_a",
-                "device|device_b",
-                "device|device_c",
+            pool_names=[
+                "dev|device_a",
+                "dev|device_b",
+                "dev|device_c",
             ]
         )

@@ -30,6 +30,8 @@ class DriverQiskitQasmSim(DriverGateBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "Qiskit"
+        self.deprecated = False
         self.version = "0.0.1"
         self.alias_name = "Qiskit Qasm 模拟器驱动"
         self.description = "Qiskit Qasm 模拟器驱动"

@@ -22,6 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
+from wy_qcos.common.constant import Constant
 from wy_qcos.db.models import Job
 from wy_qcos.db.repositories import BaseRepository
 from wy_qcos.api import schemas
@@ -51,6 +52,31 @@ class JobRepository(BaseRepository):
         """
         try:
             job_create_dict = job_create.model_dump()
+            # Ensure JSON columns have valid defaults when None
+            if job_create_dict.get("params") is None:
+                job_create_dict["params"] = {}
+            if job_create_dict.get("options") is None:
+                job_create_dict["options"] = {}
+            if job_create_dict.get("tags") is None:
+                job_create_dict["tags"] = []
+            if job_create_dict.get("profiling") is None:
+                job_create_dict["profiling"] = []
+            if job_create_dict.get("callbacks") is None:
+                job_create_dict["callbacks"] = []
+            if job_create_dict.get("driver_options") is None:
+                job_create_dict["driver_options"] = {}
+            if job_create_dict.get("transpiler_options") is None:
+                job_create_dict["transpiler_options"] = {}
+            if job_create_dict.get("qec_options") is None:
+                job_create_dict["qec_options"] = {}
+            if job_create_dict.get("qem_options") is None:
+                job_create_dict["qem_options"] = {}
+            if job_create_dict.get("extra_specs") is None:
+                job_create_dict["extra_specs"] = {}
+            if job_create_dict.get("source_code") is None:
+                job_create_dict["source_code"] = []
+            if job_create_dict.get("results") is None:
+                job_create_dict["results"] = []
             if job_create_dict.get("job_id"):
                 job_create_dict["id"] = job_create_dict.get("job_id")
             del job_create_dict["job_id"]
@@ -121,6 +147,42 @@ class JobRepository(BaseRepository):
         """
         return self.get_all(Job, filters=filters)
 
+    def get_jobs_paginated(
+        self,
+        filters: dict | None = None,
+        page: int = 1,
+        page_size: int = Constant.PAGE_SIZE,
+        sort: list[str] | None = None,
+        search: str | None = None,
+        search_fields: list[str] | None = None,
+    ):
+        """Get jobs with pagination, filtering, searching and sorting.
+
+        Args:
+            filters: Dictionary with filter conditions (AND logic)
+            page: 1-based page number
+            page_size: items per page, -1 for unlimited
+            sort: list of sort fields, '-' prefix means descending.
+                Defaults to ["-created_at"] if not provided.
+            search: global keyword for OR fuzzy matching (ILIKE %kw%)
+            search_fields: list of column names to apply search on.
+                Required when search is provided.
+
+        Returns:
+            Tuple[bool, Exception|None, dict|None]:
+                (success, error, {"items": list[Job], "total": int})
+        """
+        sort_fields = sort if sort else ["-created_at"]
+        return self.get_all_with_pagination(
+            Job,
+            filters=filters,
+            page=page,
+            page_size=page_size,
+            sort=sort_fields,
+            search=search,
+            search_fields=search_fields,
+        )
+
     def get_jobs_count(self, filters: dict | None = None) -> int:
         """Get count of jobs with optional filtering.
 
@@ -176,6 +238,58 @@ class JobRepository(BaseRepository):
                 f"Error counting jobs by status for backend {backend}: {e}"
             )
             return {}
+
+    def count_consecutive_failed(self, backend: str) -> int:
+        """Count failed jobs after the latest completed job for a backend.
+
+        The value is derived from existing job timestamps and requires no
+        additional database field. Jobs without a successful predecessor
+        are all counted. Other statuses do not interrupt the sequence.
+
+        Args:
+            backend: device name (matches job.backend column)
+
+        Returns:
+            Number of consecutive failed jobs, or 0 on error.
+        """
+        try:
+            terminal_time = func.coalesce(
+                Job.ended_at,
+                Job.updated_at,
+                Job.created_at,
+            )
+            latest_completed_query = (
+                select(func.max(terminal_time))
+                .select_from(Job)
+                .where(
+                    Job.backend == backend,
+                    Job.job_status == Constant.JOB_STATUS_COMPLETED,
+                )
+            )
+            latest_completed = self._db_session.execute(
+                latest_completed_query
+            ).scalar()
+
+            failed_query = (
+                select(func.count())
+                .select_from(Job)
+                .where(
+                    Job.backend == backend,
+                    Job.job_status == Constant.JOB_STATUS_FAILED,
+                )
+            )
+            if latest_completed is not None:
+                failed_query = failed_query.where(
+                    terminal_time > latest_completed
+                )
+            count = self._db_session.execute(failed_query).scalar()
+            return count if count is not None else 0
+        except Exception as e:
+            logger.error(
+                f"Error counting consecutive failed jobs for "
+                f"backend {backend}: {e}"
+            )
+            return 0
 
     def count_recent(
         self,

@@ -17,9 +17,14 @@
    transpiler
    instruction-set
    aggregation-cutting
+   auto-wirecut-multi-devices
    qec
    qem
    user
    metrics
+   alerts
    background-tasks
+   mcp
+   reverse-proxy
+   ai-agent
    venv

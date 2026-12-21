@@ -30,6 +30,7 @@ from wy_qcos.metrics.metrics_server import (
     MetricsServer,
     PrometheusHandler,
 )
+from wy_qcos.tests.common import make_test_ip
 
 
 class TestPrometheusHandler:
@@ -57,8 +58,10 @@ class TestPrometheusHandler:
         """Test do_GET with /metrics path returns metrics data."""
         mock_metrics_data = b"# HELP some metric\nsome_metric 42\n"
         with patch(
-            "wy_qcos.metrics.metrics_server.metrics_collector.get_metrics",
-            return_value=mock_metrics_data,
+            "wy_qcos.metrics.metrics_server.get_metrics_collector",
+            return_value=MagicMock(
+                get_metrics=MagicMock(return_value=mock_metrics_data)
+            ),
         ):
             handler.do_GET()
 
@@ -86,8 +89,10 @@ class TestPrometheusHandler:
             "Connection reset"
         )
         with patch(
-            "wy_qcos.metrics.metrics_server.metrics_collector.get_metrics",
-            return_value=b"data",
+            "wy_qcos.metrics.metrics_server.get_metrics_collector",
+            return_value=MagicMock(
+                get_metrics=MagicMock(return_value=b"data")
+            ),
         ):
             handler.do_GET()
         mock_logger.debug.assert_called_once()
@@ -101,8 +106,10 @@ class TestPrometheusHandler:
             "Connection aborted"
         )
         with patch(
-            "wy_qcos.metrics.metrics_server.metrics_collector.get_metrics",
-            return_value=b"data",
+            "wy_qcos.metrics.metrics_server.get_metrics_collector",
+            return_value=MagicMock(
+                get_metrics=MagicMock(return_value=b"data")
+            ),
         ):
             handler.do_GET()
         mock_logger.debug.assert_called_once()
@@ -111,8 +118,10 @@ class TestPrometheusHandler:
         """Test do_GET handles BrokenPipeError gracefully."""
         handler.wfile.write.side_effect = BrokenPipeError("Broken pipe")
         with patch(
-            "wy_qcos.metrics.metrics_server.metrics_collector.get_metrics",
-            return_value=b"data",
+            "wy_qcos.metrics.metrics_server.get_metrics_collector",
+            return_value=MagicMock(
+                get_metrics=MagicMock(return_value=b"data")
+            ),
         ):
             handler.do_GET()
         mock_logger.debug.assert_called_once()
@@ -122,8 +131,10 @@ class TestPrometheusHandler:
         handler.wfile.write.side_effect = RuntimeError("Unexpected error")
         with (
             patch(
-                "wy_qcos.metrics.metrics_server.metrics_collector.get_metrics",
-                return_value=b"data",
+                "wy_qcos.metrics.metrics_server.get_metrics_collector",
+                return_value=MagicMock(
+                    get_metrics=MagicMock(return_value=b"data")
+                ),
             ),
             pytest.raises(RuntimeError),
         ):
@@ -155,12 +166,12 @@ class TestMetricsServer:
 
     def test_init_explicit_ipv4(self):
         """Test initialization with explicit IPv4 address."""
-        server = MetricsServer(ip="192.168.1.1", port=8000)
-        assert server.ip == "192.168.1.1"
+        server = MetricsServer(ip=make_test_ip(1), port=8000)
+        assert server.ip == make_test_ip(1)
         assert server.port == 8000
         assert server.allow_dual_stack is False
         assert isinstance(server.ip_obj, ipaddress.IPv4Address)
-        assert server.ip_obj == ipaddress.ip_address("192.168.1.1")
+        assert server.ip_obj == ipaddress.ip_address(make_test_ip(1))
 
     def test_init_explicit_ipv6(self):
         """Test initialization with explicit IPv6 address."""

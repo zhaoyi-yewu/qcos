@@ -16,12 +16,14 @@
 # ----------------------------------------------------------------------
 
 import logging
+from wy_qcos.common.constant import Constant
 import uuid as uuid_lib
 from typing import Any
 
-from sqlalchemy import select, delete, func
+from sqlalchemy import String, asc, desc, or_, select, delete, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.type_api import TypeDecorator
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +43,37 @@ class ControllerDatabaseError(Exception):
 class BaseRepository:
     def __init__(self, db_session: Session) -> None:
         self._db_session = db_session
+
+    @staticmethod
+    def _build_filter_condition(column, value):
+        """Build a SQLAlchemy filter condition for a column.
+
+        Plain String columns are matched case-insensitively so that
+        filter values such as ``job_status=running`` match the stored
+        ``RUNNING`` value. Columns backed by ``TypeDecorator`` (e.g.
+        GUID) and non-String columns keep the original exact-match
+        semantics. List values use IN semantics in both cases.
+
+        Args:
+            column: SQLAlchemy column (e.g. ``Job.job_status``)
+            value: filter value, may be a scalar or a list
+
+        Returns:
+            SQLAlchemy binary expression suitable for ``query.where``.
+        """
+        is_plain_string = isinstance(column.type, String) and not (
+            isinstance(column.type, TypeDecorator)
+        )
+        if isinstance(value, list):
+            if is_plain_string:
+                lowered = [
+                    v.lower() if isinstance(v, str) else v for v in value
+                ]
+                return func.lower(column).in_(lowered)
+            return column.in_(value)
+        if is_plain_string and isinstance(value, str):
+            return func.lower(column) == value.lower()
+        return column == value
 
     def create(self, model_class: type, **kwargs: Any):
         """Create a record in table."""
@@ -185,15 +218,10 @@ class BaseRepository:
 
                     # Check if the attribute exists on the model
                     if hasattr(model_class, key):
-                        # Handle list values with IN operator
-                        if isinstance(value, list):
-                            query = query.where(
-                                getattr(model_class, key).in_(value)
-                            )
-                        else:
-                            query = query.where(
-                                getattr(model_class, key) == value
-                            )
+                        column = getattr(model_class, key)
+                        query = query.where(
+                            self._build_filter_condition(column, value)
+                        )
                     else:
                         logger.warning(
                             f"Filter key '{key}' does not exist on model "
@@ -294,15 +322,10 @@ class BaseRepository:
                     if value is None:
                         continue
                     if hasattr(model_class, key):
-                        # Handle list values with IN operator
-                        if isinstance(value, list):
-                            query = query.where(
-                                getattr(model_class, key).in_(value)
-                            )
-                        else:
-                            query = query.where(
-                                getattr(model_class, key) == value
-                            )
+                        column = getattr(model_class, key)
+                        query = query.where(
+                            self._build_filter_condition(column, value)
+                        )
                     else:
                         logger.warning(
                             f"Filter key '{key}' does not exist on model "
@@ -314,10 +337,157 @@ class BaseRepository:
             return count if count is not None else 0
         except Exception as e:
             logger.error(
-                f"Error counting records in {model_class} "
+                f"Error counting records in {model_class.__name__} "
                 f"with filters {filters}: {e}"
             )
             return 0
+
+    def get_all_with_pagination(
+        self,
+        model_class: type,
+        filters: dict | None = None,
+        page: int = 1,
+        page_size: int = Constant.PAGE_SIZE,
+        sort: list[str] | None = None,
+        search: str | None = None,
+        search_fields: list[str] | None = None,
+    ):
+        """Get paginated records with optional filtering and sorting.
+
+        Args:
+            model_class: The model class to query
+            filters: Dictionary with filter conditions (AND logic).
+                Each key is a column attribute name, value is the
+                filter value. List values use IN operator.
+            page: 1-based page number
+            page_size: number of items per page, -1 for unlimited
+            sort: list of sort fields, '-' prefix means descending.
+                Example: ["-created_at", "job_name"]
+            search: global keyword for OR fuzzy matching (ILIKE %kw%)
+            search_fields: list of column names to apply search on.
+                Required when search is provided.
+
+        Returns:
+            Tuple[bool, Exception|None, dict|None]:
+                (success, error, {"items": list, "total": int})
+        """
+        try:
+            query = select(model_class)
+
+            # Apply dynamic filters
+            if filters:
+                for key, value in filters.items():
+                    if value is None:
+                        continue
+                    if hasattr(model_class, key):
+                        column = getattr(model_class, key)
+                        query = query.where(
+                            self._build_filter_condition(column, value)
+                        )
+                    else:
+                        logger.warning(
+                            f"Filter key '{key}' does not exist on "
+                            f"model {model_class.__name__}"
+                        )
+
+            # Apply global search (OR ILIKE across fields)
+            # Convert shell-style wildcards to SQL LIKE wildcards:
+            #   * -> %, ? -> _
+            if search and search_fields:
+                sql_search = search.replace("*", "%").replace("?", "_")
+                # If no wildcard, wrap with '%' for contains semantics
+                if "%" not in sql_search and "_" not in sql_search:
+                    sql_search = f"%{sql_search}%"
+                search_conds = []
+                for field_name in search_fields:
+                    if hasattr(model_class, field_name):
+                        col = getattr(model_class, field_name)
+                        search_conds.append(col.ilike(sql_search))
+                    else:
+                        logger.warning(
+                            f"Search field '{field_name}' does not exist "
+                            f"on model {model_class.__name__}"
+                        )
+                if search_conds:
+                    query = query.where(or_(*search_conds))
+
+            # Build count query with same filters and search
+            count_query = select(func.count()).select_from(model_class)
+            if filters:
+                for key, value in filters.items():
+                    if value is None:
+                        continue
+                    if hasattr(model_class, key):
+                        column = getattr(model_class, key)
+                        count_query = count_query.where(
+                            self._build_filter_condition(column, value)
+                        )
+            if search and search_fields:
+                sql_search = search.replace("*", "%").replace("?", "_")
+                if "%" not in sql_search and "_" not in sql_search:
+                    sql_search = f"%{sql_search}%"
+                search_conds = []
+                for field_name in search_fields:
+                    if hasattr(model_class, field_name):
+                        col = getattr(model_class, field_name)
+                        search_conds.append(col.ilike(sql_search))
+                if search_conds:
+                    count_query = count_query.where(or_(*search_conds))
+
+            # Execute count query
+            count_result = self._db_session.execute(count_query)
+            total = count_result.scalar()
+            if total is None:
+                total = 0
+
+            # Apply sort
+            if sort:
+                order_cols = []
+                for field_spec in sort:
+                    descending = field_spec.startswith("-")
+                    field_name = field_spec[1:] if descending else field_spec
+                    if hasattr(model_class, field_name):
+                        col = getattr(model_class, field_name)
+                        order_cols.append(
+                            desc(col) if descending else asc(col)
+                        )
+                    else:
+                        logger.warning(
+                            f"Sort field '{field_name}' does not exist "
+                            f"on model {model_class.__name__}"
+                        )
+                if order_cols:
+                    query = query.order_by(*order_cols)
+
+            # Apply pagination (skip if page_size == -1)
+            if page_size != -1:
+                query = query.offset((page - 1) * page_size).limit(page_size)
+
+            # Execute items query
+            result = self._db_session.execute(query)
+            db_records = result.scalars().all()
+
+            # Refresh all objects in the result list
+            for obj in db_records:
+                try:
+                    self._db_session.refresh(obj)
+                except Exception as e:
+                    logger.debug(f"Refresh error for record: {e}")
+
+            return (
+                True,
+                None,
+                {
+                    "items": db_records,
+                    "total": total,
+                },
+            )
+        except Exception as e:
+            logger.error(
+                f"Error fetching paginated records from "
+                f"{model_class.__name__} with filters {filters}: {e}"
+            )
+            return False, e, None
 
     def update(self, model_class: type, uuid: str, **kwargs: Any):
         """Update a record with UUID string using args."""

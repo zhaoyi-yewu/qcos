@@ -20,22 +20,61 @@ abs_cwd=$(realpath ${cwd})
 build_scripts_dir=${abs_cwd}
 
 source ${build_scripts_dir}/setup-env.sh
+source ${build_scripts_dir}/check-env.sh
 export QCOS_LOCAL_SRC_DIR="${top_dir}"
 
+# check password-related env vars required by the qcos containers
+check_qcos_env
+
 # copy config files
-mkdir -p /etc/qcos/
+mkdir -p /etc/qcos
 mkdir -p /etc/qcos/prefect
 mkdir -p /var/qcos/db
 mkdir -p /var/qcos/db/postgresql
 mkdir -p /var/qcos/backup/database
 mkdir -p /etc/qcos/postgres
-mkdir -p /var/prefect/
+mkdir -p /var/prefect
+mkdir -p /var/log/qcos/pgsql
+mkdir -p /var/log/qcos/prefect
+mkdir -p /var/log/qcos/redis
 
-# copy postgresql config files
+# Redis runs as uid/gid 999 inside the container and needs write access
+# to its bind-mounted log directory.
+chown 999:999 /var/log/qcos/redis
+chmod 0755 /var/log/qcos/redis
+
+# PostgreSQL runs as uid 999 inside the container and needs write access
+# to its bind-mounted log directory.
+chmod 0777 /var/log/qcos/pgsql
+
+# Rotation + gzip compression with an unlimited archive count is done
+# host-side by logrotate. PostgreSQL and Redis keep their active log
+# files open, so both policies use copytruncate.
+mkdir -p /etc/logrotate.d
+cp -f ${QCOS_LOCAL_SRC_DIR}/etc/logrotate.d/qcos-pgsql /etc/logrotate.d/qcos-pgsql
+cp -f ${QCOS_LOCAL_SRC_DIR}/etc/logrotate.d/qcos-redis /etc/logrotate.d/qcos-redis
+
+# copy prefect config files
 rm -rf /etc/qcos/prefect/profiles.toml
-if [ ! -f /etc/qcos/postgres/postgresql.conf ]; then
-  cp -r ${QCOS_LOCAL_SRC_DIR}/etc/postgres/postgresql.conf /etc/qcos/postgres/
+if [ ! -f /etc/prefect/logging.yml ]; then
+  cp ${QCOS_LOCAL_SRC_DIR}/etc/prefect/logging.yml /etc/qcos/prefect/
 fi
+
+# copy postgresql config files (only when absent: an existing /etc/qcos
+# copy is treated as operator-owned and never clobbered; refresh it
+# manually after template updates)
+if [ ! -f /etc/qcos/postgres/postgresql.conf ]; then
+  cp -f ${QCOS_LOCAL_SRC_DIR}/etc/postgres/postgresql.conf /etc/qcos/postgres/
+fi
+if [ ! -f /etc/qcos/postgres/pg_hba.conf ]; then
+  cp -f ${QCOS_LOCAL_SRC_DIR}/etc/postgres/pg_hba.conf /etc/qcos/postgres/
+fi
+# copy the first-boot initdb scripts (pgvector extension) that
+# docker-compose-postgres.yaml mounts into /docker-entrypoint-initdb.d.
+# Always refresh so updated SQL reaches existing deployments; the
+# postgres entrypoint only runs them when PGDATA is empty.
+mkdir -p /etc/qcos/postgres/initdb
+cp -f ${QCOS_LOCAL_SRC_DIR}/etc/postgres/initdb/*.sql /etc/qcos/postgres/initdb/
 
 cd ${build_scripts_dir}
 
@@ -97,6 +136,16 @@ if [ "${DB_BACKEND,,}" = "postgres" ]; then
   # setup qcos
   echo "Setting up qcos user and database..."
   setup_db_user "qcos" "${QCOS_DATABASE_PASSWORD}" "qcos"
+
+  # Initialize pgvector extension for AI Agent RAG (requires superuser).
+  # CREATE EXTENSION is per-database: register it in the "qcos" database
+  # (where ai_document_chunks.embedding lives), not just the default
+  # "postgres" maintenance database the bare `psql -U postgres` connects
+  # to. The i8j9k0l1m2n3 alembic migration also issues this statement,
+  # so this is a pre-migration convenience, not the only safety net.
+  echo "Initializing pgvector extension..."
+  docker exec postgres psql -U postgres -d qcos -c "CREATE EXTENSION IF NOT EXISTS vector;" 2>/dev/null || \
+    echo "  Note: pgvector extension may already exist or image does not include it"
 
   echo "PostgreSQL setup completed successfully"
 fi

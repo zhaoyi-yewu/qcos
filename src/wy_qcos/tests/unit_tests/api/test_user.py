@@ -15,6 +15,8 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+"""Unit tests for user and role API routes."""
+
 import pytest
 from unittest.mock import Mock, patch
 from datetime import datetime, timedelta
@@ -44,6 +46,7 @@ from wy_qcos.api.posiq.routes_jsonrpc.user import (
 from wy_qcos.api.schemas import user as user_schemas
 from wy_qcos.common.constant import Constant
 from wy_qcos.common.library import _s
+from wy_qcos.tests.common import make_test_ip
 from wy_qcos.user.user_manager import UserManager
 
 
@@ -936,20 +939,22 @@ class TestGetLoginLogs:
         logs = [
             user_schemas.LoginLog(
                 user_name="testuser",
-                ip_address="192.168.1.1",
+                ip_address=make_test_ip(1),
                 login_time=datetime.now() - timedelta(hours=1),
                 login_status=True,
                 user_agent="Mozilla/5.0",
             ),
             user_schemas.LoginLog(
                 user_name="testuser",
-                ip_address="192.168.1.2",
+                ip_address=make_test_ip(2),
                 login_time=datetime.now() - timedelta(hours=2),
                 login_status=False,
                 failure_reason="Invalid password",
             ),
         ]
-        mock.get_login_logs = Mock(return_value=logs)
+        mock.get_login_logs = Mock(
+            return_value=(True, None, {"items": logs, "total": len(logs)})
+        )
         user_obj = user_schemas.User(
             user_name="testuser",
             hashed_password=_s("hashed"),
@@ -972,7 +977,7 @@ class TestGetLoginLogs:
             "user_id": str(uuid.uuid4()),
             "project_id": Constant.DEFAULT_PROJECT_ID,
             "user_name": "testuser",
-            "ip_address": "192.168.1.1",
+            "ip_address": make_test_ip(1),
             "login_time": now.isoformat(),
             "user_agent": "Mozilla/5.0",
             "login_status": True,
@@ -982,13 +987,15 @@ class TestGetLoginLogs:
             "user_id": str(uuid.uuid4()),
             "project_id": Constant.DEFAULT_PROJECT_ID,
             "user_name": "testuser",
-            "ip_address": "192.168.1.2",
+            "ip_address": make_test_ip(2),
             "login_time": (now - timedelta(hours=1)).isoformat(),
             "user_agent": None,
             "login_status": False,
             "failure_reason": "Invalid password",
         }
-        mock_user_manager.get_login_logs = Mock(return_value=[log1, log2])
+        mock_user_manager.get_login_logs = Mock(
+            return_value=(True, None, {"items": [log1, log2], "total": 2})
+        )
 
         mock_request = Mock()
         mock_request.app = Mock()
@@ -997,7 +1004,8 @@ class TestGetLoginLogs:
 
         body = user_schemas.GetLoginLogsRequest()
 
-        result = get_login_logs(mock_request, body, None)
+        auth_data = {"is_super_admin": True}
+        result = get_login_logs(mock_request, body, None, auth_data=auth_data)
 
         assert isinstance(result, list)
         assert len(result) == 2
@@ -1009,22 +1017,25 @@ class TestGetLoginLogs:
             "user_id": str(uuid.uuid4()),
             "project_id": Constant.DEFAULT_PROJECT_ID,
             "user_name": "testuser",
-            "ip_address": "192.168.1.1",
+            "ip_address": make_test_ip(1),
             "login_time": now.isoformat(),
             "user_agent": "Mozilla/5.0",
             "login_status": True,
             "failure_reason": None,
         }
-        mock_user_manager.get_login_logs = Mock(return_value=[log])
+        mock_user_manager.get_login_logs = Mock(
+            return_value=(True, None, {"items": [log], "total": 1})
+        )
 
         mock_request = Mock()
         mock_request.app = Mock()
         mock_request.app.state = Mock()
         mock_request.app.state._user_manager = mock_user_manager
 
-        body = user_schemas.GetLoginLogsRequest(limit=1, offset=0)
+        body = user_schemas.GetLoginLogsRequest()
 
-        result = get_login_logs(mock_request, body, None)
+        auth_data = {"is_super_admin": True}
+        result = get_login_logs(mock_request, body, None, auth_data=auth_data)
 
         assert isinstance(result, list)
         assert len(result) == 1
@@ -1036,7 +1047,7 @@ class TestGetLoginLogs:
             "user_id": str(uuid.uuid4()),
             "project_id": Constant.DEFAULT_PROJECT_ID,
             "user_name": "testuser",
-            "ip_address": "192.168.1.1",
+            "ip_address": make_test_ip(1),
             "login_time": now.isoformat(),
             "user_agent": "Mozilla/5.0",
             "login_status": True,
@@ -1046,13 +1057,15 @@ class TestGetLoginLogs:
             "user_id": str(uuid.uuid4()),
             "project_id": Constant.DEFAULT_PROJECT_ID,
             "user_name": "testuser",
-            "ip_address": "192.168.1.2",
+            "ip_address": make_test_ip(2),
             "login_time": (now - timedelta(hours=1)).isoformat(),
             "user_agent": None,
             "login_status": False,
             "failure_reason": "Invalid password",
         }
-        mock_user_manager.get_login_logs = Mock(return_value=[log1, log2])
+        mock_user_manager.get_login_logs = Mock(
+            return_value=(True, None, {"items": [log1, log2], "total": 2})
+        )
 
         mock_request = Mock()
         mock_request.app = Mock()
@@ -1061,11 +1074,12 @@ class TestGetLoginLogs:
 
         body = user_schemas.GetLoginLogsRequest()
 
-        result = get_login_logs(mock_request, body, None)
+        auth_data = {"is_super_admin": True}
+        result = get_login_logs(mock_request, body, None, auth_data=auth_data)
 
         assert len(result) == 2
         # login_time now is ISO string after conversion
-        assert result[0].login_time >= result[1].login_time
+        assert result[0]["login_time"] >= result[1]["login_time"]
 
 
 class TestClearLoginLogs:

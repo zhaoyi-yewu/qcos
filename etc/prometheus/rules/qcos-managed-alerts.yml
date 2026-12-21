@@ -1,0 +1,19 @@
+# ----------------------------------------------------------------------
+# Copyright© 2024-2026 China Mobile (SuZhou) Software Technology Co.,Ltd.
+#
+# qcos is licensed under Mulan PSL v2.
+# You can use this software according to the terms and conditions
+# of the Mulan PSL v2.
+# You may obtain a copy of Mulan PSL v2 at:
+#         http://license.coscl.org.cn/MulanPSL2
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+# EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+# MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+# See the Mulan PSL v2 for more details.
+# ----------------------------------------------------------------------
+# Placeholder for QCOS-managed alert rules. QCOS rewrites this file with
+# all ENABLED alert rules from its database on startup and after every
+# rule change, then triggers Prometheus POST /-/reload.
+# The built-in default rules live in qcos-default-alerts.yml and are imported
+# into the QCOS database when the database has no alert rules at all.
+groups: []

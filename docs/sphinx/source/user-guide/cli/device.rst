@@ -64,7 +64,9 @@
 
 返回结果中包含 ``job_count`` 字段，按作业状态（UNKNOWN、QUEUED、
 RUNNING、FAILED、COMPLETED、CANCELLING、CANCELLED、DELETING、
-DELETED）统计该设备上各状态的作业数量，数据来源于 qcos 数据库。
+DELETED）统计该设备上各状态的作业数量。额外的 ``consecutive_failed``
+字段表示最近一次成功后的连续失败次数，作业成功后变为 0；该值根据现有
+作业记录计算，不新增 SQL 数据库字段，也不计入 ``total``。
 
 返回结果中还包含 ``metrics`` 字典，其中包含设备上线率（availability rate）
 相关指标：
@@ -272,3 +274,28 @@ set-device
 
    # 组合设置
    qcos-cli set-device hanyuan1 --state online --enable true --max-qubits auto
+
+分页、排序与过滤
+~~~~~~~~~~~~~~~~
+
+所有 list 命令均支持以下服务端参数：
+
+.. code-block:: shell
+
+    # 分页查询（第1页，每页20条）
+    qcos-cli list-devices --page 1 --page-size 20
+
+    # 获取全部记录（不分页）
+    qcos-cli list-devices --page-size -1
+
+    # 按字段排序（'-'前缀表示降序）
+    qcos-cli list-devices --sort=-name
+
+    # 多字段排序
+    qcos-cli list-devices --sort=-name,max_qubits
+
+    # 服务端过滤（key=value，可重复）
+    qcos-cli list-devices --filter name=dummy
+
+    # 多条件过滤
+    qcos-cli list-devices --filter name=dummy --filter status=online

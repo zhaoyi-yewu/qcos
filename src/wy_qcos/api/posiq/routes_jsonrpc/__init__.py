@@ -17,6 +17,7 @@
 
 from . import auth
 from . import system
+from . import workflows
 from . import version
 from . import user
 from . import driver
@@ -27,3 +28,5 @@ from . import flavor
 from . import device_group
 from . import project
 from . import metrics
+from . import alerts
+from . import proxy

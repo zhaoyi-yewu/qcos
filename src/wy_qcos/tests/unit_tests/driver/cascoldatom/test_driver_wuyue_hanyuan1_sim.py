@@ -14,6 +14,9 @@
 # MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
+# pylint: disable=bad-continuation
+
+"""Unit tests for the Wuyue Hanyuan1 simulator driver."""
 
 import json
 import pytest
@@ -58,7 +61,10 @@ driver_wy_hanyuan1_sim.password_pub_key = _s(
 
 @pytest.mark.driver
 class TestDriverWuyuehanyuanSim:
+    """Test the Wuyue Hanyuan1 simulator driver."""
+
     def test_init(self):
+        """Test Wuyue Hanyuan1 simulator default attributes."""
         assert driver_wy_hanyuan1_sim.submit_path == "task/WuYue/submit"
         assert driver_wy_hanyuan1_sim.query_task_path == "task/WuYue/query"
         assert driver_wy_hanyuan1_sim.version == "0.0.1"
@@ -183,6 +189,6 @@ class TestDriverWuyuehanyuanSim:
         assert results["00"] == 10
         assert results["01"] == 11
         assert results["10"] == 9
-        assert machine_time_info["machine_duration"] == 5045004.00
+        assert machine_time_info["machine_duration"] == 5.045004
         assert machine_time_info["machine_started_at"] == 1783045402.076
         assert machine_time_info["machine_ended_at"] == 1783045407.121

@@ -1,0 +1,176 @@
+<!-- 由 demo2md.py 从 tutorial_noisy_circuits/demo.py 转换 -->
+
+Noisy circuits
+
+In this demonstration, you'll learn how to simulate noisy circuits using built-in functionality in
+PennyLane. We'll cover the basics of noisy channels and density matrices, then use example code to
+simulate noisy circuits. PennyLane, the library for differentiable quantum computations, has
+unique features that enable us to compute gradients of noisy channels. We'll also explore how
+to employ channel gradients to optimize noise parameters in a circuit.
+
+We're putting the N in NISQ.
+
+![](../_static/demonstration_assets/noisy_circuits/N-Nisq.png)
+
+```
+..
+```
+
+## Noisy operations
+
+Noise is any unwanted transformation that corrupts the intended
+output of a quantum computation. It can be separated into two categories.
+
+- **Coherent noise** is described by unitary operations that maintain the purity of the
+  output quantum state. A common source are systematic errors originating from
+  imperfectly-calibrated devices that do not exactly apply the desired gates, e.g., applying
+  a rotation by an angle $\\phi+\\epsilon$ instead of $\\phi.$
+
+- **Incoherent noise** is more problematic: it originates from a quantum computer
+  becoming entangled with the environment, resulting in mixed states — probability
+  distributions over different pure states. Incoherent noise thus leads to outputs that are
+  always random, regardless of what basis we measure in.
+
+Mixed states are described by `density matrices <https://en.wikipedia.org/wiki/Density_matrices>`\_\_.
+They provide a more general method of describing quantum states that elegantly
+encodes a distribution over pure states in a single mathematical object.
+Mixed states are the most general description of a quantum state, of which pure
+states are a special case.
+
+The purpose of PennyLane's `default.mixed` device is to provide native
+support for mixed states and for simulating noisy computations. Let's use `default.mixed` to
+simulate a simple circuit for preparing the
+Bell state $|\\psi\\rangle=\\frac{1}{\\sqrt{2}}(|00\\rangle+|11\\rangle).$ We ask the QNode to
+return the expectation value of $Z_0\\otimes Z_1:$
+
+With a small modification of the circuit we can also ask for the density matrix. In this case, the density matrix is
+equal to $|\\psi\\rangle\\langle\\psi|,$
+where $|\\psi\\rangle=\\frac{1}{\\sqrt{2}}(|00\\rangle + |11\\rangle).$
+
+Incoherent noise is modelled by
+quantum channels. Mathematically, a quantum channel is a linear, completely positive,
+and trace-preserving (`CPTP <https://www.quantiki.org/wiki/channel-cp-map>`__) map. A convenient strategy for representing
+quantum channels is to employ `Kraus operators <https://en.wikipedia.org/wiki/Quantum_operation#Kraus_operators>`__
+${K_i}$ satisfying the condition
+$\\sum_i K\_{i}^{\\dagger} K_i = I.$ For an initial state $\\rho,$ the output
+state after the action of a channel $\\Phi$ is:
+
+```
+\Phi(\rho) = \sum_i K_i \rho K_{i}^{\dagger}.
+```
+
+Just like pure states are special cases of mixed states, unitary
+transformations are special cases of quantum channels. Unitary transformations are represented
+by a single Kraus operator,
+the unitary $U,$ and they transform a state as
+$U\\rho U^\\dagger.$
+
+More generally, the action of a quantum channel can be interpreted as applying a
+transformation corresponding to the Kraus operator $K_i$ with some associated
+probability. More precisely, the channel applies the
+transformation
+$\\frac{1}{p_i}K_i\\rho K_i^\\dagger$ with probability $p_i = \\text{Tr}\[K_i \\rho K\_{i}^{
+\\dagger}\]$. Quantum
+channels therefore represent a probability distribution over different possible
+transformations on a quantum state. For
+example, consider the bit flip channel. It describes a transformation that flips the state of
+a qubit (applies an X gate) with probability $p$ and leaves it unchanged with probability
+$1-p.$ Its Kraus operators are
+
+```
+K_0 &= \sqrt{1-p}\begin{pmatrix}1 & 0\\ 0 & 1\end{pmatrix}, \\
+K_1 &= \sqrt{p}\begin{pmatrix}0 & 1\\ 1 & 0\end{pmatrix}.
+```
+
+This channel can be implemented in PennyLane using the :class:`qp.BitFlip <pennylane.BitFlip>`
+operation.
+
+Let's see what happens when we simulate this type of noise acting on
+both qubits in the circuit. We'll evaluate the QNode for different bit flip probabilities.
+
+The circuit behaves quite differently in the presence of noise! This will be familiar to anyone
+that has run an algorithm on quantum hardware. It also highlights why error
+mitigation and error correction are so important. We can use PennyLane to look under the hood and
+see the output state of the circuit for the largest noise parameter
+
+Besides the bit flip channel, PennyLane supports several other noisy channels that are commonly
+used to describe experimental imperfections: :class:`~.pennylane.PhaseFlip`,
+:class:`~.pennylane.AmplitudeDamping`, :class:`~.pennylane.GeneralizedAmplitudeDamping`,
+:class:`~.pennylane.PhaseDamping`, and the :class:`~.pennylane.DepolarizingChannel`. You can also
+build your own custom channel using the operation :class:`~.pennylane.QubitChannel` by
+specifying its Kraus operators, or even submit a `pull request <https://pennylane.readthedocs.io/en/stable/development/guide.html>`\_\_ introducing a new channel.
+
+Let's take a look at another example. The depolarizing channel is a
+generalization of
+the bit flip and phase flip channels, where each of the three possible Pauli errors can be
+applied to a single qubit. Its Kraus operators are given by
+
+```
+K_0 &= \sqrt{1-p}\begin{pmatrix}1 & 0\\ 0 & 1\end{pmatrix}, \\
+K_1 &= \sqrt{p/3}\begin{pmatrix}0 & 1\\ 1 & 0\end{pmatrix}, \\
+K_2 &= \sqrt{p/3}\begin{pmatrix}0 & -i\\ i & 0\end{pmatrix}, \\
+K_3 &= \sqrt{p/3}\begin{pmatrix}1 & 0\\ 0 & -1\end{pmatrix}.
+```
+
+A circuit modelling the effect of depolarizing noise in preparing a Bell state is implemented
+below.
+
+As before, the output deviates from the desired value as the amount of
+noise increases.
+Modelling the noise that occurs in real experiments requires careful consideration.
+PennyLane
+offers the flexibility to experiment with different combinations of noisy channels to either mimic
+the performance of quantum algorithms when deployed on real devices, or to explore the effect
+of more general quantum transformations.
+
+## Channel gradients
+
+The ability to compute gradients of any operation is an essential ingredient of
+[quantum differentiable programming](/glossary/quantum_differentiable_programming).
+In PennyLane, it is possible to
+compute gradients of noisy channels and optimize them inside variational circuits.
+PennyLane supports analytical
+gradients for channels whose Kraus operators are proportional to unitary
+matrices [^johannes]. In other cases, gradients are evaluated using finite differences.
+
+To illustrate this property, we'll consider an elementary example. We aim to learn the noise
+parameters of a circuit in order to reproduce an observed expectation value. So suppose that we
+run the circuit to prepare a Bell state
+on a hardware device and observe that the expectation value of $Z_0\\otimes Z_1$ is
+not equal to 1 (as would occur with an ideal device), but instead has the value 0.7781. In the
+experiment, it is known that the
+major source of noise is amplitude damping, for example as a result of photon loss.
+Amplitude damping projects a state to $|0\\rangle$ with probability $p$ and
+otherwise leaves it unchanged. It is
+described by the Kraus operators
+
+```
+K_0 = \begin{pmatrix}1 & 0\\ 0 & \sqrt{1-p}\end{pmatrix}, \quad
+K_1 = \begin{pmatrix}0 & \sqrt{p}\\ 0 & 0\end{pmatrix}.
+```
+
+What damping parameter ($p$) explains the experimental outcome? We can answer this question
+by optimizing the channel parameters to reproduce the experimental
+observation! 💪 Since the parameter $p$ is a probability, we use a sigmoid function to
+ensure that the trainable parameters give rise to a valid channel parameter, i.e., a number
+between 0 and 1.
+
+We optimize the circuit with respect to a simple cost function that attains its minimum when
+the output of the QNode is equal to the experimental value:
+
+All that remains is to optimize the parameter. We use a straightforward gradient descent
+method.
+
+Voilà! We've trained the noisy channel to reproduce the experimental observation. 😎
+
+Developing quantum algorithms that leverage the power of NISQ devices requires serious
+consideration of the effects of noise. With PennyLane, you have access to tools that can
+help you design, simulate, and optimize noisy quantum circuits. We look forward to seeing what
+the quantum community can achieve with them! 🚀 🎉 😸
+
+## References
+
+```
+Johannes Jakob Meyer, Johannes Borregaard, and Jens Eisert, "A variational toolbox for quantum
+multi-parameter estimation." `arXiv:2006.06303 (2020) <https://arxiv.org/abs/2006.06303>`__.
+```

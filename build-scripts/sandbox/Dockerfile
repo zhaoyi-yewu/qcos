@@ -29,11 +29,14 @@ ENV CONTAINER_NAME=${CONTAINER_NAME}
 ENV PS1="(\${CONTAINER_NAME})[$(pwd)]$ "
 ENV QCOS_SANDBOX=true
 
-WORKDIR ${WORK_DIR}
 COPY ./ ${BUILD_CONTEXT}
 
 # Install extra rpm packages for sandbox: LaTeX/fonts/Java/Graphics etc.
 RUN set -e && \
+# config system
+    /bin/cp ${BUILD_CONTEXT}/build-scripts/sandbox/entrypoint.sh / && \
+    chmod +x /entrypoint.sh && \
+    echo "LANG=C.UTF-8" > /etc/locale.conf && \
 # config yum and pip repos
     if [ -f "${BUILD_CONTEXT}/openEuler.repo" ]; then mkdir -p /tmp/yum.repos.d/; mv /etc/yum.repos.d/*.repo /tmp/yum.repos.d/; cp ${BUILD_CONTEXT}/*.repo /etc/yum.repos.d/; fi && \
     if [ -f "${BUILD_CONTEXT}/pip.conf" ]; then mkdir -p /root/.pip; cp ${BUILD_CONTEXT}/pip.conf /root/.pip/pip.conf; fi && \
@@ -48,7 +51,7 @@ RUN set -e && \
     registry_url="" && \
     npm_cmd_args="" && \
     if [ -n "${NPM_MIRROR}" ]; then registry_url="--registry=${NPM_MIRROR}"; fi && \
-    PUPPETEER_SKIP_DOWNLOAD=true npm install ${npm_cmd_args} ${registry_url} -g @mermaid-js/mermaid-cli plantuml \
+    PUPPETEER_SKIP_DOWNLOAD=true npm install ${npm_cmd_args} ${registry_url} -g @mermaid-js/mermaid-cli plantuml eslint eslint-plugin-headers \
     && \
 # Active venv: sandbox
     echo "source /var/lib/qcos/venv/sandbox/bin/activate" >> /root/.bashrc && \
@@ -59,3 +62,9 @@ RUN set -e && \
     if [ -f "${BUILD_CONTEXT}/pip.conf" ]; then rm -rf /root/.pip; fi && \
     yum clean all && \
     rm -rf ${BUILD_CONTEXT}
+
+RUN useradd -u 1000 -g root -m qcos && \
+    echo "qcos ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/qcos
+USER ${DOCKER_USER_QCOS}
+WORKDIR ${WORK_DIR}
+ENTRYPOINT ["/entrypoint.sh"]

@@ -65,13 +65,24 @@ else()
 endif()
 
 if(USE_PYQCOS)
-    find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development.Module
-                 OPTIONAL_COMPONENTS Development.SABIModule)
-    execute_process(
-        COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
-        OUTPUT_VARIABLE nanobind_DIR
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-    )
+    # Development.Module (CMake 3.18+) 在 macOS python.org framework 下
+    # 更可靠；旧版 CMake (3.16, 容器) 只支持完整的 Development 组件。
+    if(CMAKE_VERSION VERSION_LESS 3.18)
+        find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development)
+    else()
+        find_package(Python 3.11 REQUIRED COMPONENTS Interpreter Development.Module)
+    endif()
+    # Only auto-probe nanobind when caller did not pass -Dnanobind_DIR.
+    # This allows build scripts to point nanobind_DIR at a venv-installed
+    # nanobind (Python_EXECUTABLE may then be the system interpreter that
+    # lacks the nanobind module).
+    if(NOT nanobind_DIR)
+        execute_process(
+            COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+            OUTPUT_VARIABLE nanobind_DIR
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
+    endif()
 endif()
 
 set(CMAKE_CXX_STANDARD 17)

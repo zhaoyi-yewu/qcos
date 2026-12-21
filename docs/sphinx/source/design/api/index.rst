@@ -22,5 +22,10 @@
    flavor
    job
    system
+   workflows
    metrics
+   alerts
+   mcp
+   ai
+   proxy
    error

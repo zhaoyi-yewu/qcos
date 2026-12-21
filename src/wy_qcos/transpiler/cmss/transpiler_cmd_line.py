@@ -28,7 +28,13 @@ import itertools
 
 
 from wy_qcos.common.config import Config
-from wy_qcos.log.logger import init_logger, PerfFilter, PERF_LEVEL, log_perf
+from wy_qcos.log.logger import (
+    ColouredStreamHandler,
+    PerfFilter,
+    PERF_LEVEL,
+    init_logger,
+    log_perf,
+)
 from wy_qcos.common.constant import Constant
 from wy_qcos.transpiler.common.utils import (
     Timer,
@@ -57,7 +63,7 @@ class TranspileParams:
         # base transpile configs
         self.output_log = ""
         self.csv_file = ""
-        self.file = "samples/qasm/2.0/simple-qasm.qasm"
+        self.file = Path("samples/qasm/2.0/simple-qasm.qasm")
         # circuit info
         self.num_qubits = 0
         self.depth = 0
@@ -74,6 +80,7 @@ class TranspileParams:
 
 class CMSSTranspilerPerf:
     def __init__(self):
+        self.basedir = ""
         # list of TranspileParams
         self.params_list = []
         # dict[TranspileParams, TranspileRuntime]
@@ -85,7 +92,9 @@ class CMSSTranspilerPerf:
         self.dir_list = []
         self.total_files = []
         self.tmax = 0
+        self.run_count = 1
         self.perf_enabled = False
+        self.enable_detail = False
         # whether to enable the C++ all-in-one transpile (single-circuit
         # sabre routing path); defaults to True
         self.enable_transpile_single = True
@@ -205,34 +214,67 @@ class CMSSTranspilerPerf:
             with open(file_path, encoding="utf-8") as f:
                 return f.read()
         except Exception as e:
-            logger.error(f"read file error: {e}")
+            logger.warning(f"read file error: {e}")
             return None
 
-    @staticmethod
-    def _infer_tech_type_from_config(config_file):
+    # driver 字段值到芯片类型的精确映射。
+    # 超导: DriverSpinQRpc-156 / DriverBaihua / DriverIBMMarrakesh
+    # 中性原子: DriverHanyuan1-36 / DriverHanyuan1-100
+    DRIVER_TECH_TYPE_MAP = {
+        "DriverSpinQRpc": Constant.TECH_TYPE_SUPERCONDUCTING,
+        "DriverSpinQRpc-156": Constant.TECH_TYPE_SUPERCONDUCTING,
+        "DriverBaihua": Constant.TECH_TYPE_SUPERCONDUCTING,
+        "DriverIBMMarrakesh": Constant.TECH_TYPE_SUPERCONDUCTING,
+        "DriverHanyuan1": Constant.TECH_TYPE_NEUTRAL_ATOM,
+        "DriverHanyuan1-36": Constant.TECH_TYPE_NEUTRAL_ATOM,
+        "DriverHanyuan1-100": Constant.TECH_TYPE_NEUTRAL_ATOM,
+        "DriverHanyuan1-100-new": Constant.TECH_TYPE_NEUTRAL_ATOM,
+    }
+
+    def _infer_tech_type_from_config(self, config_file):
         """Infer tech_type from the driver field in the config file.
 
-        The driver value is matched case-insensitively: a driver containing
-        "spinq" maps to superconducting, "hanyuan" maps to neutral_atom.
-        Returns None when the driver field is absent or matches neither
-        keyword, in which case no matching check is enforced.
+        The driver value is matched exactly against DRIVER_TECH_TYPE_MAP.
+        Returns None when the driver field is absent, matches no known
+        driver, or the config file cannot be read. Callers that need to
+        distinguish "unreadable" from "no recognized driver" should
+        check file existence separately.
         """
         try:
-            config_path = Path(config_file).resolve()
-            with open(config_path, encoding="utf-8") as f:
+            if self.basedir:
+                config_file = os.path.join(self.basedir, config_file)
+            else:
+                config_file = Path(config_file).resolve()
+            with open(config_file, encoding="utf-8") as f:
                 content = f.read()
         except OSError as e:
-            logger.error(f"read config file error: {e}")
+            logger.warning(f"read config file error: {e}")
             return None
-        match = re.search(r'driver\s*=\s*"([^"]*)"', content, re.IGNORECASE)
+        match = re.search(r'driver\s*=\s*"([^"]*)"', content)
         if not match:
             return None
-        driver = match.group(1).lower()
-        if "spinq" in driver:
-            return Constant.TECH_TYPE_SUPERCONDUCTING
-        if "hanyuan" in driver:
-            return Constant.TECH_TYPE_NEUTRAL_ATOM
-        return None
+        return CMSSTranspilerPerf.DRIVER_TECH_TYPE_MAP.get(match.group(1))
+
+    @staticmethod
+    def _normalize_na_mapping_type(value):
+        """Normalize na_mapping_type case-insensitively.
+
+        Accepts any case spelling (e.g. "zap", "Zap", "ZAP") and returns the
+        canonical form expected by downstream code ("default" / "ZAP" / "ZAC").
+        """
+        canonical = {
+            "default": "default",
+            "zap": "ZAP",
+            "zac": "ZAC",
+            "multi": "multi",
+        }
+        key = (value or "default").strip().lower()
+        if key not in canonical:
+            raise ValueError(
+                f"na_mapping_type[{value}] is not supported; "
+                f"valid values: {list(canonical.keys())}"
+            )
+        return canonical[key]
 
     def init_transpile_params(self, extra_configs):
         """Init transpile parameters."""
@@ -242,6 +284,11 @@ class CMSSTranspilerPerf:
         self.output_log = extra_configs["transpile"].get("output_log", "")
         self.csv_file = extra_configs["transpile"].get("csv_file", "")
         self.tmax = extra_configs["transpile"].get("tmax", 0)
+        run_count = extra_configs["transpile"].get("run_count", 1)
+        if run_count < 1:
+            self.run_count = 1
+        else:
+            self.run_count = run_count
 
         # init input files
         self.file_list = extra_configs["transpile"].get("files", [])
@@ -250,6 +297,9 @@ class CMSSTranspilerPerf:
             raise ValueError("input files or dirs is not configured!")
         self.perf_enabled = extra_configs["transpile"].get(
             "perf_enabled", False
+        )
+        self.enable_detail = extra_configs["transpile"].get(
+            "enable_detail", False
         )
         self.enable_transpile_single = extra_configs["transpile"].get(
             "enable_transpile_single", True
@@ -273,7 +323,6 @@ class CMSSTranspilerPerf:
         base_gates = extra_configs["transpile"]["transpiler"].get(
             "base_gates", []
         )
-        # parse base gates
         if base_gates:
             for gates in base_gates:
                 tech_gates = gates.strip().split(",")
@@ -285,38 +334,97 @@ class CMSSTranspilerPerf:
                     else:
                         raise ValueError(f"gate[{gate}] is not supported!")
                 self.base_gates.append(tuple(gate_list))
+        else:
+            self.base_gates = [()]
 
         self.enable_mapping = extra_configs["transpile"]["mapping"].get(
             "enable_mapping", True
         )
-        self.tech_type = extra_configs["transpile"]["mapping"].get(
+        configured_tech_type = extra_configs["transpile"]["mapping"].get(
             "tech_type", []
         )
+        if isinstance(configured_tech_type, str):
+            configured_tech_type = [configured_tech_type]
         self.mapping_config_file = extra_configs["transpile"]["mapping"].get(
             "config_file", []
         )
-        self.na_mapping_type = extra_configs["transpile"]["mapping"].get(
-            "na_mapping_type", "default"
-        )
-        if len(self.tech_type) != len(self.mapping_config_file):
-            raise ValueError(
-                "tech_type and mapping config fileshould be in pair!"
+        if isinstance(self.mapping_config_file, str):
+            self.mapping_config_file = [self.mapping_config_file]
+        self.na_mapping_type = self._normalize_na_mapping_type(
+            extra_configs["transpile"]["mapping"].get(
+                "na_mapping_type", "default"
             )
-        if self.tech_type == []:
-            raise ValueError("tech_type is not configured!")
-        if self.mapping_config_file == []:
-            raise ValueError("mapping config file is not configured!")
+        )
+
+        default_config_files = {
+            Constant.TECH_TYPE_SUPERCONDUCTING: (
+                "./etc/topology/spinq_rpc_156.toml"
+            ),
+            Constant.TECH_TYPE_NEUTRAL_ATOM: (
+                "./etc/topology/hanyuan1_100.toml"
+            ),
+        }
+
+        if not configured_tech_type and not self.mapping_config_file:
+            raise ValueError("tech_type or config_file must be configured!")
+
+        if configured_tech_type and not self.mapping_config_file:
+            self.mapping_config_file = [
+                default_config_files.get(tt, "") for tt in configured_tech_type
+            ]
+            for tt, cf in zip(configured_tech_type, self.mapping_config_file):
+                if not cf:
+                    raise ValueError(
+                        f"no default config_file for tech_type[{tt}]"
+                    )
+
+        if configured_tech_type and len(configured_tech_type) != len(
+            self.mapping_config_file
+        ):
+            raise ValueError(
+                f"tech_type count[{len(configured_tech_type)}] "
+                f"does not match config_file count"
+                f"[{len(self.mapping_config_file)}]"
+            )
+
+        self.tech_type = []
+        for idx, config_file in enumerate(self.mapping_config_file):
+            inferred = self._infer_tech_type_from_config(config_file)
+            if configured_tech_type:
+                # tech_type was provided explicitly; trust it. The
+                # inferred value (when available) is only used as a
+                # consistency cross-check and must not be required to
+                # succeed (the config file may be unreadable in some
+                # environments such as unit-test sandboxes).
+                expected_tt = configured_tech_type[idx]
+                if inferred is not None and inferred != expected_tt:
+                    raise ValueError(
+                        f"tech_type[{expected_tt}] does not match config"
+                        f" file[{config_file}], whose driver implies"
+                        f" tech_type[{inferred}]"
+                    )
+                self.tech_type.append(expected_tt)
+            else:
+                # tech_type not provided: infer it from the config
+                # file. When the file is unreadable (e.g. absent in
+                # test sandboxes), fall back to None so downstream
+                # validation can surface more specific errors. When
+                # the file is readable but the driver is unknown or
+                # absent, raise so callers get a clear diagnostic.
+                if inferred is None:
+                    if not Path(config_file).exists():
+                        self.tech_type.append(None)
+                    else:
+                        raise ValueError(
+                            f"cannot infer tech_type from config file"
+                            f"[{config_file}], whose driver is not in the"
+                            f" supported driver-to-tech-type map: "
+                            f"{list(self.DRIVER_TECH_TYPE_MAP.keys())}"
+                        )
+                else:
+                    self.tech_type.append(inferred)
 
         self.mapping_info = list(zip(self.tech_type, self.mapping_config_file))
-
-        # verify each tech_type matches the driver declared in its config file
-        for tech_type, config_file in self.mapping_info:
-            inferred = self._infer_tech_type_from_config(config_file)
-            if inferred is not None and inferred != tech_type:
-                raise ValueError(
-                    f"tech_type[{tech_type}] does not match config file"
-                    f"[{config_file}], whose driver indicates[{inferred}]"
-                )
 
         # mapping config
         sc_mapping_options = extra_configs["transpile"]["mapping"].get(
@@ -331,8 +439,7 @@ class CMSSTranspilerPerf:
         if len_option > len(self.mapping_info):
             raise ValueError(
                 "mapping options should not be more than"
-                " the number of pairs of tech_type and mapping"
-                " config file!"
+                " the number of mapping config files!"
             )
         for _ in range(len(self.mapping_info) - len_option):
             self.sc_mapping_options.append({})
@@ -656,6 +763,43 @@ class CMSSTranspilerPerf:
         # calculate the average runtime
         self.get_transpile_result(csv_file_path)
 
+    def _log_runtime_perf(self, runtime):
+        """Log performance result from a TranspileRuntime object.
+
+        Used when run_count > 1 to print only the best (shortest total
+        time) run's result instead of every run.
+
+        Args:
+            runtime (TranspileRuntime): the runtime statistics to log.
+        """
+        log_perf(logger, "Start performace testing of cmss compiling.")
+        if self.enable_detail:
+            labels = [
+                ("parse time", "parse_time"),
+                ("first optimize time", "opt_time1"),
+                ("decompose 1q2q time", "decompose_1q2q_time"),
+                ("decompose rule time", "decompose_rule_time"),
+                ("mapping time", "mapping_time"),
+                ("decompose apply time", "decompose_apply_time"),
+                ("second optimize time", "opt_time2"),
+                ("cmss transpile time", "transpile_time"),
+            ]
+            for label, attr in labels:
+                log_perf(
+                    logger,
+                    f"{label}: {getattr(runtime, attr):.4f}s\n",
+                )
+        else:
+            log_perf(
+                logger,
+                f"parse time: {runtime.parse_time:.4f}s\n",
+            )
+        log_perf(
+            logger,
+            "total running time of cmss-transpiler:"
+            f" {runtime.total_time:.4f}s\n\n",
+        )
+
     def get_transpile_result(self, csv_file_path=None):
         failed_params = []
         combos_per_file = len(self.params_list) // len(self.total_files)
@@ -664,44 +808,124 @@ class CMSSTranspilerPerf:
             combo_idx = idx % combos_per_file
             if combo_idx in skip_combos:
                 continue
+            tech_type = params.mapping_info[0]
+            if params.tech_gates:
+                base_gates_display = self._format_basis_gate_set(
+                    params.tech_gates
+                )
+            elif tech_type == Constant.TECH_TYPE_SUPERCONDUCTING:
+                base_gates_display = self._format_basis_gate_set([
+                    Constant.SINGLE_QUBIT_GATE_RX,
+                    Constant.SINGLE_QUBIT_GATE_RY,
+                    Constant.TWO_QUBIT_GATE_CX,
+                ])
+            elif tech_type == Constant.TECH_TYPE_NEUTRAL_ATOM:
+                base_gates_display = self._format_basis_gate_set([
+                    Constant.SINGLE_QUBIT_GATE_RX,
+                    Constant.SINGLE_QUBIT_GATE_RY,
+                    Constant.TWO_QUBIT_GATE_CZ,
+                ])
+            else:
+                base_gates_display = self._format_basis_gate_set([
+                    Constant.SINGLE_QUBIT_GATE_RX,
+                    Constant.SINGLE_QUBIT_GATE_RY,
+                    Constant.TWO_QUBIT_GATE_CX,
+                ])
+            if tech_type == Constant.TECH_TYPE_SUPERCONDUCTING:
+                mapping_opt = f"超导映射参数: {params.sc_mapping_options}"
+            elif tech_type == Constant.TECH_TYPE_NEUTRAL_ATOM:
+                mapping_opt = f"中性原子映射参数: {self.na_mapping_type}"
+            else:
+                mapping_opt = ""
+
+            if params.file in self.parse_results:
+                input_num_qubits = self.parse_results[params.file][0]
+                input_qc = QuantumCircuit(num_qubits=input_num_qubits)
+                input_qc.append_operations(self.parse_results[params.file][1])
+                input_depth = input_qc.depth()
+            else:
+                qasm_data = self.read_qasm_from_file(str(params.file))
+                if qasm_data:
+                    ops, input_num_qubits = qasm_to_ir(qasm_data)
+                    self.parse_results[params.file] = (
+                        input_num_qubits,
+                        ops,
+                    )
+                    input_qc = QuantumCircuit(num_qubits=input_num_qubits)
+                    input_qc.append_operations(ops)
+                    input_depth = input_qc.depth()
+                else:
+                    input_num_qubits = 0
+                    input_depth = 0
+
             log_perf(
                 logger,
-                "[parameters]\n"
-                f"input_file: {params.file}\n"
-                f"opt_level: {params.opt_level}\n"
-                f"base_gates: {params.tech_gates}\n"
-                f"tech_type: {params.mapping_info[0]}\n"
-                f"config_file: {params.mapping_info[1]}\n"
-                f"sc_mapping_options: {params.sc_mapping_options}\n",
+                "[参数信息]\n"
+                "编译器: QCOS CMSS\n"
+                f"输入QASM文件: {params.file.name}\n"
+                f"量子比特数: {input_num_qubits}\n"
+                f"量子线路深度: {input_depth}\n"
+                f"优化级别: {params.opt_level}\n"
+                f"基础门集: {base_gates_display}\n"
+                f"芯片类型: {tech_type}\n"
+                f"拓扑文件: {params.mapping_info[1]}\n"
+                f"{mapping_opt}\n",
             )
+            suppress = self.run_count > 1
             try:
-                runtime = self.cmss_transpiler_perf_exec(
-                    input_file=params.file,
-                    opt_level=params.opt_level,
-                    base_gates=params.tech_gates,
-                    tech_type=params.mapping_info[0],
-                    config_file=params.mapping_info[1],
-                    sc_mapping_options=params.sc_mapping_options,
-                )
+                best_runtime = None
+                run_times = []
+                for run_idx in range(self.run_count):
+                    runtime = self.cmss_transpiler_perf_exec(
+                        input_file=params.file,
+                        opt_level=params.opt_level,
+                        base_gates=params.tech_gates,
+                        tech_type=params.mapping_info[0],
+                        config_file=params.mapping_info[1],
+                        sc_mapping_options=params.sc_mapping_options,
+                        suppress_perf=suppress,
+                    )
+                    run_times.append(runtime.total_time)
+                    if suppress:
+                        log_perf(
+                            logger,
+                            f"run {run_idx + 1}/{self.run_count} total running"
+                            f" time of cmss-transpiler:"
+                            f" {runtime.total_time:.4f}s\n",
+                        )
+                    if (
+                        best_runtime is None
+                        or runtime.total_time < best_runtime.total_time
+                    ):
+                        best_runtime = runtime
             except Exception as e:
-                logger.error(f"Transpile failed for {params.file}: {e}")
+                logger.warning(f"Transpile failed for {params.file}: {e}")
                 failed_params.append(params)
                 if csv_file_path:
                     self._append_csv_error_row(csv_file_path, params, str(e))
                 continue
 
-            self.transpile_result[params] = runtime
+            if suppress:
+                avg_total_time = sum(run_times) / len(run_times)
+                log_perf(
+                    logger,
+                    f"average total running time of cmss-transpiler"
+                    f" ({self.run_count} runs): {avg_total_time:.4f}s\n\n",
+                )
+
+            self.transpile_result[params] = best_runtime
+
             if csv_file_path:
-                self._append_csv_row(csv_file_path, params, runtime)
+                self._append_csv_row(csv_file_path, params, best_runtime)
 
             if (
                 self.tmax > 0
-                and runtime.total_time > self.tmax
+                and best_runtime.total_time > self.tmax
                 and combo_idx not in skip_combos
             ):
                 skip_combos.add(combo_idx)
                 logger.warning(
-                    f"total_time [{runtime.total_time:.4f}] exceeded "
+                    f"total_time [{best_runtime.total_time:.4f}] exceeded "
                     f"tmax [{self.tmax}s] for combo {combo_idx}, "
                     f"skipping remaining files of this combo"
                 )
@@ -940,6 +1164,7 @@ class CMSSTranspilerPerf:
         tech_type: str = "",
         config_file: str = "",
         sc_mapping_options: dict = {},
+        suppress_perf: bool = False,
     ):
         """cmss-transpiler performance test for single run.
 
@@ -950,10 +1175,16 @@ class CMSSTranspilerPerf:
             tech_type (str): technology type
             config_file (str): config file path of technology type
             sc_mapping_options (dict): mapping options
+            suppress_perf (bool): suppress perf-level log output
 
         Returns:
             TranspileRuntime: the runtime of phase of transpile
         """
+
+        def _perf_log(msg, *args, **kwargs):
+            if not suppress_perf:
+                log_perf(logger, msg, *args, **kwargs)
+
         runtime = TranspileRuntime()
         output_file = self.output_log
         # input args check and init logger
@@ -1063,7 +1294,7 @@ class CMSSTranspilerPerf:
         # performace testing
         with Timer() as total_timer:
             # generate basis gates list
-            log_perf(logger, "Start performace testing of cmss compiling.")
+            _perf_log("Start performace testing of cmss compiling.")
 
             # transpiled basis gate list and the QuantumCircuit built from it,
             # kept for post-transpile statistics and qasm output.
@@ -1079,7 +1310,7 @@ class CMSSTranspilerPerf:
             )
             is_na = (
                 tech_type == Constant.TECH_TYPE_NEUTRAL_ATOM
-                and self.na_mapping_type == "default"
+                and self.na_mapping_type in ("default", "ZAP", "multi")
             )
             is_sc_sabre = (
                 tech_type == Constant.TECH_TYPE_SUPERCONDUCTING
@@ -1120,7 +1351,7 @@ class CMSSTranspilerPerf:
                     "total_time",
                 ):
                     setattr(runtime, attr, getattr(cpp_timings, attr))
-                for label, attr in [
+                cpp_perf_labels = [
                     ("parse time", "parse_time"),
                     ("first optimize time", "opt_time1"),
                     ("decompose 1q2q time", "decompose_1q2q_time"),
@@ -1129,10 +1360,15 @@ class CMSSTranspilerPerf:
                     ("decompose apply time", "decompose_apply_time"),
                     ("second optimize time", "opt_time2"),
                     ("transpile", "total_time"),
-                ]:
-                    log_perf(
-                        logger,
-                        f"cpp {label}: {getattr(runtime, attr):.4f}\n",
+                ]
+                if not self.enable_detail:
+                    cpp_perf_labels = [
+                        cpp_perf_labels[0],
+                        cpp_perf_labels[7],
+                    ]
+                for label, attr in cpp_perf_labels:
+                    _perf_log(
+                        f"cpp {label}: {getattr(runtime, attr):.4f}s\n",
                     )
             else:
                 # original Python flow: run parse + transpile step by step
@@ -1143,7 +1379,7 @@ class CMSSTranspilerPerf:
                         parse_result.values()
                     )[0]
                 runtime.parse_time = ast_timer.elapsed
-                log_perf(logger, f"parse openqasm: {ast_timer.elapsed:.4f}s\n")
+                _perf_log(f"parse openqasm: {ast_timer.elapsed:.4f}s\n")
 
                 # optimize the transpiled gates
                 if self.enable_transpiler:
@@ -1160,7 +1396,7 @@ class CMSSTranspilerPerf:
                         parse_result, expected_basis_gates
                     )
 
-                    for label, attr in [
+                    py_perf_labels = [
                         ("first optimize time", "opt_time1"),
                         ("decompose 1q2q time", "decompose_1q2q_time"),
                         ("decompose rule time", "decompose_rule_time"),
@@ -1168,14 +1404,15 @@ class CMSSTranspilerPerf:
                         ("decompose apply time", "decompose_apply_time"),
                         ("second optimize time", "opt_time2"),
                         ("cmss transpile time", "transpile_time"),
-                    ]:
-                        log_perf(
-                            logger,
+                    ]
+                    if not self.enable_detail:
+                        py_perf_labels = [py_perf_labels[6]]
+                    for label, attr in py_perf_labels:
+                        _perf_log(
                             f"{label}: {getattr(runtime, attr):.4f}s\n",
                         )
         runtime.total_time = total_timer.elapsed
-        log_perf(
-            logger,
+        _perf_log(
             "total running time of cmss-transpiler:"
             f" {total_timer.elapsed:.4f}s\n\n",
         )
@@ -1215,6 +1452,75 @@ class CMSSTranspilerPerf:
                 )
         return runtime
 
+    def validate_qasm_file(self, qasm_file):
+        """Validate a qasm file and print its circuit information.
+
+        Parses the given qasm file, builds a QuantumCircuit from the
+        parsed operations, and prints the file name, qubit count, gate
+        count and circuit depth.
+
+        Args:
+            qasm_file (str): path to the input qasm file.
+
+        Raises:
+            FileNotFoundError: when the input file does not exist.
+            ValueError: when the qasm data cannot be read or parsed.
+        """
+        file_path, _ = self.check_file_args(qasm_file, "")
+        qasm_data = self.read_qasm_from_file(str(file_path))
+        if qasm_data is None:
+            raise ValueError(f"read qasm data from file[{file_path}] failed!")
+        try:
+            ops, num_qubits = qasm_to_ir(qasm_data)
+        except Exception as e:
+            raise ValueError(f"parse qasm file[{file_path.name}] failed: {e}")
+        qc = QuantumCircuit(num_qubits=num_qubits)
+        qc.append_operations(ops)
+        gate_count = len(ops)
+        depth = qc.depth()
+        log_perf(
+            logger,
+            "QASM 文件信息\n"
+            "--------------------------------------------------\n"
+            f"文件名: {file_path.name}\n"
+            f"量子比特数: {num_qubits}\n"
+            f"量子线路深度: {depth}\n"
+            f"量子门数量: {gate_count}\n"
+            "--------------------------------------------------",
+        )
+
+
+class _PerfColourFormatter(logging.Formatter):
+    r"""Colour PERF-level messages green while preserving newlines.
+
+    Unlike ColouredFormatter (which inherits SecureFormatter and escapes
+    control characters such as "\n"), this formatter keeps real newlines
+    so the multi-line perf output of the CLI renders correctly, and tints
+    PERF records green when writing to a TTY. Each PERF record is prefixed
+    with a timestamp, the level name and the source location, e.g.
+    "2026-09-21 10:00:00 PERF logger.py:35 <message>".
+    """
+
+    GREEN = "\x1b[32m"
+    RESET = "\x1b[0m"
+    PERF_PREFIX_FMT = "%Y-%m-%d %H:%M:%S"
+
+    def __init__(self, *, colour=False):
+        super().__init__()
+        self._colour = colour
+
+    def format(self, record):
+        message = record.getMessage()
+        if record.levelno == PERF_LEVEL:
+            prefix = (
+                f"{self.formatTime(record, self.PERF_PREFIX_FMT)} "
+                f"{record.levelname} {record.filename}:{record.lineno} "
+            )
+            if self._colour:
+                return f"{self.GREEN}{prefix}{message}{self.RESET}"
+            return f"{prefix}{message}"
+        return message
+
 
 def get_parse_args():
     parser = argparse.ArgumentParser(description="cmss transpiler cli")
@@ -1226,9 +1532,18 @@ def get_parse_args():
         default="etc/perf/transpile_conf.toml",
         help="Input config file.",
     )
+    parser.add_argument(
+        "-q",
+        "--qasm-file",
+        dest="qasm_file",
+        type=str,
+        default="",
+        help="Input qasm file to validate and print circuit info.",
+    )
     args = parser.parse_args()
     cmss_args = {
         "trans_config_file": args.trans_config_file,
+        "qasm_file": args.qasm_file,
     }
     return cmss_args
 
@@ -1243,12 +1558,40 @@ def main(argv=None):
     # handler level/filters are set after loading config
     handlers = init_logger(logging.DEBUG, console=True, quiet=False)
 
+    # Replace the sanitized console handler with a plain StreamHandler.
+    # SecureFormatter escapes "\n" to the literal "\\n", which breaks
+    # the multi-line perf output of this CLI tool. A custom formatter
+    # keeps real newlines and tints PERF records green on a TTY.
+    root_logger = logging.getLogger()
+    cli_handlers = []
+    for h in handlers:
+        if isinstance(h, ColouredStreamHandler):
+            root_logger.removeHandler(h)
+            plain = logging.StreamHandler(sys.stdout)
+            plain.setLevel(h.level)
+            for f in h.filters:
+                plain.addFilter(f)
+            plain.setFormatter(
+                _PerfColourFormatter(colour=sys.stdout.isatty())
+            )
+            root_logger.addHandler(plain)
+            cli_handlers.append(plain)
+        else:
+            cli_handlers.append(h)
+
     # parse arguments
     cmss_args = get_parse_args()
+
+    # -q mode: validate qasm file and print circuit info
+    if cmss_args["qasm_file"]:
+        perf = CMSSTranspilerPerf()
+        perf.validate_qasm_file(cmss_args["qasm_file"])
+        return
+
     perf = CMSSTranspilerPerf()
     sys.exit(
         perf.main_cmss_transpiler(
             cmss_args["trans_config_file"],
-            handlers,
+            cli_handlers,
         )
     )

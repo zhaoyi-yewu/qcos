@@ -167,48 +167,37 @@ class TestUtils(unittest.TestCase):
 
     def test_attribute_state_basic(self):
         """Test attribute status basic function."""
-        try:
-            sign, effective_idx = attribute_state(full_state=0, meas=["Z"])
-            assert sign in [1, -1]
-            assert isinstance(effective_idx, int)
+        sign, effective_idx = attribute_state(full_state=0, meas=["Z"])
+        assert sign in [1, -1]
+        assert isinstance(effective_idx, int)
 
-            sign2, effective_idx2 = attribute_state(
-                full_state=3, meas=["Z", "Z"]
-            )
-            assert sign2 in [1, -1]
-            assert isinstance(effective_idx2, int)
-
-        except Exception as e:
-            self.skipTest(f"attribute_state test failed: {e}")
+        sign2, effective_idx2 = attribute_state(full_state=3, meas=["Z", "Z"])
+        assert sign2 in [1, -1]
+        assert isinstance(effective_idx2, int)
 
     def test_generate_measure_plans_basic(self):
         """Test the basic functionality of generating a measurement plan."""
-        try:
-            subcircuit = QuantumCircuit(2)
-            subcircuit.append(H([0]))
-            subcircuit.append(CX([0, 1]))
-            init = "0"
-            meas = ["Z", "Z"]
-            result = generate_measure_plans(subcircuit, init, meas)
-            assert isinstance(result, QuantumCircuit)
-
-        except Exception as e:
-            self.skipTest(f"generate_measure_plans test failed: {e}")
+        subcircuit = QuantumCircuit(2)
+        subcircuit.append(H([0]))
+        subcircuit.append(CX([0, 1]))
+        init = "0"
+        meas = ["Z", "Z"]
+        result = generate_measure_plans(subcircuit, init, meas)
+        assert isinstance(result, QuantumCircuit)
 
     def test_to_basic_init_various_inputs(self):
         """Testing the basic initialization of various inputs."""
-        try:
-            # Testing different base symbols
-            result_0 = to_basic_init("0")
-            assert isinstance(result_0, str)
-            result_1 = to_basic_init("1")
-            assert isinstance(result_1, str)
-            result_plus = to_basic_init("+")
-            assert isinstance(result_plus, str)
-            result_minus = to_basic_init("-")
-            assert isinstance(result_minus, str)
-        except Exception as e:
-            self.skipTest(f"to_basic_init test failed: {e}")
+        # A plain "0" symbol keeps the coefficient at 1
+        result_0 = to_basic_init("0")
+        assert result_0 == (1, ("0",))
+        # Composite symbols must be passed as a sequence of symbols
+        result_one = to_basic_init(("+1",))
+        assert result_one == (1, ("1",))
+        result_minus = to_basic_init(("-1",))
+        assert result_minus == (-1, ("1",))
+        # Coefficients accumulate across symbols
+        result_multi = to_basic_init(("+2+", "+2+i"))
+        assert result_multi == (4, ("+", "+i"))
 
     def test_generate_subcircuits_for_execute(self):
         """Test the generate_subcircuits_for_execute function."""

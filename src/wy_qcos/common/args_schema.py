@@ -14,6 +14,9 @@
 # MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
+
+"""Define validation schemas for QCOS arguments."""
+
 # Don't import library
 
 from schema import And, Optional, Or, Regex, Use
@@ -72,6 +75,39 @@ CALLBACKS_SCHEMA = [
         Optional("timeout"): int,
     }
 ]
+
+JOB_OPTIONS_SCHEMA = {
+    Optional("enable_wirecut"): bool,
+    Optional("enable_subqubo"): bool,
+    Optional("enable_prec_reduce"): bool,
+}
+
+JOB_OPTIONS_METADATA = {
+    "enable_wirecut": {
+        "alias_name": "启用线路拆分",
+        "description": (
+            "是否允许按 Flavor 关联设备组自动拆分量子线路；"
+            "Driver 同名字段具有更高优先级。"
+        ),
+    },
+    "enable_subqubo": {
+        "alias_name": "启用 QUBO 拆分",
+        "description": (
+            "是否允许按 Flavor 关联设备组自动拆分 QUBO 问题；"
+            "Driver 同名字段具有更高优先级。"
+        ),
+    },
+    "enable_prec_reduce": {
+        "alias_name": "启用精度约减",
+        "description": (
+            "是否在作业预处理中启用 QUBO 精度约减；"
+            "Driver 同名字段具有更高优先级。"
+        ),
+    },
+}
+
+JOB_PARAMS_SCHEMA = [Or(int, float)]
+
 DEVICE_INFO_SCHEMA = {
     "status": str,
     Optional("details"): {
@@ -95,16 +131,40 @@ DEVICE_INFO_SCHEMA = {
                     Optional("xeb_fidelity"): Or(int, float),
                     Optional("t1"): Or(int, float),
                     Optional("t2"): Or(int, float),
+                    Optional("t2_star"): Or(int, float),
                     Optional("readout_fidelity_0"): Or(int, float),
                     Optional("readout_fidelity_1"): Or(int, float),
                 }
             ],
             Optional("coupler_metrics"): [
                 {
-                    "qubits": [int],
+                    "qubits": Or([int], None),
                     Optional("cz_fidelity"): Or(int, float),
                 }
             ],
+            Optional("timing"): {
+                Optional("t1_min"): Or(int, float),
+                Optional("t2_min"): Or(int, float),
+                Optional("t1_avg"): Or(int, float),
+                Optional("t2_avg"): Or(int, float),
+                Optional("t1_opt"): Or(int, float),
+                Optional("t2_opt"): Or(int, float),
+            },
+            Optional("single_qubit_fidelity"): {
+                Optional("fidelity_min"): Or(int, float),
+                Optional("fidelity_avg"): Or(int, float),
+                Optional("fidelity_opt"): Or(int, float),
+            },
+            Optional("double_qubit_fidelity"): {
+                Optional("fidelity_min"): Or(int, float),
+                Optional("fidelity_avg"): Or(int, float),
+                Optional("fidelity_opt"): Or(int, float),
+            },
+            Optional("spam_error"): {
+                Optional("min"): Or(int, float),
+                Optional("avg"): Or(int, float),
+                Optional("opt"): Or(int, float),
+            },
         },
     },
     Optional("available_qubits"): int,

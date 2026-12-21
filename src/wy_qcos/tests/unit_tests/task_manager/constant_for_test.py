@@ -15,6 +15,8 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+"""Shared constants for task manager unit tests."""
+
 from prefect.client.schemas.objects import Artifact
 
 from wy_qcos.common.constant import Constant
@@ -22,6 +24,8 @@ from wy_qcos.common.library import Library
 
 
 class ConstantForTest:
+    """Container for shared test constants."""
+
     args = {
         "job_info": {
             "data": {
@@ -32,6 +36,7 @@ class ConstantForTest:
                 "job_priority": 1,
                 "description": "description",
                 "backend": Constant.DRIVER_DUMMY,
+                "backend_type": Constant.BACKEND_TYPE_DEVICE,
                 "transpiler": Constant.TRANSPILER_CMSS,
                 "transpiler_info": {},
                 "shots": 10,

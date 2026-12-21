@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # ----------------------------------------------------------------------
-# Copyright© 2024-2025 China Mobile (SuZhou) Software Technology Co.,Ltd.
+# Copyright© 2024-2026 China Mobile (SuZhou) Software Technology Co.,Ltd.
 #
 # qcos is licensed under Mulan PSL v2.
 # You can use this software according to the terms and conditions
@@ -443,8 +443,8 @@ class GreedyModel:
 
         # Check the weight constraints for each sub-circuit
         for sc in subcircuits:
-            weight = sum(self.weight[v] for v in sc)
-            if weight > self.max_subcircuit_width:
+            width = self._compute_subcircuit_width(sc)
+            if width > self.max_subcircuit_width:
                 return False
 
         return True

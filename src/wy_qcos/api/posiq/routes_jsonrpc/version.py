@@ -20,6 +20,7 @@ from typing import Any
 
 from wy_qcos.api import schemas
 from wy_qcos.api.posiq.routes_jsonrpc.routes import base_api
+from wy_qcos.common.capability_schemas import build_capabilities_schemas
 from wy_qcos.common.config import Config
 from wy_qcos.common.constant import Constant
 from wy_qcos.common.qcos_version import QcosVersion
@@ -52,18 +53,22 @@ def version(
         ],
         "platform_version": Constant.PLATFORM_VERSION,
         "auth_mode": Config.DEFAULT.AUTH_MODE,
+        "components": Config.get_component_switch_status(),
     }
 
     # Only include detailed capabilities if details=True
     if body.details:
         driver_name_mapping = {}
         transpiler_name_mappings = {}
+        transpilers = {}
         driver_transpiler_mappings = {}
         driver_manager = scheduler.get_driver_manager()
         drivers = driver_manager.get_drivers()
         transpiler_manager = scheduler.get_transpiler_manager()
         for driver_name, driver in drivers.items():
             driver_name_mapping[driver_name] = {
+                "transpiler": driver.get_transpiler(),
+                "supported_transpilers": driver.get_supported_transpilers(),
                 "supported_code_types": driver.get_supported_code_types(),
                 "description": driver.get_description(),
                 "driver_options": driver.get_driver_options(),
@@ -86,15 +91,40 @@ def version(
                         "alias_name": transpiler_alias_name,
                         "supported_code_types": supported_code_types,
                     }
+                    transpilers[transpiler_name] = transpiler
                 driver_transpiler_mappings[driver_name].add(transpiler_name)
 
+        capability_schemas = build_capabilities_schemas(drivers, transpilers)
         _response_info["capabilities"] = {
+            "job_catalogs": {
+                "qc_circuit": {
+                    "alias_name": "量子线路",
+                    "code_types": Constant.CODE_TYPES_ALL_QASM,
+                },
+                "qc_qubo": {
+                    "alias_name": "QUBO矩阵",
+                    "code_types": [Constant.CODE_TYPE_QUBO],
+                },
+                "qc_wave": {
+                    "alias_name": "量子波形",
+                    "code_types": [],
+                },
+                "qc_pulse": {
+                    "alias_name": "量子脉冲",
+                    "code_types": [],
+                },
+                "generic_orchestration": {
+                    "alias_name": "通用编排",
+                    "code_types": [],
+                },
+            },
             "job_types": Constant.JOB_TYPES,
             "drivers": driver_name_mapping,
             "transpilers": transpiler_name_mappings,
             "tech_types": Constant.TECH_TYPE_INFO,
             "profiling": Constant.PROFILING_INFO,
             "driver_transpiler_mappings": driver_transpiler_mappings,
+            "schemas": capability_schemas,
         }
 
     response_info = schemas.GetVersionResponse.model_validate(_response_info)

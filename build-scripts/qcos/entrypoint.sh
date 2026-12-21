@@ -77,7 +77,7 @@ venv_dir="/var/lib/qcos/venv/default"
 venv_site_package_dir="${venv_dir}/lib/python3.11/site-packages"
 source ${venv_dir}/bin/activate
 
-# check if file /etc/qcos/qcos.conf exists and create it if not
+# check if file /etc/qcos/qcos.toml exists and create it if not
 if [ -f "${qcos_config_file_path}" ]; then
   echo "QCOS config file: ${qcos_config_file_path} exists, use it"
 else
@@ -93,7 +93,8 @@ def config(conf):
     conf['DEFAULT']['MAX_QUEUED_JOBS'] = ${MAX_QUEUED_JOBS:-1000}
     conf['DEFAULT']['AUTH_MODE'] = '${_AUTH_MODE}'
     conf['USERS']['MAX_JOBS'] = ${MAX_JOBS_PER_USER:-100}
-    conf['USERS']['DEFAULT_ADMIN_PASSWORD'] = '${DEFAULT_ADMIN_PASSWORD:-P*ssword1}'
+    conf['USERS']['DEFAULT_ADMIN_PASSWORD'] = '${DEFAULT_ADMIN_PASSWORD:-123456}'
+    conf['USERS']['JWT_AUTH_SECRET_KEY'] = '${JWT_AUTH_SECRET_KEY:-123456}'
     conf['VIRT']['PASSWORD_SALT'] = '${PASSWORD_SALT:-123456}'
 
     conf['API_SERVER']['API_WORKERS'] = ${API_WORKERS:-8}
@@ -113,8 +114,6 @@ def config(conf):
     conf['DATABASE']['QCOS_DATABASE_CONNECTION_URL'] = '${QCOS_DATABASE_CONNECTION_URL:-sqlite:////var/qcos/db/qcos.db?timeout=30&journal_mode=WAL}'
 
     conf['LOG']['API_LOG_FILE'] = '${API_LOG_FILE:-/var/log/qcos/qcos-api.log}'
-    conf['LOG']['LOG_FORMAT'] = '%(asctime)s | %(levelname)s | %(module)s:%(lineno)s %(message)s'
-
     conf['DEVICES']['DEVICE_LIST'] = [${DEVICE_LIST:-\"dummy\", \"qutip_sim\"}]
 
 ###############
@@ -180,8 +179,8 @@ if [ "${db_migration}" = true ]; then
   # Verify db-manager.sh exists
   if [ -f "${INIT_DB_SCRIPT}" ]; then
     # Execute database migration and capture output
-    echo "Executing: ${INIT_DB_SCRIPT} --db-user postgres --db-qcos-password ****** -D ${DB_MIGRATION_DIR} -i -u"
-    migration_output=$(bash "${INIT_DB_SCRIPT}" --db-user postgres --db-qcos-password "${QCOS_DATABASE_PASSWORD}" -D "${DB_MIGRATION_DIR}" -i -u 2>&1)
+    echo "Executing: ${INIT_DB_SCRIPT} --db-user postgres --db-qcos-password ****** -D ${DB_MIGRATION_DIR} -i -u -f"
+    migration_output=$(bash "${INIT_DB_SCRIPT}" --db-user postgres --db-qcos-password "${QCOS_DATABASE_PASSWORD}" -D "${DB_MIGRATION_DIR}" -i -u -f 2>&1)
     migration_exit_code=$?
 
     if [ ${migration_exit_code} -eq 0 ]; then

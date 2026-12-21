@@ -27,12 +27,17 @@ from wy_qcos.api.posiq.routes_jsonrpc.routes import job_api_v1
 from wy_qcos.db.models import Job
 from wy_qcos.db.repositories.job import JobRepository
 from wy_qcos.db.utils.db_utils import get_db_filters, get_repository
-from wy_qcos.scheduler import AutoScheduler, NoValidDeviceError
+from wy_qcos.scheduler import (
+    AutoScheduler,
+    NoValidDeviceError,
+    DeviceQubitExceededError,
+)
 from wy_qcos.scheduler.request_spec import RequestSpec
 from wy_qcos.common import args_schema, errors
 from wy_qcos.common.config import Config
 from wy_qcos.common.constant import Constant
 from wy_qcos.common.library import Library
+from wy_qcos.common.pagination import parse_query
 from wy_qcos.task_manager import scheduler
 from .dependencies.authentication import (
     auth,
@@ -42,6 +47,28 @@ from .dependencies.authentication import (
 
 logger = logging.getLogger(__name__)
 module_name = "JOB"
+
+
+def build_serialized_filtered_devices(filtered_devices):
+    """Extract serializable core data from a DeviceState list.
+
+    Converts a list of DeviceState objects (which embed non-serializable
+    Device instances) into a list of plain dicts containing only the
+    fields required by the wirecut engine for secondary scheduling.
+
+    Args:
+        filtered_devices: list of DeviceState objects produced by the
+            auto scheduler filter chain.
+
+    Returns:
+        list of dicts, each holding the device scheduling metadata
+        (name, status, enable, qubit counts, tech type, supported
+        code types / basis gates, details).
+    """
+    serialized = []
+    for device_state in filtered_devices:
+        serialized.append(device_state.to_dict())
+    return serialized
 
 
 @job_api_v1.method(
@@ -94,8 +121,10 @@ def submit_job(
     dry_run = body.dry_run
     code_compression_level = body.code_compression_level
     tags = body.tags
-
-    extra_job_data_info = {}
+    options = body.options
+    params = body.params
+    backend_type = Constant.BACKEND_TYPE_DEVICE
+    driver = None
 
     # validate: code_type
     code_type = code_type.lower()
@@ -233,6 +262,28 @@ def submit_job(
         ),
     )
 
+    # Validate: options
+    if options:
+        jsonrpc_errors.handle_error_bad_requests(
+            module_name,
+            func_name,
+            Library.validate_schema(
+                options, args_schema.JOB_OPTIONS_SCHEMA, allow_none=False
+            ),
+        )
+    enable_wirecut = (options or {}).get("enable_wirecut", False)
+    enable_subqubo = (options or {}).get("enable_subqubo", False)
+
+    # Validate: params
+    if params:
+        jsonrpc_errors.handle_error_bad_requests(
+            module_name,
+            func_name,
+            Library.validate_schema(
+                params, args_schema.JOB_PARAMS_SCHEMA, allow_none=True
+            ),
+        )
+
     # validate: tags
     if tags is not None:
         jsonrpc_errors.handle_error_bad_requests(
@@ -296,6 +347,11 @@ def submit_job(
 
     # auto scheduling: if backend is not specified
     job_scheduling_started_at = time.time()
+    backend_type = Constant.BACKEND_TYPE_DEVICE
+    body.backend_type = backend_type
+    # filtered_devices is populated when falling back to wirecut
+    filtered_devices = None
+    auto_scheduler = None
     if not backend:
         # check whether auto scheduling is enabled via the
         # [SCHEDULER].ENABLE_AUTO_SCHEDULE config flag; when disabled,
@@ -342,7 +398,31 @@ def submit_job(
         # execute auto scheduling
         try:
             backend = auto_scheduler.schedule(request_spec)
-            body.backend = backend
+        except DeviceQubitExceededError as e:
+            # Qubit count exceeded: check if wirecut is enabled
+            if enable_wirecut or enable_subqubo:
+                # Build filtered_devices from all available devices
+                filtered_devices = auto_scheduler.get_last_filtered_devices()
+                if not filtered_devices:
+                    jsonrpc_errors.handle_error_bad_requests(
+                        module_name,
+                        func_name,
+                        (False, "No available devices for wirecut"),
+                    )
+                # Submit wirecut flow
+                backend_type = Constant.BACKEND_TYPE_WIRECUT
+                logger.info(
+                    f"Auto scheduling failed (qubit exceeded), "
+                    f"falling back to backend: {backend_type} "
+                    f"(options:enable_wirecut=True), "
+                    f"required num_qubits={num_qubits}"
+                )
+            else:
+                jsonrpc_errors.handle_error_bad_requests(
+                    module_name,
+                    func_name,
+                    (False, str(e)),
+                )
         except NoValidDeviceError as e:
             jsonrpc_errors.handle_error_bad_requests(
                 module_name, func_name, (False, str(e))
@@ -350,8 +430,33 @@ def submit_job(
         except Exception as e:
             logger.error(f"Auto scheduling error: {e}")
             jsonrpc_errors.handle_error_internal_server(
-                module_name, func_name, (False, f"Auto scheduling failed: {e}")
+                module_name,
+                func_name,
+                (False, f"Auto scheduling failed: {e}"),
             )
+
+    # enable_subqubo: route to the multi-device wirecut flow for
+    # parallel sub-QUBO solving even when a single device can fit
+    # the problem (the DeviceQubitExceededError fallback above only
+    # triggers when NO device is large enough).
+    if (
+        enable_subqubo
+        and backend_type == Constant.BACKEND_TYPE_DEVICE
+        and auto_scheduler is not None
+    ):
+        filtered_devices = auto_scheduler.get_last_filtered_devices()
+        if not filtered_devices:
+            jsonrpc_errors.handle_error_bad_requests(
+                module_name,
+                func_name,
+                (False, "No available devices for subqubo"),
+            )
+        backend_type = Constant.BACKEND_TYPE_WIRECUT
+        logger.info(
+            f"enable_subqubo=True: routing to wirecut flow "
+            f"for multi-device parallel sub-QUBO, "
+            f"devices={[d.name for d in filtered_devices]}"
+        )
 
     job_scheduling_ended_at = time.time()
     job_schedule_duration = job_scheduling_ended_at - job_scheduling_started_at
@@ -360,6 +465,10 @@ def submit_job(
         "job_schedule_ended_at": job_scheduling_ended_at,
         "job_schedule_duration": job_schedule_duration,
     }
+    if filtered_devices:
+        extra_job_data_info["filtered_devices"] = (
+            build_serialized_filtered_devices(filtered_devices)
+        )
 
     # validate auth of virtual instance
     jsonrpc_errors.handle_error_bad_requests(
@@ -369,36 +478,41 @@ def submit_job(
     )
 
     # validate: backend
-    jsonrpc_errors.handle_error_bad_requests(
-        module_name,
-        func_name,
-        Library.validate_values_enum(backend, "backend", devices),
-    )
-
-    # get driver from backend
-    device = devices.get(backend)
-    driver = device.get_driver()
-    # use effective status (considers manual state override)
-    device_status, _ = device.get_effective_status()
-    enable_device = device.enable
-
-    # check device status
-    if not enable_device:
-        jsonrpc_errors.handle_error_conflict(
-            module_name, func_name, (False, "device is disabled")
-        )
-    elif device_status not in [
-        device.DEVICE_STATUS_ONLINE,
-        device.DEVICE_STATUS_BUSY,
-    ]:
-        jsonrpc_errors.handle_error_conflict(
+    if backend_type == Constant.BACKEND_TYPE_DEVICE:
+        jsonrpc_errors.handle_error_bad_requests(
             module_name,
             func_name,
-            (False, f"device status is {device_status}"),
+            Library.validate_values_enum(backend, "backend", devices),
         )
 
+        # get driver from backend
+        device = devices.get(backend)
+        driver = device.get_driver()
+        # use effective status (considers manual state override)
+        device_status, _ = device.get_effective_status()
+        enable_device = device.enable
+
+        # check device status
+        if not enable_device:
+            jsonrpc_errors.handle_error_conflict(
+                module_name, func_name, (False, "device is disabled")
+            )
+        elif device_status not in [
+            device.DEVICE_STATUS_ONLINE,
+            device.DEVICE_STATUS_BUSY,
+        ]:
+            jsonrpc_errors.handle_error_conflict(
+                module_name,
+                func_name,
+                (False, f"device status is {device_status}"),
+            )
+    elif backend_type == Constant.BACKEND_TYPE_WIRECUT:
+        backend = Constant.VIRT_DEVICE_WIRECUT
+    body.backend = backend
+    body.backend_type = backend_type
+
     # validate: driver_options
-    if driver_options:
+    if driver and driver_options:
         driver_options_schema = driver.get_driver_options_schema()
         jsonrpc_errors.handle_error_bad_requests(
             module_name,
@@ -418,7 +532,10 @@ def submit_job(
 
     # if transpiler is not specified, set the default transpiler from driver
     if not transpiler_name:
-        transpiler_name = driver.get_transpiler()
+        if driver:
+            transpiler_name = driver.get_transpiler()
+        else:
+            transpiler_name = Constant.DEFAULT_TRANSPILER
 
     # validate: transpiler_name
     jsonrpc_errors.handle_error_bad_requests(
@@ -433,18 +550,18 @@ def submit_job(
     )
 
     # validate supported_transpilers
-    supported_code_types = []
     transpiler_manager = scheduler.get_transpiler_manager()
-    jsonrpc_errors.handle_error_bad_requests(
-        module_name,
-        func_name,
-        Library.validate_values_enum(
-            transpiler_name,
-            "transpiler",
-            driver.supported_transpilers,
-            allow_none=False,
-        ),
-    )
+    if driver:
+        jsonrpc_errors.handle_error_bad_requests(
+            module_name,
+            func_name,
+            Library.validate_values_enum(
+                transpiler_name,
+                "transpiler",
+                driver.supported_transpilers,
+                allow_none=False,
+            ),
+        )
     body.transpiler = transpiler_name
     transpiler = transpiler_manager.get_transpiler(transpiler_name)
     transpiler_options_schema = transpiler.get_transpiler_options_schema()
@@ -482,17 +599,23 @@ def submit_job(
                 allow_none=True,
             ),
         )
+        # driver-level QEC schema validation only applies when the driver
+        # provides its own schema (e.g. DriverStim); the DriverBase
+        # default returns None meaning "no extra constraints", in which
+        # case we skip the second validate_schema call because an empty
+        # schema would be rejected by Library.validate_schema
         qec_options_schema = driver.get_qec_options_schema()
-        jsonrpc_errors.handle_error_bad_requests(
-            module_name,
-            func_name,
-            Library.validate_schema(
-                qec_options,
-                qec_options_schema,
-                allow_none=True,
-            ),
-            param_name="qec_options",
-        )
+        if qec_options_schema:
+            jsonrpc_errors.handle_error_bad_requests(
+                module_name,
+                func_name,
+                Library.validate_schema(
+                    qec_options,
+                    qec_options_schema,
+                    allow_none=True,
+                ),
+                param_name="qec_options",
+            )
 
     # validate: qem_options
     if qem_options:
@@ -505,32 +628,39 @@ def submit_job(
                 allow_none=True,
             ),
         )
-        if not isinstance(qem_options, dict):
-            jsonrpc_errors.handle_error_bad_request(
-                module_name,
-                func_name,
-                message="qem_options must be a dict",
-                param_name="qem_options",
-            )
 
     # get supported_code_types
     supported_code_types = transpiler.get_supported_code_types()
-    if supported_code_types is None or len(supported_code_types) == 0:
+    if (
+        supported_code_types is None or len(supported_code_types) == 0
+    ) and driver is not None:
         supported_code_types = driver.get_supported_code_types()
 
     # validate supported_code_types
-    jsonrpc_errors.handle_error_bad_requests(
-        module_name,
-        func_name,
-        Library.validate_values_enum(
-            code_type, "code_type", supported_code_types, allow_none=False
-        ),
-    )
+    # In flavor/wirecut mode, driver is not yet resolved (None); the
+    # default transpiler may not list the code_type (e.g. qubo). Skip
+    # this check then -- the actual driver validates after scheduling.
+    if supported_code_types and driver is not None:
+        jsonrpc_errors.handle_error_bad_requests(
+            module_name,
+            func_name,
+            Library.validate_values_enum(
+                code_type,
+                "code_type",
+                supported_code_types,
+                allow_none=False,
+            ),
+        )
 
     # Validate: circuit_aggregation is supported
-    if not driver.enable_circuit_aggregation and circuit_aggregation in (
-        Constant.AGGREGATION_TYPE_INTERNAL,
-        Constant.AGGREGATION_TYPE_EXTERNAL,
+    if (
+        driver
+        and not driver.enable_circuit_aggregation
+        and circuit_aggregation
+        in (
+            Constant.AGGREGATION_TYPE_INTERNAL,
+            Constant.AGGREGATION_TYPE_EXTERNAL,
+        )
     ):
         jsonrpc_errors.handle_error_bad_requests(
             module_name,
@@ -654,7 +784,9 @@ def submit_job(
     err = None
     try:
         res, err = scheduler.submit(
-            body, extra_job_data_info=extra_job_data_info
+            body,
+            backend_type=backend_type,
+            extra_job_data_info=extra_job_data_info,
         )
         # Extract flow_run_id from scheduler response and update job record
         if res and "flow_run_id" in res:
@@ -728,6 +860,9 @@ def submit_job(
         "source_code": source_code,
         "description": description,
         "backend": backend,
+        "backend_type": backend_type,
+        "params": params,
+        "options": options,
         "flavor_id": flavor_id,
         "extra_specs": extra_specs,
         "driver_options": driver_options,
@@ -849,47 +984,108 @@ def get_job_results(
 )
 def get_jobs(
     body: schemas.GetJobsRequest | None = None,
-    filters: dict | None = None,
+    query: dict | None = None,
     auth_data: dict | None = Depends(auth),
     job_repo: JobRepository = Depends(get_repository(JobRepository)),
-) -> list[schemas.GetJobStatusResponse]:
-    """Get job list with optional filtering.
+) -> list[schemas.GetJobStatusResponse] | schemas.PaginatedResponse:
+    """Get job list with optional filtering, sorting and pagination.
 
     Args:
         body(schemas.GetJobsRequest): job requests body
-        filters: filters
+        query: dict containing optional filters, pagination, and sort
         auth_data: auth data
         job_repo: job repository
 
     Returns:
-        job list sorted by created_at in descending order
+        job list sorted by created_at in descending order,
+        or PaginatedResponse when pagination is provided
     """
     func_name = "get_jobs"
-    logger.info(f"Call {func_name}: body={body}, filters: {filters}")
+    logger.info(f"Call {func_name}: body={body}, query={query}")
+
+    # Extract filters/pagination/sort/search from query dict
+    filters, pagination, sort, search = parse_query(query)
 
     # Query job record from database with user filters
     db_filters = get_db_filters(auth_data, filters=filters)
-    success, error, job_records = job_repo.get_jobs(db_filters)
-    if not success or job_records is None:
-        return []
 
-    # Sort by created_at in descending order
-    job_records = sorted(
-        job_records,
-        key=lambda x: x.created_at if x.created_at else "",
-        reverse=True,
-    )
+    # Default sort: created_at descending
+    sort_fields = sort if sort else ["-created_at"]
 
-    # Construct response
-    response_list = []
-    for job_record in job_records:
-        _response_info = job_record.asdict()
-        _response_info["job_id"] = _response_info.pop("id")
-        response_info = schemas.GetJobStatusResponse.model_validate(
-            _response_info
+    # Map API field names to ORM column names
+    _sort_field_map = {"job_id": "id"}
+    _mapped = []
+    for f in sort_fields:
+        desc = f.startswith("-")
+        name = f[1:] if desc else f
+        name = _sort_field_map.get(name, name)
+        _mapped.append(f"-{name}" if desc else name)
+    sort_fields = _mapped
+
+    # Global search fields for job list
+    _search_fields = ["job_name", "description", "backend"]
+
+    if pagination:
+        # Paginated path
+        success, error, result = job_repo.get_jobs_paginated(
+            filters=db_filters,
+            page=pagination.page,
+            page_size=pagination.page_size,
+            sort=sort_fields,
+            search=search,
+            search_fields=_search_fields if search else None,
         )
-        response_list.append(response_info)
-    return response_list
+        if not success or result is None:
+            return schemas.PaginatedResponse(
+                items=[],
+                total=0,
+                page=pagination.page,
+                page_size=pagination.page_size,
+                total_pages=0,
+            )
+        items = []
+        for job_record in result["items"]:
+            _response_info = job_record.asdict()
+            _response_info["job_id"] = _response_info.pop("id")
+            response_info = schemas.GetJobStatusResponse.model_validate(
+                _response_info
+            )
+            items.append(response_info)
+        total = result["total"]
+        ps = pagination.page_size
+        total_pages = (total + ps - 1) // ps if ps > 0 else 1
+        return schemas.PaginatedResponse(
+            items=items,
+            total=total,
+            page=pagination.page,
+            page_size=ps,
+            total_pages=total_pages,
+        )
+    else:
+        # Non-paginated path (backward compatible)
+        # Use DB-side sort via get_jobs_paginated with page_size=-1
+        # (unlimited) to leverage SQLAlchemy order_by
+        success, error, result = job_repo.get_jobs_paginated(
+            filters=db_filters,
+            page=1,
+            page_size=-1,
+            sort=sort_fields,
+            search=search,
+            search_fields=_search_fields if search else None,
+        )
+        if not success or result is None:
+            return []
+
+        # Construct response
+        response_list = []
+        for job_record in result["items"]:
+            _response_info = job_record.asdict()
+            _response_info["job_id"] = _response_info.pop("id")
+            response_info = schemas.GetJobStatusResponse.model_validate(
+                _response_info
+            )
+            response_list.append(response_info)
+        return response_list
 
 
 @job_api_v1.method(
@@ -931,12 +1127,23 @@ def update_job(
         )
 
     try:
-        # Validate job_priority with scheduler before modifying database
-        if body.job_priority is not None:
+        # Validate job_priority with scheduler before modifying database.
+        # Only job_priority is restricted to QUEUED state; job_name and
+        # description can be updated at any time. When the requested
+        # priority equals the current value, the update is a no-op:
+        # skip the QUEUED check, the scheduler call and the DB write
+        # so that re-submitting the same value never fails
+        priority_changed = (
+            body.job_priority is not None
+            and body.job_priority != job_record.job_priority
+        )
+        if priority_changed:
             # check job status
             if job_record.job_status != Constant.JOB_STATUS_QUEUED:
                 err_msg = (
-                    f"Job: '{job_id}' is not in QUEUED state. Can't update_job"
+                    f"Job: '{job_id}' is not in QUEUED state. "
+                    f"job_priority can only be updated when the job is "
+                    f"QUEUED (current status: {job_record.job_status})"
                 )
                 jsonrpc_errors.handle_error_internal_server(
                     module_name, func_name, (False, err_msg)
@@ -969,7 +1176,7 @@ def update_job(
         if body.description is not None:
             job_record.description = body.description
             updated = True
-        if body.job_priority is not None:
+        if priority_changed:
             job_record.job_priority = body.job_priority
             updated = True
 

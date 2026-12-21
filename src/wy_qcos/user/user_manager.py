@@ -173,7 +173,8 @@ class UserManager:
             Returns:
                 None. Created role is stored internally in roles_db.
             """
-            if not self.get_role(role_name):
+            existing_role = self.get_role(role_name)
+            if not existing_role:
                 self.create_role(
                     role_name,
                     permissions=self.get_permissions_list(
@@ -181,6 +182,36 @@ class UserManager:
                     ),
                     description=description,
                 )
+            elif role_name == Constant.ROLE_USER:
+                # Upgrade path: the builtin "user" role may have been
+                # created by an older release whose default permission
+                # list did not include endpoints later opened to regular
+                # users (e.g. /v1/metrics/get_system_health). Merge ONLY
+                # the new default permissions into the stored role so
+                # existing deployments pick them up without manual admin
+                # action. Existing permissions are never removed.
+                default_perms = set(
+                    self.get_permissions_list(
+                        self.get_default_policies(role_name)
+                    )
+                )
+                current_perms = set(existing_role.permissions or [])
+                new_perms = default_perms - current_perms
+                if new_perms:
+                    try:
+                        self.update_role(
+                            str(existing_role.id),
+                            permissions=sorted(current_perms | new_perms),
+                        )
+                        logger.info(
+                            f"Role '{role_name}' granted new default "
+                            f"permissions: {sorted(new_perms)}"
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to grant new default permissions to "
+                            f"builtin role '{role_name}': {e}"
+                        )
 
         def init_users(
             user_name,
@@ -238,11 +269,7 @@ class UserManager:
 
         # init users
         # Default admin user
-        DEFAULT_ADMIN_PASSWORD = (
-            Config.USERS.DEFAULT_ADMIN_PASSWORD
-            if Config.USERS.DEFAULT_ADMIN_PASSWORD
-            else Constant.DEFAULT_ADMIN_PASSWORD
-        )
+        DEFAULT_ADMIN_PASSWORD = Config.USERS.DEFAULT_ADMIN_PASSWORD
         init_users(
             Constant.ADMIN_USERNAME,
             Constant.ADMIN_PROJECT_ID,
@@ -1508,22 +1535,24 @@ class UserManager:
         user_name: str | None = None,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> list:
-        """Get login logs with optional filtering.
+        page: int = 1,
+        page_size: int = Constant.PAGE_SIZE,
+        sort: list[str] | None = None,
+    ):
+        """Get login logs with pagination, filtering and sorting.
 
         Args:
             user_id: Filter logs by user_id (UUID, optional)
             user_name: Filter logs by user_name (optional)
             start_time: Filter logs after this time (optional)
             end_time: Filter logs before this time (optional)
-            limit: Maximum number of logs to return. Use -1 to get all
-                  logs without limit (default: 100)
-            offset: Number of logs to skip (default: 0)
+            page: 1-based page number (default: 1)
+            page_size: items per page, -1 for unlimited (default: 20)
+            sort: list of sort fields, '-' prefix means descending
 
         Returns:
-            List of login logs with response format
+            Tuple of (success, error, result) where result is
+            {"items": list[LoginLogResponse], "total": int}
 
         Raises:
             ValueError: if both user_id and user_name are provided,
@@ -1545,19 +1574,20 @@ class UserManager:
 
         # Get login logs from repository
         try:
-            success, error, logs = self.users_repo.get_login_logs(
+            success, error, result = self.users_repo.get_login_logs(
                 user_id=str(user_id) if user_id else None,
                 start_time=start_time,
                 end_time=end_time,
-                limit=limit,
-                offset=offset,
+                page=page,
+                page_size=page_size,
+                sort=sort,
             )
             if not success:
                 raise ValueError(f"Failed to get login logs: {error}")
             # Convert to response format
             response_info = []
-            for log in logs:
-                # When user_id is not specified, need to get it from username
+            for log in result["items"]:
+                # When user_id is not specified, need to get it
                 response_user_id: str | None = user_id
                 if response_user_id is None:
                     # Query user by username to get user_id
@@ -1586,15 +1616,24 @@ class UserManager:
                 log_response = schemas.LoginLogResponse(**log_data)
                 response_info.append(log_response)
             log_count = len(response_info)
-            limit_str = "unlimited" if limit == -1 else str(limit)
+            total = result["total"]
+            page_size_str = "unlimited" if page_size == -1 else str(page_size)
             logger.info(
                 f"Retrieved {log_count} login logs "
-                f"(limit={limit_str}, offset={offset})"
+                f"(page={page}, page_size={page_size_str}, "
+                f"total={total})"
             )
-            return response_info
+            return (
+                True,
+                None,
+                {
+                    "items": response_info,
+                    "total": total,
+                },
+            )
         except Exception as e:
             logger.error(f"Failed to get login logs: {e}")
-            raise ValueError(f"Failed to get login logs: {str(e)}")
+            return False, str(e), None
 
     def clear_login_logs(
         self, user_id: str | None = None, user_name: str | None = None

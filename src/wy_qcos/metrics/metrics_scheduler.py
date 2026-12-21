@@ -15,7 +15,9 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+import asyncio
 import logging
+from datetime import datetime
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -61,6 +63,7 @@ class MetricsScheduler:
             self._job,
             trigger="interval",
             seconds=self._interval,
+            next_run_time=datetime.now(),
             coalesce=True,
             max_instances=1,
             id="metrics_update",
@@ -100,6 +103,10 @@ class MetricsScheduler:
             return
         try:
             await update_metrics_task_async()
+        except asyncio.CancelledError:
+            # Graceful shutdown: scheduler stopping cancelled this run.
+            # Swallow so apscheduler does not log it as an ERROR traceback.
+            logger.debug("Metrics update cancelled during shutdown")
         except Exception:
             logger.error(
                 "Error during metrics update (periodic)", exc_info=True

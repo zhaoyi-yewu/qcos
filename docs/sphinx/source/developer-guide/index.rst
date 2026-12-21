@@ -8,9 +8,10 @@
 
    developer-environment
    code-commit
+   developer-guidelines
    develop-new-module
    develop-new-driver
-   developer-guidelines
+   develop-new-webui-page
    debug-guidelines
    run-tests
    release

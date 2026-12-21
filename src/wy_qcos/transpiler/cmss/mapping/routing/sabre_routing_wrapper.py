@@ -16,6 +16,7 @@
 # ----------------------------------------------------------------------
 
 from abc import ABC
+import copy
 import logging
 
 from wy_qcos.transpiler.common.errors import MappingException
@@ -140,8 +141,11 @@ class SABRERouting(ABC):
             decay=self.decay,
         )
 
-        # 执行SABRE映射
-        sabre.execute(gates_list, initial_l2p)
+        # 传入真实测量门，避免SABRE自动补全后再由包装层重复追加
+        sabre.execute(
+            [*gates_list, *copy.deepcopy(measure_ops)],
+            initial_l2p,
+        )
 
         # 获取映射后的门列表
         mapped_ir = sabre.phy_exe_gates
@@ -154,14 +158,6 @@ class SABRERouting(ABC):
         for logical_q in range(min(len(logic2phy), num_q_vir)):
             if logical_q < len(logic2phy):
                 mapping_virtual_to_final[logical_q] = logic2phy[logical_q]
-
-        # 更新测量操作的目标比特
-        for gate in measure_ops:
-            if gate.targets:
-                gate.targets = [
-                    mapping_virtual_to_final.get(q, q) for q in gate.targets
-                ]
-            mapped_ir.append(gate)
 
         logger.debug(
             f"SABRE routing completed, "

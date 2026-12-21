@@ -23,6 +23,7 @@ import sys
 from datetime import datetime
 
 import argcomplete
+import click
 from cliff import help
 from cliff.app import App
 from cliff.command import Command
@@ -50,6 +51,7 @@ class QcosShell(App):
     CMD_GROUP_DEFAULT = "Default"
     CMD_GROUP_VERSION = "Version"
     CMD_GROUP_SYSTEM = "System"
+    CMD_GROUP_WORKFLOW = "Workflow"
     CMD_GROUP_AUTH = "Auth"
     CMD_GROUP_USER = "User"
     CMD_GROUP_PROJECT = "Project"
@@ -60,10 +62,14 @@ class QcosShell(App):
     CMD_GROUP_FLAVOR = "Flavor"
     CMD_GROUP_DEVICE_GROUP = "DeviceGroup"
     CMD_GROUP_METRICS = "Metrics"
+    CMD_GROUP_PROXY = "Proxy"
+    CMD_GROUP_ALERTS = "Alerts"
+    CMD_GROUP_AI = "AI"
     CMD_GROUPS = [
         CMD_GROUP_DEFAULT,
         CMD_GROUP_VERSION,
         CMD_GROUP_SYSTEM,
+        CMD_GROUP_WORKFLOW,
         CMD_GROUP_AUTH,
         CMD_GROUP_USER,
         CMD_GROUP_PROJECT,
@@ -74,6 +80,9 @@ class QcosShell(App):
         CMD_GROUP_JOB,
         CMD_GROUP_FLAVOR,
         CMD_GROUP_METRICS,
+        CMD_GROUP_PROXY,
+        CMD_GROUP_ALERTS,
+        CMD_GROUP_AI,
     ]
 
     def __init__(self, description, version, command_manager):
@@ -123,7 +132,7 @@ class QcosShell(App):
         # Resolve client timeout with precedence:
         #   1. command line --timeout (user specified)
         #   2. env var QCOS_CLIENT_TIMEOUT
-        #   3. default 60 seconds
+        #   3. default 600 seconds
         cli_timeout = self.options.timeout
         if cli_timeout is not None:
             timeout = cli_timeout
@@ -138,7 +147,7 @@ class QcosShell(App):
                         f"Invalid QCOS_CLIENT_TIMEOUT: {env_timeout}"
                     )
             else:
-                timeout = 60
+                timeout = 600
             timeout_from_cli = False
 
         self.client = Client(
@@ -281,7 +290,7 @@ class QcosShell(App):
             type=int,
             default=None,
             help="Request timeout in seconds. Overrides "
-            "QCOS_CLIENT_TIMEOUT env var. Default: 60",
+            "QCOS_CLIENT_TIMEOUT env var. Default: 600",
         )
 
         # Help
@@ -349,6 +358,59 @@ class CommandHelper:
             raise errors.InvalidArguments("\n".join(err_msg))
 
     @staticmethod
+    def parse_filters(filter_list):
+        """Parse --filter key=value pairs into a filters dict.
+
+        Each item in filter_list should be "key=value" format.
+        If a key appears multiple times, values are collected
+        into a list (IN semantics).
+
+        Args:
+            filter_list: list of "key=value" strings, or None
+
+        Returns:
+            dict of filter conditions, or None if empty
+        """
+        if not filter_list:
+            return None
+        filters = {}
+        for item in filter_list:
+            if "=" not in item:
+                raise errors.InvalidArguments(
+                    f"Invalid filter '{item}', expected format key=value"
+                )
+            key, value = item.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            if not key:
+                raise errors.InvalidArguments(
+                    f"Invalid filter '{item}', empty key"
+                )
+            if key in filters:
+                if isinstance(filters[key], list):
+                    filters[key].append(value)
+                else:
+                    filters[key] = [filters[key], value]
+            else:
+                filters[key] = value
+        return filters if filters else None
+
+    @staticmethod
+    def disable_cliff_sort(parsed_args):
+        """Disable cliff's built-in sort when server-side --sort is used.
+
+        When the user passes ``--sort``, cliff's ``--sort-column``,
+        ``--sort-ascending`` and ``--sort-descending`` should have no
+        effect because the server already sorted the data.
+
+        Args:
+            parsed_args: parsed command line arguments
+        """
+        if getattr(parsed_args, "sort", None):
+            parsed_args.sort_columns = []
+            parsed_args.sort_direction = None
+
+    @staticmethod
     def check_results(resource, name, status_code, reason, jsonrpc_response):
         """Check results.
 
@@ -386,7 +448,9 @@ class CommandHelper:
                 else:
                     err_msg_list.append(f"{message} ({code})")
             except Exception as e:
-                err_msg_list.append(e)
+                # Convert the exception to a string so join() below
+                # never raises TypeError (e.g. json.JSONDecodeError).
+                err_msg_list.append(str(e))
         else:
             err_msg_list.append(reason)
         err_msgs = ""
@@ -628,6 +692,7 @@ class Version(Command):
         )
         print(f"Platform version: {json_results['platform_version']}")
         print(f"Auth mode: {json_results['auth_mode']}")
+        print(f"Components: {json_results['components']}")
         caps = json_results.get("capabilities", None)
         if caps:
             print("Capabilities:")
@@ -658,6 +723,50 @@ class GetDrivers(Lister):
             parser
         """
         parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter name=hanyuan1 --filter tech_type=sim",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'bell%%' or --search '%%state%%'. "
+            "Searches: name, alias_name, description",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -677,15 +786,52 @@ class GetDrivers(Lister):
             "description",
         ]
 
-        status_code, reason, text, result = self.app.client.get_drivers()
+        # Build filters from --filter key=value pairs
+        filters = CommandHelper.parse_filters(parsed_args.filters)
+
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
+        status_code, reason, text, result = self.app.client.get_drivers(
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
+        )
         json_results = CommandHelper.check_results(
             resource, "get_drivers", status_code, reason, text
         )
+
+        # Handle paginated response
+        is_paginated = False
+        page_info = {}
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            items = json_results.get("items", [])
+            json_results = {item.get("name", ""): item for item in items}
+
         table_values = CommandHelper.get_table_list_data(
             json_results, header_list, is_dict=True
         )
         if not json_results:
             print("No drivers found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total drivers: {len(json_results)}\n"
         return table_values
@@ -751,6 +897,50 @@ class GetDevices(Lister):
             default=False,
             help="Show detailed device information",
         )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter name=hanyuan1 --filter tech_type=sim",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'bell%%' or --search '%%state%%'. "
+            "Searches: name, alias_name, description",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -773,29 +963,74 @@ class GetDevices(Lister):
         ]
         details = parsed_args.details
 
+        # Build filters from --filter key=value pairs
+        filters = CommandHelper.parse_filters(parsed_args.filters)
+
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
         status_code, reason, text, result = self.app.client.get_devices(
-            details=details
+            details=details,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
         )
         json_results = CommandHelper.check_results(
             resource, "get_devices", status_code, reason, text
         )
-        # flatten metrics.availability_total to top-level so the
-        # table helper can pick it up as a regular column
-        if json_results:
-            for dev_info in json_results.values():
+
+        # Handle paginated response
+        is_paginated = False
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            items = json_results.get("items", [])
+            json_results = {}
+            for item in items:
+                dev_info = item
                 metrics = dev_info.get("metrics") or {}
                 dev_info["availability_total"] = metrics.get(
                     "availability_total"
                 )
-                # add [auto]/[manual] suffix to status
                 is_manual = dev_info.get("is_manual", False)
                 suffix = "[manual]" if is_manual else "[auto]"
                 dev_info["status"] = f"{dev_info['status']} {suffix}"
+                json_results[dev_info.get("name", "")] = dev_info
+        else:
+            # flatten metrics.availability_total to top-level so the
+            # table helper can pick it up as a regular column
+            if json_results:
+                for dev_info in json_results.values():
+                    metrics = dev_info.get("metrics") or {}
+                    dev_info["availability_total"] = metrics.get(
+                        "availability_total"
+                    )
+                    # add [auto]/[manual] suffix to status
+                    is_manual = dev_info.get("is_manual", False)
+                    suffix = "[manual]" if is_manual else "[auto]"
+                    dev_info["status"] = f"{dev_info['status']} {suffix}"
         table_values = CommandHelper.get_table_list_data(
             json_results, header_list, is_dict=True
         )
         if not json_results:
             print("No devices found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total devices: {len(json_results)}\n"
         return table_values
@@ -1188,6 +1423,50 @@ class GetTranspilers(Lister):
             parser
         """
         parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter name=qiskit --filter enable=true",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'qiskit%%' or --search '%%cmss%%'. "
+            "Searches: name, alias_name, description",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -1205,15 +1484,51 @@ class GetTranspilers(Lister):
             "supported_code_types",
         ]
 
-        status_code, reason, text, result = self.app.client.get_transpilers()
+        # Build filters from --filter key=value pairs
+        filters = CommandHelper.parse_filters(parsed_args.filters)
+
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
+        status_code, reason, text, result = self.app.client.get_transpilers(
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
+        )
         json_results = CommandHelper.check_results(
             resource, "get_transpilers", status_code, reason, text
         )
+
+        # Handle paginated response
+        is_paginated = False
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            items = json_results.get("items", [])
+            json_results = {item.get("name", ""): item for item in items}
+
         table_values = CommandHelper.get_table_list_data(
             json_results, header_list, is_dict=True
         )
         if not json_results:
             print("No transpilers found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total transpilers: {len(json_results)}\n"
         return table_values
@@ -1507,10 +1822,11 @@ class TraceMem(Lister):
         return table_values
 
 
+# Workflow commands
 class ListWorkers(Lister):
     """List all prefect workers with name and status."""
 
-    group = QcosShell.CMD_GROUP_SYSTEM
+    group = QcosShell.CMD_GROUP_WORKFLOW
 
     def get_parser(self, prog_name):
         """Get parser for this command.
@@ -1522,6 +1838,50 @@ class ListWorkers(Lister):
             parser
         """
         parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter worker_name=myworker",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'worker%%' or --search '%%hanyuan%%'. "
+            "Searches: worker_name, work_pool, device_name",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -1532,12 +1892,41 @@ class ListWorkers(Lister):
         """
         resource = self.group
 
-        status_code, reason, text, result = self.app.client.list_workers()
+        # Build filters from --filter key=value pairs
+        filters = CommandHelper.parse_filters(parsed_args.filters)
+
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
+        status_code, reason, text, result = self.app.client.list_workers(
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
+        )
         json_results = CommandHelper.check_results(
             resource, "list_workers", status_code, reason, text
         )
 
-        workers = json_results.get("workers", [])
+        # Handle paginated response
+        is_paginated = False
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            workers = json_results.get("items", [])
+        else:
+            workers = json_results.get("workers", [])
+
         header_list = [
             "worker_name",
             "work_pool",
@@ -1548,15 +1937,226 @@ class ListWorkers(Lister):
         table_values = CommandHelper.get_table_list_data(workers, header_list)
         if not workers:
             print("No workers found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total workers: {len(workers)}\n"
         return table_values
 
 
+class GetWorker(ShowOne):
+    """Get a single prefect worker by worker name."""
+
+    group = QcosShell.CMD_GROUP_WORKFLOW
+
+    def get_parser(self, prog_name):
+        """Get parser for this command.
+
+        Args:
+            prog_name: program name
+
+        Returns:
+            parser
+        """
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "worker_name",
+            type=str,
+            help="Name of the prefect worker",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        """Take action for command line arguments.
+
+        Args:
+            parsed_args: command line arguments
+        """
+        resource = self.group
+        status_code, reason, text, result = self.app.client.get_worker(
+            worker_name=parsed_args.worker_name
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_worker", status_code, reason, text
+        )
+        return CommandHelper.get_table_data(json_results)
+
+
+class ListWorkPools(Lister):
+    """List prefect work pools with queue details."""
+
+    group = QcosShell.CMD_GROUP_WORKFLOW
+
+    def get_parser(self, prog_name):
+        """Get parser for this command.
+
+        Args:
+            prog_name: program name
+
+        Returns:
+            parser
+        """
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filters, e.g. --filter status=ready",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword. Searches work_pool_name, "
+            "work_pool_type, and status",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        """Take action for command line arguments.
+
+        Args:
+            parsed_args: command line arguments
+        """
+        resource = self.group
+        filters = CommandHelper.parse_filters(parsed_args.filters)
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
+        status_code, reason, text, result = self.app.client.list_work_pools(
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
+        )
+        json_results = CommandHelper.check_results(
+            resource, "list_work_pools", status_code, reason, text
+        )
+
+        is_paginated = False
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            work_pools = json_results.get("items", [])
+        else:
+            work_pools = json_results.get("work_pools", [])
+
+        header_list = [
+            "work_pool_name",
+            "work_pool_type",
+            "work_pool_infra_type",
+            "concurrency_limit",
+            "status",
+            "healthy",
+            "enable",
+            "queue_names",
+        ]
+        table_values = CommandHelper.get_table_list_data(
+            work_pools, header_list
+        )
+        if not work_pools:
+            print("No work pools found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
+        else:
+            self.extra_messages = f"Total work pools: {len(work_pools)}\n"
+        return table_values
+
+
+class GetWorkPools(ShowOne):
+    """Get a prefect work pool with detailed queue information."""
+
+    group = QcosShell.CMD_GROUP_WORKFLOW
+
+    def get_parser(self, prog_name):
+        """Get parser for this command.
+
+        Args:
+            prog_name: program name
+
+        Returns:
+            parser
+        """
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "work_pool_name",
+            type=str,
+            metavar="WORK_POOL",
+            help="Name of the prefect work pool",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        """Take action for command line arguments.
+
+        Args:
+            parsed_args: command line arguments
+        """
+        resource = self.group
+        work_pool_name = parsed_args.work_pool_name
+        status_code, reason, text, result = self.app.client.get_work_pools(
+            work_pool_names=[work_pool_name]
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_work_pools", status_code, reason, text
+        )
+        work_pools = json_results.get("work_pools", [])
+        if not work_pools:
+            raise errors.GenericException(
+                f"Work pool '{work_pool_name}' is not found"
+            )
+        return CommandHelper.get_table_data(work_pools[0])
+
+
 class RestartWorker(Command):
     """Restart a single prefect worker by worker name."""
 
-    group = QcosShell.CMD_GROUP_SYSTEM
+    group = QcosShell.CMD_GROUP_WORKFLOW
 
     def get_parser(self, prog_name):
         """Get parser for this command.
@@ -1704,6 +2304,20 @@ class SubmitJob(Command):
             "--backend",
         )
         parser.add_argument(
+            "--params",
+            dest="params",
+            type=str,
+            default=None,
+            help="Job params (JSON string)",
+        )
+        parser.add_argument(
+            "--options",
+            dest="options",
+            type=str,
+            default=None,
+            help='Job options (JSON string), e.g. {"enable_wirecut": true}',
+        )
+        parser.add_argument(
             "--driver-options",
             dest="driver_options",
             type=str,
@@ -1784,6 +2398,8 @@ class SubmitJob(Command):
         profiling = parsed_args.profiling
         callbacks = parsed_args.callbacks
         qec_options = parsed_args.qec_options
+        params = parsed_args.params
+        options = parsed_args.options
 
         # Validate scheduling params: backend and flavor are
         # mutually exclusive; either one must be specified.
@@ -1813,7 +2429,27 @@ class SubmitJob(Command):
                     "Invalid argument: extra_specs"
                 ) from exc
 
-        # request capabilities
+        # Parse params JSON
+        params_json = None
+        if params:
+            try:
+                params_json = json.loads(params)
+            except json.decoder.JSONDecodeError as exc:
+                raise errors.InvalidArguments(
+                    "Invalid argument: params"
+                ) from exc
+
+        # Parse options JSON
+        options_json = None
+        if options:
+            try:
+                options_json = json.loads(options)
+            except json.decoder.JSONDecodeError as exc:
+                raise errors.InvalidArguments(
+                    "Invalid argument: options"
+                ) from exc
+
+            # request capabilities
         status_code, reason, text, result = self.app.client.version(
             details=True
         )
@@ -1998,6 +2634,8 @@ class SubmitJob(Command):
             qec_options=qec_options,
             flavor_id=flavor_id,
             extra_specs=extra_specs_json,
+            params=params_json,
+            options=options_json,
         )
         results = CommandHelper.check_results(
             resource, "submit_job", status_code, reason, text
@@ -2121,9 +2759,10 @@ class GetJobResults(ShowOne):
                 f"{output_file} is a directory, please specify a file path"
             )
         if os.path.exists(output_file) and not assume_override:
-            confirm = input("File exists, need to override this file? (y/n) ")
-            _confirm = confirm.lower().strip()
-            if _confirm not in ("y", "yes"):
+            confirmed = click.confirm(
+                "File exists, need to override this file?", default=False
+            )
+            if not confirmed:
                 print(
                     "File exists and do not override it, "
                     f"abort saving result to {output_file}."
@@ -2306,6 +2945,50 @@ class GetJobs(Lister):
             default=[],
             help="Filter by job IDs (space-separated)",
         )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter job_name=myjob --filter job_status=COMPLETED",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'bell%%' or --search '%%hanyuan%%'. "
+            "Searches: job_name, description, backend",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -2322,6 +3005,7 @@ class GetJobs(Lister):
             "job_status",
             "progress",
             "backend",
+            "backend_type",
             "flavor_id",
             "job_type",
             "shots",
@@ -2366,20 +3050,53 @@ class GetJobs(Lister):
             filters["user_id"] = parsed_args.user_id
         if parsed_args.job_ids:
             filters["job_ids"] = parsed_args.job_ids
+        # Merge generic --filter key=value pairs
+        extra_filters = CommandHelper.parse_filters(parsed_args.filters)
+        if extra_filters:
+            filters.update(extra_filters)
+        filters = filters if filters else None
+
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
         status_code, reason, text, result = self.app.client.get_jobs(
-            filters=filters
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
         )
         json_results = CommandHelper.check_results(
             resource, "get_jobs", status_code, reason, text
         )
-        table_values = CommandHelper.get_table_list_data(
-            json_results, header_list, is_dict=False
-        )
 
-        if json_results:
+        # Handle paginated response
+        if isinstance(json_results, dict) and "items" in json_results:
+            page_info = json_results
+            json_results = json_results["items"]
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
+        elif json_results:
             self.extra_messages = f"Total jobs: {len(json_results)}\n"
         else:
             print("No jobs found")
+
+        table_values = CommandHelper.get_table_list_data(
+            json_results, header_list, is_dict=False
+        )
         return table_values
 
 
@@ -2431,9 +3148,10 @@ class CancelJobs(Command):
                     job_id = job_info["job_id"]
                     job_id_list.append(job_id)
             if not assume_yes:
-                confirm = input("Are you sure to delete all jobs ? (y/n) ")
-                _confirm = confirm.lower().strip()
-                if _confirm not in ("y", "yes"):
+                confirmed = click.confirm(
+                    "Are you sure to delete all jobs?", default=False
+                )
+                if not confirmed:
                     print("User cancelled operation, abort!")
                     sys.exit(0)
         else:
@@ -2533,9 +3251,10 @@ class DeleteJobs(Command):
                     job_id = job_info["job_id"]
                     job_id_list.append(job_id)
             if not assume_yes:
-                confirm = input("Are you sure to delete all jobs ? (y/n) ")
-                _confirm = confirm.lower().strip()
-                if _confirm not in ("y", "yes"):
+                confirmed = click.confirm(
+                    "Are you sure to delete all jobs?", default=False
+                )
+                if not confirmed:
                     print("User cancelled operation, abort!")
                     sys.exit(0)
         else:
@@ -3068,6 +3787,50 @@ class GetUsers(Lister):
             dest="user_name",
             help="Filter users by user name",
         )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter user_name=admin --filter is_enabled=true",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'admin%%' or --search '%%test%%'. "
+            "Searches: user_name, description",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -3083,17 +3846,46 @@ class GetUsers(Lister):
             "description",
         ]
 
-        # Build filters if user_name is provided
-        filters = None
+        # Build filters from --user-name and --filter key=value pairs
+        filters = {}
         if parsed_args.user_name:
-            filters = {"user_name": parsed_args.user_name}
+            filters["user_name"] = parsed_args.user_name
+        extra_filters = CommandHelper.parse_filters(parsed_args.filters)
+        if extra_filters:
+            filters.update(extra_filters)
+        filters = filters if filters else None
+
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
 
         status_code, reason, text, result = self.app.client.get_users(
-            filters=filters
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
         )
         json_results = CommandHelper.check_results(
             resource, "get_users", status_code, reason, text
         )
+
+        # Handle paginated response
+        is_paginated = False
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            items = json_results.get("items", [])
+            json_results = {item.get("id", ""): item for item in items}
 
         # Sort roles alphabetically for display and format other fields
         if json_results:
@@ -3120,6 +3912,12 @@ class GetUsers(Lister):
         )
         if not json_results:
             self.app.stdout.write("No users found\n")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total users: {len(json_results)}\n"
         return table_values
@@ -3325,6 +4123,40 @@ class GetRoles(Lister):
             dest="role_name",
             help="Filter roles by role name",
         )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'admin%%' or --search '%%user%%'. "
+            "Searches: role_name, description",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -3336,17 +4168,49 @@ class GetRoles(Lister):
         if parsed_args.role_name:
             filters = {"role_name": parsed_args.role_name}
 
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
         status_code, reason, text, result = self.app.client.get_roles(
-            filters=filters
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
         )
         json_results = CommandHelper.check_results(
             resource, "get_roles", status_code, reason, text
         )
+
+        # Handle paginated response
+        is_paginated = False
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            items = json_results.get("items", [])
+            json_results = {item.get("id", ""): item for item in items}
+
         table_values = CommandHelper.get_table_list_data(
             json_results, header_list, is_dict=True
         )
         if not json_results:
             self.app.stdout.write("No roles found\n")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total roles: {len(json_results)}\n"
         return table_values
@@ -3398,8 +4262,30 @@ class GetLoginLogs(Lister):
         parser.add_argument(
             "--user-name", type=str, default=None, help="User name"
         )
-        parser.add_argument("--limit", type=int, default=100, help="Limit")
-        parser.add_argument("--offset", type=int, default=0, help="Offset")
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -3425,30 +4311,57 @@ class GetLoginLogs(Lister):
             "failure_reason",
         ]
 
-        # If --all is specified, set limit to a very large number
-        limit = parsed_args.limit
-        offset = parsed_args.offset
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
 
         status_code, reason, text, result = self.app.client.get_login_logs(
-            user_id, user_name, limit, offset
+            user_id=user_id,
+            user_name=user_name,
+            pagination=pagination,
+            sort=sort,
         )
         json_results = CommandHelper.check_results(
             resource, "get_login_logs", status_code, reason, text
         )
 
-        # Handle both list and dict formats for backward compatibility
-        if isinstance(json_results, list):
-            # Convert list to dict format for table display
-            table_data = {}
-            for i, log_entry in enumerate(json_results):
-                table_data[f"Log {i + 1}"] = log_entry
-            json_results = table_data
+        # Handle paginated response
+        is_paginated = False
+        page_info = {}
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            log_list = json_results.get("items", [])
+        else:
+            log_list = json_results if isinstance(json_results, list) else []
+
+        # Convert list to dict format for table display
+        table_data = {}
+        for i, log_entry in enumerate(log_list):
+            table_data[f"Log {i + 1}"] = log_entry
+        json_results = table_data
 
         table_values = CommandHelper.get_table_list_data(
             json_results, header_list, is_dict=True
         )
         if not json_results:
             self.app.stdout.write("No login logs found\n")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total login logs: {len(json_results)}\n"
         return table_values
@@ -3504,8 +4417,7 @@ class ClearLoginLogs(Command):
 
         # Confirmation
         if not force:
-            confirm = input(f"{msg} [y/N]: ")
-            if confirm.lower() != "y":
+            if not click.confirm(msg, default=False):
                 self.app.stdout.write("Operation cancelled\n")
                 return None
 
@@ -3684,27 +4596,107 @@ class GetProjects(Lister):
         parser.add_argument(
             "--name", type=str, dest="name", help="Filter projects by name"
         )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), e.g. --filter name=default",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'default%%' or --search '%%project%%'. "
+            "Searches: name, description",
+        )
         return parser
 
     def take_action(self, parsed_args):
         resource = self.group
         header_list = ["id", "name", "description", "created_at", "updated_at"]
 
-        filters = None
+        # Build filters from --name and --filter key=value pairs
+        filters = {}
         if parsed_args.name:
-            filters = {"name": parsed_args.name}
+            filters["name"] = parsed_args.name
+        extra_filters = CommandHelper.parse_filters(parsed_args.filters)
+        if extra_filters:
+            filters.update(extra_filters)
+        filters = filters if filters else None
+
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
 
         status_code, reason, text, result = self.app.client.get_projects(
-            filters=filters
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
         )
         json_results = CommandHelper.check_results(
             resource, "get_projects", status_code, reason, text
         )
+
+        # Handle paginated response
+        is_paginated = False
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            items = json_results.get("items", [])
+            json_results = {item.get("id", ""): item for item in items}
+
         table_values = CommandHelper.get_table_list_data(
             json_results, header_list, is_dict=True
         )
         if not json_results:
             self.app.stdout.write("No projects found\n")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total projects: {len(json_results)}\n"
         return table_values
@@ -3900,9 +4892,13 @@ class GetSystemHealth(Lister):
             else "offline"
         )
         print(f"\nOverall System Status: {overall_status}")
-        print(
-            f"Last Heartbeat: {json_results.get('heartbeat_timestamp', 'N/A')}"
-        )
+        heartbeat_ts = json_results.get("heartbeat_timestamp")
+        if heartbeat_ts is not None:
+            heartbeat_dt = datetime.fromtimestamp(float(heartbeat_ts))
+            heartbeat_str = heartbeat_dt.strftime("%Y-%m-%d %H:%M:%S.%f")[:-2]
+            print(f"Last Heartbeat: {heartbeat_str} ({heartbeat_ts})")
+        else:
+            print("Last Heartbeat: N/A")
         print("\nComponent Details:")
 
         return table_values
@@ -3969,6 +4965,1390 @@ class GetJobStats(Lister):
             stats_list, header_list, is_dict=False
         )
         return table_values
+
+
+class GetSystemStats(Lister):
+    """Get system statistics (process + host CPU/memory/disk)."""
+
+    group = QcosShell.CMD_GROUP_METRICS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+
+        status_code, reason, text, result = self.app.client.get_system_stats()
+
+        json_results = CommandHelper.check_results(
+            resource, "get_system_stats", status_code, reason, text
+        )
+        header_list = ["SYSTEM_METRICS", "VALUE"]
+
+        stats_list = [
+            {header_list[0]: key, header_list[1]: value}
+            for key, value in json_results.items()
+        ]
+
+        table_values = CommandHelper.get_table_list_data(
+            stats_list, header_list, is_dict=False
+        )
+        return table_values
+
+
+# Proxy commands
+class ListProxies(Lister):
+    """List reverse-proxy upstream health status."""
+
+    group = QcosShell.CMD_GROUP_PROXY
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+
+        status_code, reason, text, result = self.app.client.list_proxies()
+        json_results = CommandHelper.check_results(
+            resource, "list_proxies", status_code, reason, text
+        )
+
+        if "targets" not in json_results:
+            raise errors.GenericException(
+                "Invalid response format: 'targets' field is missing"
+            )
+
+        header_list = [
+            "NAME",
+            "STATUS",
+            "ENABLED",
+            "HEALTHY",
+            "LATENCY_MS",
+            "BASE_URL",
+            "PATH",
+            "DETAIL",
+        ]
+
+        stats_list = [
+            {
+                "NAME": item.get("name", ""),
+                "STATUS": item.get("status", ""),
+                "ENABLED": item.get("enabled", False),
+                "HEALTHY": item.get("healthy", False),
+                "LATENCY_MS": (
+                    item.get("latency_ms")
+                    if item.get("latency_ms") is not None
+                    else "-"
+                ),
+                "BASE_URL": item.get("base_url", ""),
+                "PATH": item.get("path", ""),
+                "DETAIL": item.get("detail", ""),
+            }
+            for item in json_results["targets"]
+        ]
+
+        table_values = CommandHelper.get_table_list_data(
+            stats_list, header_list, is_dict=False
+        )
+        return table_values
+
+
+class GetProxy(ShowOne):
+    """Get one reverse-proxy upstream by name."""
+
+    group = QcosShell.CMD_GROUP_PROXY
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "proxy_name",
+            type=str,
+            metavar="PROXY_NAME",
+            help="Proxy name shown by list-proxies, e.g. prometheus",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        status_code, reason, text, result = self.app.client.get_proxy(
+            parsed_args.proxy_name
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_proxy", status_code, reason, text
+        )
+        return CommandHelper.get_table_data(json_results, keep_value_none=True)
+
+
+# Alerts commands
+def _get_alerts(client):
+    """Get alerts and report a disabled Alertmanager consistently."""
+    alerts = client.get_alerts()
+    if alerts is None:
+        print("alert manager is disabled")
+        return None
+    if not isinstance(alerts, list):
+        raise errors.GenericException(
+            "Invalid response format: expected a list of alerts"
+        )
+    return alerts
+
+
+class ListAlerts(Lister):
+    """List current alerts from Alertmanager."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        return parser
+
+    def take_action(self, parsed_args):
+        alerts = _get_alerts(self.app.client)
+        if alerts is None:
+            return (), ()
+
+        header_list = [
+            "FINGERPRINT",
+            "ALERTNAME",
+            "SEVERITY",
+            "INSTANCE",
+            "STATUS",
+            "STARTS_AT",
+            "ENDS_AT",
+            "SUMMARY",
+        ]
+        stats_list = []
+        for alert in alerts:
+            labels = alert.get("labels") or {}
+            annotations = alert.get("annotations") or {}
+            status = alert.get("status") or {}
+            stats_list.append({
+                "FINGERPRINT": alert.get("fingerprint", ""),
+                "ALERTNAME": labels.get("alertname", ""),
+                "SEVERITY": labels.get("severity", ""),
+                "INSTANCE": labels.get("instance", ""),
+                "STATUS": status.get("state", ""),
+                "STARTS_AT": alert.get("startsAt", ""),
+                "ENDS_AT": alert.get("endsAt", ""),
+                "SUMMARY": annotations.get(
+                    "summary", annotations.get("description", "")
+                ),
+            })
+
+        table_values = CommandHelper.get_table_list_data(
+            stats_list, header_list, is_dict=False
+        )
+        if not alerts:
+            print("No alerts found")
+        else:
+            self.extra_messages = f"Total alerts: {len(alerts)}\n"
+        return table_values
+
+
+class ShowAlerts(ShowOne):
+    """Show details of an Alertmanager alert by fingerprint."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "fingerprint",
+            type=str,
+            help="Alert fingerprint shown by list-alerts",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        alerts = _get_alerts(self.app.client)
+        if alerts is None:
+            return (), ()
+
+        fingerprint = parsed_args.fingerprint
+        alert = next(
+            (
+                item
+                for item in alerts
+                if item.get("fingerprint") == fingerprint
+            ),
+            None,
+        )
+        if alert is None:
+            raise errors.GenericException(
+                f"Alert with fingerprint '{fingerprint}' not found"
+            )
+        return CommandHelper.get_table_data(alert, keep_value_none=True)
+
+
+# Alert rule commands
+def _parse_key_value_pairs(items, arg_name):
+    """Parse a list of KEY=VALUE strings into a dict.
+
+    Args:
+        items: list of "KEY=VALUE" strings, or None
+        arg_name: argument name used in error messages
+
+    Returns:
+        dict of parsed pairs, or None when items is empty
+    """
+    if not items:
+        return None
+    result = {}
+    for item in items:
+        if "=" not in item:
+            raise errors.InvalidArguments(
+                f"Invalid {arg_name} format: '{item}'. Must be 'key=value'"
+            )
+        key, value = item.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise errors.InvalidArguments(
+                f"Invalid {arg_name} format: '{item}'. Empty key"
+            )
+        result[key] = value.strip()
+    return result
+
+
+def _parse_json_object(raw_value, arg_name):
+    """Parse a JSON object string argument.
+
+    Args:
+        raw_value: JSON string
+        arg_name: argument name used in error messages
+
+    Returns:
+        Parsed dict
+    """
+    try:
+        value = json.loads(raw_value)
+    except json.decoder.JSONDecodeError as exc:
+        raise errors.InvalidArguments(
+            f"Invalid argument: {arg_name} (must be a JSON object)"
+        ) from exc
+    if not isinstance(value, dict):
+        raise errors.InvalidArguments(
+            f"Invalid argument: {arg_name} (must be a JSON object)"
+        )
+    return value
+
+
+def _build_rule_labels(parsed_args):
+    """Build the labels dict from --label and --severity arguments.
+
+    Args:
+        parsed_args: parsed command line arguments
+
+    Returns:
+        labels dict, or None when neither option is given
+    """
+    labels = _parse_key_value_pairs(parsed_args.label, "label")
+    severity = getattr(parsed_args, "severity", None)
+    if severity:
+        labels = labels or {}
+        labels["severity"] = severity
+    return labels
+
+
+class CreateAlertRule(Command):
+    """Create a user alert rule and sync it to Prometheus."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "alert_name",
+            type=str,
+            help="Alert name ([a-zA-Z_][a-zA-Z0-9_]*)",
+        )
+        parser.add_argument(
+            "--group-name",
+            dest="group_name",
+            type=str,
+            required=True,
+            help="Prometheus rule group name",
+        )
+        parser.add_argument(
+            "--expr",
+            dest="expr",
+            type=str,
+            required=True,
+            help="PromQL expression, e.g. 'up == 0'",
+        )
+        parser.add_argument(
+            "--for-duration",
+            dest="for_duration",
+            type=str,
+            default="",
+            help="For duration '<number>[smhdwy]', e.g. 5m; "
+            "empty means 0 (default: empty)",
+        )
+        parser.add_argument(
+            "--severity",
+            dest="severity",
+            type=str,
+            choices=["critical", "warning", "info"],
+            default=None,
+            help="Alert severity stored as labels.severity",
+        )
+        parser.add_argument(
+            "--label",
+            dest="label",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Rule label (can be specified multiple times), "
+            "e.g. --label severity=critical team=quantum",
+        )
+        parser.add_argument(
+            "--annotation",
+            dest="annotation",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Rule annotation (can be specified multiple times), "
+            "e.g. --annotation summary='Device offline'",
+        )
+        parser.add_argument(
+            "--disabled",
+            dest="enabled",
+            action="store_false",
+            default=True,
+            help="Create the rule in disabled state (default: enabled)",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        labels = _build_rule_labels(parsed_args)
+        annotations = _parse_key_value_pairs(
+            parsed_args.annotation, "annotation"
+        )
+
+        status_code, reason, text, result = self.app.client.create_alert_rule(
+            parsed_args.group_name,
+            parsed_args.alert_name,
+            parsed_args.expr,
+            for_duration=parsed_args.for_duration,
+            labels=labels,
+            annotations=annotations,
+            enabled=parsed_args.enabled,
+        )
+        results = CommandHelper.check_results(
+            resource, "create_alert_rule", status_code, reason, text
+        )
+        print(f"Alert rule created: {results.get('id', None)}")
+
+
+class UpdateAlertRule(Command):
+    """Update an alert rule by ID or group_name/alert_name.
+
+    Default rules are read-only except for the enabled flag; use
+    --enable/--disable to toggle them. --label/--annotation replace
+    the whole labels/annotations dicts.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "rule_id",
+            type=str,
+            help="Alert rule ID (UUID) or 'group_name/alert_name'",
+        )
+        parser.add_argument(
+            "--group-name",
+            dest="group_name",
+            type=str,
+            default=None,
+            help="Prometheus rule group name",
+        )
+        parser.add_argument(
+            "--alert-name",
+            dest="alert_name",
+            type=str,
+            default=None,
+            help="Alert name",
+        )
+        parser.add_argument(
+            "--expr",
+            dest="expr",
+            type=str,
+            default=None,
+            help="PromQL expression",
+        )
+        parser.add_argument(
+            "--for-duration",
+            dest="for_duration",
+            type=str,
+            default=None,
+            help="For duration '<number>[smhdwy]', e.g. 5m; pass '' to clear",
+        )
+        parser.add_argument(
+            "--severity",
+            dest="severity",
+            type=str,
+            choices=["critical", "warning", "info"],
+            default=None,
+            help="Alert severity stored as labels.severity",
+        )
+        parser.add_argument(
+            "--label",
+            dest="label",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Rule label (can be specified multiple times, "
+            "replaces all existing labels), "
+            "e.g. --label severity=warning",
+        )
+        parser.add_argument(
+            "--annotation",
+            dest="annotation",
+            nargs="+",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Rule annotation (can be specified multiple times, "
+            "replaces all existing annotations), "
+            "e.g. --annotation summary='Device offline'",
+        )
+        mx = parser.add_mutually_exclusive_group()
+        mx.add_argument(
+            "--enable",
+            dest="enabled",
+            action="store_true",
+            default=None,
+            help="Enable the rule",
+        )
+        mx.add_argument(
+            "--disable",
+            dest="enabled",
+            action="store_false",
+            default=None,
+            help="Disable the rule",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        rule_id = Client.resolve_alert_rule_id(
+            self.app.client, parsed_args.rule_id
+        )
+
+        # labels/annotations: _UNSET when not specified
+        labels = _UNSET
+        if parsed_args.label is not None or parsed_args.severity is not None:
+            labels = _build_rule_labels(parsed_args) or {}
+        annotations = _UNSET
+        if parsed_args.annotation is not None:
+            annotations = (
+                _parse_key_value_pairs(parsed_args.annotation, "annotation")
+                or {}
+            )
+        enabled = _UNSET
+        if parsed_args.enabled is not None:
+            enabled = parsed_args.enabled
+
+        # at least one field must be specified
+        if (
+            parsed_args.group_name is None
+            and parsed_args.alert_name is None
+            and parsed_args.expr is None
+            and parsed_args.for_duration is None
+            and labels is _UNSET
+            and annotations is _UNSET
+            and enabled is _UNSET
+        ):
+            raise errors.InvalidArguments(
+                "At least one field to update must be specified"
+            )
+
+        status_code, reason, text, result = self.app.client.update_alert_rule(
+            rule_id,
+            group_name=(
+                parsed_args.group_name
+                if parsed_args.group_name is not None
+                else _UNSET
+            ),
+            alert_name=(
+                parsed_args.alert_name
+                if parsed_args.alert_name is not None
+                else _UNSET
+            ),
+            expr=(
+                parsed_args.expr if parsed_args.expr is not None else _UNSET
+            ),
+            for_duration=(
+                parsed_args.for_duration
+                if parsed_args.for_duration is not None
+                else _UNSET
+            ),
+            labels=labels,
+            annotations=annotations,
+            enabled=enabled,
+        )
+        results = CommandHelper.check_results(
+            resource, "update_alert_rule", status_code, reason, text
+        )
+        print(f"Alert rule updated: {results.get('id', None)}")
+
+
+class GetAlertRule(ShowOne):
+    """Get alert rule by ID or group_name/alert_name."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "rule_id",
+            type=str,
+            help="Alert rule ID (UUID) or 'group_name/alert_name'",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        rule_id = Client.resolve_alert_rule_id(
+            self.app.client, parsed_args.rule_id
+        )
+
+        status_code, reason, text, result = self.app.client.get_alert_rule(
+            rule_id
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_alert_rule", status_code, reason, text
+        )
+        table_values = CommandHelper.get_table_data(
+            json_results, keep_value_none=True
+        )
+        return table_values
+
+
+class GetAlertRules(Lister):
+    """Get alert rule list (default rules and user rules)."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--group-name",
+            dest="group_name",
+            type=str,
+            default=None,
+            help="Filter by rule group name (exact match)",
+        )
+        parser.add_argument(
+            "--alert-name",
+            dest="alert_name",
+            type=str,
+            default=None,
+            help="Filter by alert name (exact match)",
+        )
+        parser.add_argument(
+            "--severity",
+            dest="severity",
+            type=str,
+            choices=["critical", "warning", "info"],
+            default=None,
+            help="Filter by severity (labels.severity)",
+        )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,alert_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter enabled=true --filter is_default=false",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search '%%cpu%%'. "
+            "Searches: alert_name, group_name, expr",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        header_list = [
+            "id",
+            "group_name",
+            "alert_name",
+            "severity",
+            "enabled",
+            "is_default",
+            "for_duration",
+            "expr",
+        ]
+
+        filters = {}
+        if parsed_args.group_name:
+            filters["group_name"] = parsed_args.group_name
+        if parsed_args.alert_name:
+            filters["alert_name"] = parsed_args.alert_name
+        if parsed_args.severity:
+            filters["severity"] = parsed_args.severity
+        # Merge generic --filter key=value pairs
+        extra_filters = CommandHelper.parse_filters(parsed_args.filters)
+        if extra_filters:
+            filters.update(extra_filters)
+
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
+        status_code, reason, text, result = self.app.client.get_alert_rules(
+            filters=filters if filters else None,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_alert_rules", status_code, reason, text
+        )
+
+        # Handle paginated response
+        is_paginated = False
+        page_info = {}
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            json_results = json_results.get("items", [])
+
+        # Flatten labels.severity for display
+        if json_results:
+            for rule in json_results:
+                rule["severity"] = (rule.get("labels") or {}).get(
+                    "severity", ""
+                )
+        table_values = CommandHelper.get_table_list_data(
+            json_results, header_list
+        )
+        if not json_results:
+            print("No alert rules found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
+        else:
+            self.extra_messages = f"Total alert rules: {len(json_results)}\n"
+        return table_values
+
+
+class DeleteAlertRules(Command):
+    """Delete user alert rules by IDs or group_name/alert_name (batch).
+
+    Accepts a comma-separated list of rule IDs (UUIDs) or
+    'group_name/alert_name' identifiers, or the keyword 'all' to
+    delete all user rules. Default rules cannot be deleted; the
+    corresponding items fail with an explanatory error.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "rule_ids",
+            type=str,
+            help=(
+                "Alert rule IDs or 'group_name/alert_name' to delete. "
+                "Use comma-separated values for multiple, "
+                "or 'all' to delete all alert rules"
+            ),
+        )
+        parser.add_argument(
+            "-y",
+            "--yes",
+            default=False,
+            dest="assume_yes",
+            action="store_true",
+            help="Answer yes for all questions",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        rule_ids_input = parsed_args.rule_ids
+        assume_yes = parsed_args.assume_yes
+
+        rule_id_list = []
+        if rule_ids_input.lower() == "all":
+            # get all alert rule ids
+            status_code, reason, text, result = (
+                self.app.client.get_alert_rules()
+            )
+            json_results = CommandHelper.check_results(
+                resource, "get_alert_rules", status_code, reason, text
+            )
+            if json_results:
+                for rule_info in json_results:
+                    rule_id_list.append(rule_info["id"])
+            if not assume_yes:
+                confirmed = click.confirm(
+                    "Are you sure to delete all alert rules?",
+                    default=False,
+                )
+                if not confirmed:
+                    print("User cancelled operation, abort!")
+                    return
+        else:
+            # parse rule ids/names
+            id_str_list = rule_ids_input.split(",")
+            for item in id_str_list:
+                item = item.strip()
+                if not item:
+                    continue
+                rule_id = Client.resolve_alert_rule_id(self.app.client, item)
+                rule_id_list.append(rule_id)
+
+        if not rule_id_list:
+            print("No alert rules to delete")
+            return
+
+        if not assume_yes and rule_ids_input.lower() != "all":
+            confirmed = click.confirm(
+                f"Are you sure to delete {len(rule_id_list)} alert rule(s)?",
+                default=False,
+            )
+            if not confirmed:
+                print("User cancelled operation, abort!")
+                return
+
+        status_code, reason, text, result = self.app.client.delete_alert_rules(
+            rule_id_list
+        )
+        json_results = CommandHelper.check_results(
+            resource, "delete_alert_rules", status_code, reason, text
+        )
+
+        # print results
+        success_count = 0
+        fail_count = 0
+        if json_results and isinstance(json_results, dict):
+            results = json_results.get("results", [])
+        elif json_results and isinstance(json_results, list):
+            results = json_results
+        else:
+            results = []
+        for r in results:
+            rid = r.get("rule_id", "unknown")
+            if r.get("success"):
+                success_count += 1
+                print(f"Alert rule {rid} deleted successfully")
+            else:
+                fail_count += 1
+                print(
+                    f"Alert rule {rid} delete failed: "
+                    f"{r.get('error', 'unknown error')}"
+                )
+        print(f"Total: {success_count} succeeded, {fail_count} failed")
+
+
+# Alert target commands
+class CreateAlertTarget(Command):
+    """Create an alert notification target.
+
+    The config JSON keys depend on the target type:
+    email requires smtp_host, smtp_from, receivers (optional:
+    smtp_port, smtp_username, smtp_password, use_tls, use_ssl);
+    dingtalk requires webhook_url (optional: secret, at_mobiles,
+    at_all, rate_limit_per_minute); webhook requires url
+    (optional: method, headers).
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument("name", type=str, help="Target name (unique)")
+        parser.add_argument(
+            "--type",
+            dest="target_type",
+            type=str,
+            required=True,
+            choices=["email", "dingtalk", "webhook"],
+            help="Target type",
+        )
+        parser.add_argument(
+            "--config",
+            dest="config",
+            type=str,
+            required=True,
+            help="Target configuration as a JSON object string, e.g. "
+            '\'{"webhook_url": "https://oapi.dingtalk.com/robot/..."}\'',
+        )
+        parser.add_argument(
+            "--enable",
+            dest="enabled",
+            action="store_true",
+            default=False,
+            help="Enable the target on creation (default: disabled)",
+        )
+        parser.add_argument(
+            "--template",
+            dest="template",
+            type=str,
+            default=None,
+            help="Notification content template ($var syntax); "
+            "empty uses the default template",
+        )
+        parser.add_argument(
+            "--subject-template",
+            dest="subject_template",
+            type=str,
+            default=None,
+            help="Email subject template ($var syntax)",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        config = _parse_json_object(parsed_args.config, "config")
+
+        status_code, reason, text, result = (
+            self.app.client.create_alert_target(
+                parsed_args.name,
+                parsed_args.target_type,
+                enabled=parsed_args.enabled,
+                config=config,
+                template=parsed_args.template,
+                subject_template=parsed_args.subject_template,
+            )
+        )
+        results = CommandHelper.check_results(
+            resource, "create_alert_target", status_code, reason, text
+        )
+        print(f"Alert target created: {results.get('id', None)}")
+
+
+class UpdateAlertTarget(Command):
+    """Update an alert notification target by ID or name.
+
+    --config replaces the whole configuration dict. Secret values
+    submitted with the mask placeholder '********' keep their stored
+    value. For nullable template fields, use --<key> to update the
+    value, or --unset-<key> to clear it.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "target_id",
+            type=str,
+            help="Alert target ID (UUID) or target name",
+        )
+        parser.add_argument(
+            "--name", type=str, default=None, help="Target name"
+        )
+        parser.add_argument(
+            "--type",
+            dest="target_type",
+            type=str,
+            default=None,
+            choices=["email", "dingtalk", "webhook"],
+            help="Target type",
+        )
+        parser.add_argument(
+            "--config",
+            dest="config",
+            type=str,
+            default=None,
+            help="Target configuration as a JSON object string "
+            "(replaces existing config)",
+        )
+        mx = parser.add_mutually_exclusive_group()
+        mx.add_argument(
+            "--enable",
+            dest="enabled",
+            action="store_true",
+            default=None,
+            help="Enable the target",
+        )
+        mx.add_argument(
+            "--disable",
+            dest="enabled",
+            action="store_false",
+            default=None,
+            help="Disable the target",
+        )
+        # template: --template vs --unset-template
+        mx = parser.add_mutually_exclusive_group()
+        mx.add_argument(
+            "--template",
+            dest="template",
+            type=str,
+            default=None,
+            help="Notification content template ($var syntax)",
+        )
+        mx.add_argument(
+            "--unset-template",
+            dest="unset_template",
+            action="store_true",
+            default=False,
+            help="Unset the content template "
+            "(fall back to the default template)",
+        )
+        # subject_template: --subject-template vs --unset-subject-template
+        mx = parser.add_mutually_exclusive_group()
+        mx.add_argument(
+            "--subject-template",
+            dest="subject_template",
+            type=str,
+            default=None,
+            help="Email subject template ($var syntax)",
+        )
+        mx.add_argument(
+            "--unset-subject-template",
+            dest="unset_subject_template",
+            action="store_true",
+            default=False,
+            help="Unset the email subject template",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        target_id = Client.resolve_alert_target_id(
+            self.app.client, parsed_args.target_id
+        )
+
+        # config: parse JSON when specified
+        config = _UNSET
+        if parsed_args.config is not None:
+            config = _parse_json_object(parsed_args.config, "config")
+
+        # enabled: update or omit
+        enabled = _UNSET
+        if parsed_args.enabled is not None:
+            enabled = parsed_args.enabled
+
+        # template: update, unset, or omit
+        template = _UNSET
+        if parsed_args.unset_template:
+            template = None
+        elif parsed_args.template is not None:
+            template = parsed_args.template
+
+        # subject_template: update, unset, or omit
+        subject_template = _UNSET
+        if parsed_args.unset_subject_template:
+            subject_template = None
+        elif parsed_args.subject_template is not None:
+            subject_template = parsed_args.subject_template
+
+        # at least one field must be specified
+        if (
+            parsed_args.name is None
+            and parsed_args.target_type is None
+            and config is _UNSET
+            and enabled is _UNSET
+            and template is _UNSET
+            and subject_template is _UNSET
+        ):
+            raise errors.InvalidArguments(
+                "At least one field to update must be specified"
+            )
+
+        status_code, reason, text, result = (
+            self.app.client.update_alert_target(
+                target_id,
+                name=(
+                    parsed_args.name
+                    if parsed_args.name is not None
+                    else _UNSET
+                ),
+                target_type=(
+                    parsed_args.target_type
+                    if parsed_args.target_type is not None
+                    else _UNSET
+                ),
+                enabled=enabled,
+                config=config,
+                template=template,
+                subject_template=subject_template,
+            )
+        )
+        results = CommandHelper.check_results(
+            resource, "update_alert_target", status_code, reason, text
+        )
+        print(f"Alert target updated: {results.get('id', None)}")
+
+
+class GetAlertTarget(ShowOne):
+    """Get alert notification target by ID or name.
+
+    Secret config values are masked by the server.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "target_id",
+            type=str,
+            help="Alert target ID (UUID) or target name",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        target_id = Client.resolve_alert_target_id(
+            self.app.client, parsed_args.target_id
+        )
+
+        status_code, reason, text, result = self.app.client.get_alert_target(
+            target_id
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_alert_target", status_code, reason, text
+        )
+        table_values = CommandHelper.get_table_data(
+            json_results, keep_value_none=True
+        )
+        return table_values
+
+
+class GetAlertTargets(Lister):
+    """Get alert notification target list (secrets masked)."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--name",
+            dest="name",
+            type=str,
+            default=None,
+            help="Filter by target name (exact match)",
+        )
+        parser.add_argument(
+            "--type",
+            dest="target_type",
+            type=str,
+            choices=["email", "dingtalk", "webhook"],
+            default=None,
+            help="Filter by target type",
+        )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), e.g. --filter enabled=true",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search '%%ops%%'. "
+            "Searches: name, target_type",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        header_list = [
+            "id",
+            "name",
+            "target_type",
+            "enabled",
+            "config",
+        ]
+
+        filters = {}
+        if parsed_args.name:
+            filters["name"] = parsed_args.name
+        if parsed_args.target_type:
+            filters["target_type"] = parsed_args.target_type
+        # Merge generic --filter key=value pairs
+        extra_filters = CommandHelper.parse_filters(parsed_args.filters)
+        if extra_filters:
+            filters.update(extra_filters)
+
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
+        status_code, reason, text, result = self.app.client.get_alert_targets(
+            filters=filters if filters else None,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
+        )
+        json_results = CommandHelper.check_results(
+            resource, "get_alert_targets", status_code, reason, text
+        )
+
+        # Handle paginated response
+        is_paginated = False
+        page_info = {}
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            json_results = json_results.get("items", [])
+
+        # Render config dicts as compact JSON for the table
+        if json_results:
+            for target in json_results:
+                if isinstance(target.get("config"), dict):
+                    target["config"] = json.dumps(
+                        target["config"], ensure_ascii=False
+                    )
+        table_values = CommandHelper.get_table_list_data(
+            json_results, header_list
+        )
+        if not json_results:
+            print("No alert targets found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
+        else:
+            self.extra_messages = f"Total alert targets: {len(json_results)}\n"
+        return table_values
+
+
+class DeleteAlertTargets(Command):
+    """Delete alert notification targets by IDs or names (batch).
+
+    Accepts a comma-separated list of target IDs (UUIDs) or names,
+    or the keyword 'all' to delete all alert targets.
+    """
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "target_ids",
+            type=str,
+            help=(
+                "Alert target IDs or names to delete. "
+                "Use comma-separated values for multiple, "
+                "or 'all' to delete all alert targets"
+            ),
+        )
+        parser.add_argument(
+            "-y",
+            "--yes",
+            default=False,
+            dest="assume_yes",
+            action="store_true",
+            help="Answer yes for all questions",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        target_ids_input = parsed_args.target_ids
+        assume_yes = parsed_args.assume_yes
+
+        target_id_list = []
+        if target_ids_input.lower() == "all":
+            # get all alert target ids
+            status_code, reason, text, result = (
+                self.app.client.get_alert_targets()
+            )
+            json_results = CommandHelper.check_results(
+                resource, "get_alert_targets", status_code, reason, text
+            )
+            if json_results:
+                for target_info in json_results:
+                    target_id_list.append(target_info["id"])
+            if not assume_yes:
+                confirmed = click.confirm(
+                    "Are you sure to delete all alert targets?",
+                    default=False,
+                )
+                if not confirmed:
+                    print("User cancelled operation, abort!")
+                    return
+        else:
+            # parse target ids/names
+            id_str_list = target_ids_input.split(",")
+            for item in id_str_list:
+                item = item.strip()
+                if not item:
+                    continue
+                target_id = Client.resolve_alert_target_id(
+                    self.app.client, item
+                )
+                target_id_list.append(target_id)
+
+        if not target_id_list:
+            print("No alert targets to delete")
+            return
+
+        if not assume_yes and target_ids_input.lower() != "all":
+            confirmed = click.confirm(
+                f"Are you sure to delete {len(target_id_list)} "
+                "alert target(s)?",
+                default=False,
+            )
+            if not confirmed:
+                print("User cancelled operation, abort!")
+                return
+
+        status_code, reason, text, result = (
+            self.app.client.delete_alert_targets(target_id_list)
+        )
+        json_results = CommandHelper.check_results(
+            resource, "delete_alert_targets", status_code, reason, text
+        )
+
+        # print results
+        success_count = 0
+        fail_count = 0
+        if json_results and isinstance(json_results, dict):
+            results = json_results.get("results", [])
+        elif json_results and isinstance(json_results, list):
+            results = json_results
+        else:
+            results = []
+        for r in results:
+            tid = r.get("target_id", "unknown")
+            if r.get("success"):
+                success_count += 1
+                print(f"Alert target {tid} deleted successfully")
+            else:
+                fail_count += 1
+                print(
+                    f"Alert target {tid} delete failed: "
+                    f"{r.get('error', 'unknown error')}"
+                )
+        print(f"Total: {success_count} succeeded, {fail_count} failed")
+
+
+class TestAlertTarget(Command):
+    """Send a test notification to a stored alert target."""
+
+    group = QcosShell.CMD_GROUP_ALERTS
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "target_id",
+            type=str,
+            help="Alert target ID (UUID) or target name",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        resource = self.group
+        target_id = Client.resolve_alert_target_id(
+            self.app.client, parsed_args.target_id
+        )
+
+        status_code, reason, text, result = self.app.client.test_alert_target(
+            target_id
+        )
+        json_results = CommandHelper.check_results(
+            resource, "test_alert_target", status_code, reason, text
+        )
+        if json_results.get("success"):
+            print(f"Test notification sent to target {target_id}")
+        else:
+            print(
+                f"Test notification to target {target_id} failed: "
+                f"{json_results.get('error', 'unknown error')}"
+            )
 
 
 # Flavor commands
@@ -4429,6 +6809,50 @@ class GetFlavors(Lister):
             help="Filter by flavor name(s) (exact match, "
             "space-separated for multiple)",
         )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter name=g1.all --filter is_public=true",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'g1%%' or --search '%%all%%'. "
+            "Searches: name, description",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -4456,12 +6880,43 @@ class GetFlavors(Lister):
             filters["flavor_ids"] = parsed_args.flavor_ids
         if parsed_args.flavor_names:
             filters["flavor_names"] = parsed_args.flavor_names
+        # Merge generic --filter key=value pairs
+        extra_filters = CommandHelper.parse_filters(parsed_args.filters)
+        if extra_filters:
+            filters.update(extra_filters)
+
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
         status_code, reason, text, result = self.app.client.get_flavors(
-            filters=filters if filters else None
+            filters=filters if filters else None,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
         )
         json_results = CommandHelper.check_results(
             resource, "get_flavors", status_code, reason, text
         )
+
+        # Handle paginated response
+        is_paginated = False
+        page_info = {}
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            json_results = json_results.get("items", [])
+
         # Resolve device group IDs to names for display
         if json_results:
             for flavor in json_results:
@@ -4477,6 +6932,12 @@ class GetFlavors(Lister):
         )
         if not json_results:
             print("No flavors found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total flavors: {len(json_results)}\n"
         return table_values
@@ -4529,8 +6990,10 @@ class DeleteFlavors(Command):
                 for flavor_info in json_results:
                     flavor_id_list.append(flavor_info["id"])
             if not assume_yes:
-                confirm = input("Are you sure to delete all flavors? (y/n) ")
-                if confirm.lower().strip() not in ("y", "yes"):
+                confirmed = click.confirm(
+                    "Are you sure to delete all flavors?", default=False
+                )
+                if not confirmed:
                     print("User cancelled operation, abort!")
                     return
         else:
@@ -4548,11 +7011,11 @@ class DeleteFlavors(Command):
             return
 
         if not assume_yes and flavor_ids_input.lower() != "all":
-            confirm = input(
-                f"Are you sure to delete {len(flavor_id_list)} "
-                f"flavor(s)? (y/n) "
+            confirmed = click.confirm(
+                f"Are you sure to delete {len(flavor_id_list)} flavor(s)?",
+                default=False,
             )
-            if confirm.lower().strip() not in ("y", "yes"):
+            if not confirmed:
                 print("User cancelled operation, abort!")
                 return
 
@@ -4845,6 +7308,50 @@ class GetDeviceGroups(Lister):
             help="Filter by device group name(s) (exact match, "
             "space-separated for multiple)",
         )
+        parser.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            help="Server-side pagination: page number (1-based)",
+        )
+        parser.add_argument(
+            "--page-size",
+            dest="page_size",
+            type=int,
+            default=None,
+            help="Server-side pagination: items per page "
+            "(use -1 for unlimited)",
+        )
+        parser.add_argument(
+            "--sort",
+            dest="sort",
+            type=str,
+            default=None,
+            help="Server-side sort fields (comma separated), "
+            "prefix '-' for descending. "
+            "e.g. --sort=-created_at,job_name",
+        )
+        parser.add_argument(
+            "--filter",
+            dest="filters",
+            action="append",
+            type=str,
+            default=None,
+            metavar="KEY=VALUE",
+            help="Server-side filter (repeatable), "
+            "e.g. --filter name=my-group --filter is_public=true",
+        )
+        parser.add_argument(
+            "--search",
+            dest="search",
+            type=str,
+            default=None,
+            help="Global search keyword with SQL LIKE wildcards. "
+            "Use %% for multi-char, _ for single-char. "
+            "e.g. --search 'my%%' or --search '%%group%%'. "
+            "Searches: name, description",
+        )
         return parser
 
     def take_action(self, parsed_args):
@@ -4867,17 +7374,54 @@ class GetDeviceGroups(Lister):
             filters["group_ids"] = parsed_args.group_ids
         if parsed_args.group_names:
             filters["group_names"] = parsed_args.group_names
+        # Merge generic --filter key=value pairs
+        extra_filters = CommandHelper.parse_filters(parsed_args.filters)
+        if extra_filters:
+            filters.update(extra_filters)
+
+        # Build pagination and sort params
+        pagination = None
+        if parsed_args.page:
+            pagination = {
+                "page": parsed_args.page,
+                "page_size": parsed_args.page_size or 50,
+            }
+        sort = (
+            [s.strip() for s in parsed_args.sort.split(",")]
+            if parsed_args.sort
+            else None
+        )
+        CommandHelper.disable_cliff_sort(parsed_args)
+
         status_code, reason, text, result = self.app.client.get_device_groups(
-            filters=filters if filters else None
+            filters=filters if filters else None,
+            pagination=pagination,
+            sort=sort,
+            search=parsed_args.search,
         )
         json_results = CommandHelper.check_results(
             resource, "get_device_groups", status_code, reason, text
         )
+
+        # Handle paginated response
+        is_paginated = False
+        page_info = {}
+        if isinstance(json_results, dict) and "items" in json_results:
+            is_paginated = True
+            page_info = json_results
+            json_results = json_results.get("items", [])
+
         table_values = CommandHelper.get_table_list_data(
             json_results, header_list
         )
         if not json_results:
             print("No device groups found")
+        elif is_paginated:
+            self.extra_messages = (
+                f"Page {page_info.get('page', '?')}/"
+                f"{page_info.get('total_pages', '?')}, "
+                f"Total: {page_info.get('total', '?')}\n"
+            )
         else:
             self.extra_messages = f"Total device groups: {len(json_results)}\n"
         return table_values
@@ -4933,10 +7477,10 @@ class DeleteDeviceGroups(Command):
                 for group_info in json_results:
                     group_id_list.append(group_info["id"])
             if not assume_yes:
-                confirm = input(
-                    "Are you sure to delete all device groups? (y/n) "
+                confirmed = click.confirm(
+                    "Are you sure to delete all device groups?", default=False
                 )
-                if confirm.lower().strip() not in ("y", "yes"):
+                if not confirmed:
                     print("User cancelled operation, abort!")
                     return
         else:
@@ -4956,11 +7500,12 @@ class DeleteDeviceGroups(Command):
             return
 
         if not assume_yes and group_ids_input.lower() != "all":
-            confirm = input(
+            confirmed = click.confirm(
                 f"Are you sure to delete {len(group_id_list)} "
-                f"device group(s)? (y/n) "
+                "device group(s)?",
+                default=False,
             )
-            if confirm.lower().strip() not in ("y", "yes"):
+            if not confirmed:
                 print("User cancelled operation, abort!")
                 return
 
@@ -4994,6 +7539,404 @@ class DeleteDeviceGroups(Command):
         print(f"Total: {success_count} succeeded, {fail_count} failed")
 
 
+# AI Agent commands
+def _print_ai_stream(response, show_tool_events=False):
+    """Consume an SSE streaming response and print the assistant text.
+
+    Args:
+        response: requests.Response with stream=True
+        show_tool_events: also print tool call/result markers
+
+    Returns:
+        The final session_id extracted from done events, or None
+    """
+    session_id = None
+    try:
+        for raw_line in response.iter_lines(decode_unicode=True):
+            if not raw_line or not raw_line.startswith("data: "):
+                continue
+            try:
+                event = json.loads(raw_line[6:])
+            except json.JSONDecodeError:
+                continue
+            event_type = event.get("type")
+            if event_type == "chunk":
+                delta = event.get("delta", "")
+                sys.stdout.write(delta)
+                sys.stdout.flush()
+            elif event_type == "tool_call" and show_tool_events:
+                tool = event.get("tool", "")
+                print(f"\n[tool call: {tool}]")
+            elif event_type == "tool_result" and show_tool_events:
+                tool = event.get("tool", "")
+                print(f"[tool result: {tool}]")
+            elif event_type == "done":
+                # The backend sends the session ID in the "message_id"
+                # field of the done event; accept both spellings.
+                session_id = event.get("session_id") or event.get("message_id")
+            elif event_type == "error":
+                message = event.get("error", "unknown error")
+                raise errors.GenericException(f"AI error: {message}")
+    finally:
+        response.close()
+    sys.stdout.write("\n")
+    sys.stdout.flush()
+    return session_id
+
+
+class AiModels(Command):
+    """List AI models configured on the server."""
+
+    group = QcosShell.CMD_GROUP_AI
+
+    def take_action(self, parsed_args):
+        info = _fetch_ai_models(self.app.client)
+        default_id = info.get("default_model_id")
+        models = info.get("models", [])
+        if not models:
+            print("No AI models configured.")
+            return
+        for m in models:
+            marker = "*" if m.get("id") == default_id else " "
+            vision = "vision" if m.get("supports_vision") else "text-only"
+            print(
+                f"{marker} {m.get('id')}: {m.get('display_name')}  "
+                f"(model={m.get('model')}, {vision})"
+            )
+        print("(* = default model)")
+
+
+def _fetch_ai_models(client):
+    """Fetch the server model list with a clear old-server error.
+
+    Older servers have no /v1/ai/models endpoint; explicit model
+    selection must fail with an upgrade hint instead of silently
+    retrying without the model.
+    """
+    try:
+        return client.ai_list_models()
+    except errors.GenericException as exc:
+        if "status_code: 404" in str(exc):
+            raise errors.GenericException(
+                "This server does not support AI model selection "
+                "(/v1/ai/models returned 404). Upgrade the QCOS server "
+                "or omit the model option to use the server default."
+            ) from exc
+        raise
+
+
+def _validate_model_id(models_info, model_id):
+    """Validate an explicit model ID against the server whitelist."""
+    ids = [m.get("id") for m in models_info.get("models", [])]
+    if model_id not in ids:
+        available = ", ".join(str(i) for i in ids) or "<none>"
+        raise errors.GenericException(
+            f"Unknown AI model id: {model_id}. Available: {available}"
+        )
+
+
+class AiAsk(Command):
+    """Ask the AI agent a single question."""
+
+    group = QcosShell.CMD_GROUP_AI
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "message",
+            type=str,
+            nargs="+",
+            help="Question text for the AI agent",
+        )
+        parser.add_argument(
+            "--session-id",
+            type=str,
+            default=None,
+            help="Continue an existing AI chat session",
+        )
+        parser.add_argument(
+            "--model",
+            type=str,
+            default=None,
+            help="Configured AI model ID (see ai-models)",
+        )
+        parser.add_argument(
+            "--no-rag",
+            action="store_true",
+            default=False,
+            help="Disable RAG retrieval for this question",
+        )
+        parser.add_argument(
+            "--show-tools",
+            action="store_true",
+            default=False,
+            help="Show tool call/result markers in the output",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        message = " ".join(parsed_args.message)
+        model_id = parsed_args.model
+        if model_id is not None:
+            # Explicit selection: validate against the server first.
+            _validate_model_id(_fetch_ai_models(self.app.client), model_id)
+        response = self.app.client.ai_chat_stream(
+            message=message,
+            session_id=parsed_args.session_id,
+            enable_rag=not parsed_args.no_rag,
+            model_id=model_id,
+        )
+        _print_ai_stream(response, show_tool_events=parsed_args.show_tools)
+
+
+class AiChat(Command):
+    """Interactive multi-turn chat with the AI agent."""
+
+    group = QcosShell.CMD_GROUP_AI
+
+    REPL_HELP = (
+        "Commands:\n"
+        "  /new [title]      Start a new session (resets to the "
+        "default model)\n"
+        "  /list             List my sessions\n"
+        "  /use <id>         Switch to an existing session (restores "
+        "its model)\n"
+        "  /history          Show messages of the current session\n"
+        "  /delete <id>      Delete a session\n"
+        "  /model            List available models and the current "
+        "selection\n"
+        "  /model <id>       Select a model for subsequent messages\n"
+        "  /model default    Select the server default model\n"
+        "  /rag on|off       Toggle RAG retrieval\n"
+        "  /tools on|off     Toggle tool call/result markers\n"
+        "  /help             Show this help\n"
+        "  /exit             Quit the chat\n"
+        "Any other input is sent as a chat message."
+    )
+
+    def get_parser(self, prog_name):
+        parser = super().get_parser(prog_name)
+        parser.add_argument(
+            "--session-id",
+            type=str,
+            default=None,
+            help="Resume an existing AI chat session",
+        )
+        parser.add_argument(
+            "--model",
+            type=str,
+            default=None,
+            help="Configured AI model ID (see ai-models)",
+        )
+        parser.add_argument(
+            "--no-rag",
+            action="store_true",
+            default=False,
+            help="Disable RAG retrieval",
+        )
+        parser.add_argument(
+            "--show-tools",
+            action="store_true",
+            default=False,
+            help="Show tool call/result markers in the output",
+        )
+        return parser
+
+    def take_action(self, parsed_args):
+        client = self.app.client
+        session_id = parsed_args.session_id
+        enable_rag = not parsed_args.no_rag
+        show_tools = parsed_args.show_tools
+        # Currently selected model; None means "let the server decide"
+        # (session-saved model or default), so no capability precheck
+        # happens unless the user explicitly selects a model.
+        current_model_id = None
+        if parsed_args.model is not None:
+            _validate_model_id(_fetch_ai_models(client), parsed_args.model)
+            current_model_id = parsed_args.model
+
+        print(
+            "AI chat session started. Type /help for commands, /exit to quit."
+        )
+        if session_id:
+            print(f"Resuming session: {session_id}")
+        if current_model_id:
+            print(f"Model: {current_model_id}")
+
+        while True:
+            try:
+                if session_id:
+                    prompt = f"ai[{session_id[:8]}]> "
+                else:
+                    prompt = "ai> "
+                line = click.prompt(
+                    prompt, default="", show_default=False, prompt_suffix=""
+                ).strip()
+            except (EOFError, KeyboardInterrupt, click.Abort):
+                print()
+                break
+            if not line:
+                continue
+
+            if line.startswith("/"):
+                parts = line.split(maxsplit=1)
+                cmd = parts[0].lower()
+                arg = parts[1].strip() if len(parts) > 1 else ""
+
+                if cmd in ("/exit", "/quit"):
+                    break
+                elif cmd == "/help":
+                    print(self.REPL_HELP)
+                elif cmd == "/new":
+                    title = arg or "CLI conversation"
+                    result = client.ai_create_session(title=title)
+                    session_id = result.get("session_id")
+                    # New sessions start on the server default model.
+                    current_model_id = None
+                    print(f"New session created: {session_id} ({title})")
+                elif cmd == "/list":
+                    sessions = client.ai_list_sessions()
+                    if not sessions:
+                        print("No sessions found.")
+                    for s in sessions:
+                        created = datetime.fromtimestamp(
+                            s.get("created_at", 0)
+                        ).strftime("%Y-%m-%d %H:%M:%S")
+                        if s.get("session_id") == session_id:
+                            marker = "*"
+                        else:
+                            marker = " "
+                        print(
+                            f"{marker} {s.get('session_id')}  "
+                            f"{created}  "
+                            f"({s.get('message_count', 0)} msgs)  "
+                            f"{s.get('title', '')}"
+                        )
+                elif cmd == "/use":
+                    if not arg:
+                        print("Usage: /use <session_id>")
+                        continue
+                    session_id = arg
+                    current_model_id = None
+                    # Restore the session's saved model so subsequent
+                    # messages keep using it explicitly.
+                    try:
+                        data = client.ai_get_session(session_id)
+                        saved_model = (data.get("session") or {}).get(
+                            "model_id"
+                        )
+                        if saved_model:
+                            try:
+                                _validate_model_id(
+                                    _fetch_ai_models(client), saved_model
+                                )
+                                current_model_id = saved_model
+                            except errors.GenericException:
+                                print(
+                                    f"Session model '{saved_model}' is no "
+                                    "longer available; using the server "
+                                    "default."
+                                )
+                    except Exception as exc:
+                        # Restoring the model is best-effort: switching
+                        # sessions must never fail because of it.
+                        print(f"Warning: could not read session model: {exc}")
+                    print(f"Switched to session: {session_id}")
+                    if current_model_id:
+                        print(f"Model: {current_model_id}")
+                elif cmd == "/history":
+                    if not session_id:
+                        print("No active session. Use /new or /use first.")
+                        continue
+                    data = client.ai_get_session(session_id)
+                    for m in data.get("messages", []):
+                        role = m.get("role", "?")
+                        content = m.get("content", "")
+                        model_tag = (
+                            f" ({m.get('model')})" if m.get("model") else ""
+                        )
+                        print(f"[{role}{model_tag}] {content}\n")
+                elif cmd == "/delete":
+                    if not arg:
+                        print("Usage: /delete <session_id>")
+                        continue
+                    client.ai_delete_session(arg)
+                    if arg == session_id:
+                        session_id = None
+                    print(f"Session deleted: {arg}")
+                elif cmd == "/model":
+                    try:
+                        info = _fetch_ai_models(client)
+                        default_id = info.get("default_model_id")
+                        if not arg:
+                            models = info.get("models", [])
+                            for m in models:
+                                marker = (
+                                    "*" if m.get("id") == default_id else " "
+                                )
+                                vision = (
+                                    "vision"
+                                    if m.get("supports_vision")
+                                    else "text-only"
+                                )
+                                print(
+                                    f"{marker} {m.get('id')}: "
+                                    f"{m.get('display_name')}  "
+                                    f"(model={m.get('model')}, {vision})"
+                                )
+                            current = current_model_id or (
+                                f"server default ({default_id})"
+                            )
+                            print(f"Current model: {current}")
+                        else:
+                            if arg == "default":
+                                if not default_id:
+                                    print("No default model configured.")
+                                    continue
+                                current_model_id = default_id
+                            else:
+                                _validate_model_id(info, arg)
+                                current_model_id = arg
+                            # Only subsequent messages are affected.
+                            print(f"Model set to: {current_model_id}")
+                    except errors.GenericException as exc:
+                        # Keep the REPL alive on validation failures.
+                        print(f"Error: {exc}")
+                elif cmd == "/rag":
+                    if arg.lower() == "on":
+                        enable_rag = True
+                    elif arg.lower() == "off":
+                        enable_rag = False
+                    print(f"RAG: {'on' if enable_rag else 'off'}")
+                elif cmd == "/tools":
+                    if arg.lower() == "on":
+                        show_tools = True
+                    elif arg.lower() == "off":
+                        show_tools = False
+                    print(f"Tool markers: {'on' if show_tools else 'off'}")
+                else:
+                    print(f"Unknown command: {cmd}. Type /help.")
+                continue
+
+            # regular chat message
+            try:
+                response = client.ai_chat_stream(
+                    message=line,
+                    session_id=session_id,
+                    enable_rag=enable_rag,
+                    model_id=current_model_id,
+                )
+                new_session_id = _print_ai_stream(
+                    response, show_tool_events=show_tools
+                )
+                if new_session_id and not session_id:
+                    session_id = new_session_id
+            except errors.GenericException as exc:
+                print(f"Error: {exc}")
+            except Exception as exc:
+                print(f"Request failed: {exc}")
+
+
 # Register commands
 command_manager = CommandManager("qcos")
 # version command
@@ -5009,7 +7952,11 @@ command_manager.add_command("system-info", SystemInfo)
 command_manager.add_command("trace-mem", TraceMem)
 command_manager.add_command("show-mem", ShowMem)
 command_manager.add_command("gc-mem", GcMem)
+# workflow command
 command_manager.add_command("list-workers", ListWorkers)
+command_manager.add_command("get-worker", GetWorker)
+command_manager.add_command("list-work-pools", ListWorkPools)
+command_manager.add_command("get-work-pools", GetWorkPools)
 command_manager.add_command("restart-worker", RestartWorker)
 # job command
 command_manager.add_command("submit-job", SubmitJob)
@@ -5072,6 +8019,28 @@ command_manager.add_command("delete-role", DeleteRole)
 command_manager.add_command("get-system-health", GetSystemHealth)
 command_manager.add_command("get-api-stats", GetApiStats)
 command_manager.add_command("get-job-stats", GetJobStats)
+command_manager.add_command("get-system-stats", GetSystemStats)
+# proxy command
+command_manager.add_command("list-proxies", ListProxies)
+command_manager.add_command("get-proxy", GetProxy)
+# alerts command
+command_manager.add_command("list-alerts", ListAlerts)
+command_manager.add_command("show-alerts", ShowAlerts)
+command_manager.add_command("create-alert-rule", CreateAlertRule)
+command_manager.add_command("update-alert-rule", UpdateAlertRule)
+command_manager.add_command("get-alert-rule", GetAlertRule)
+command_manager.add_command("list-alert-rules", GetAlertRules)
+command_manager.add_command("delete-alert-rules", DeleteAlertRules)
+command_manager.add_command("create-alert-target", CreateAlertTarget)
+command_manager.add_command("update-alert-target", UpdateAlertTarget)
+command_manager.add_command("get-alert-target", GetAlertTarget)
+command_manager.add_command("list-alert-targets", GetAlertTargets)
+command_manager.add_command("delete-alert-targets", DeleteAlertTargets)
+command_manager.add_command("test-alert-target", TestAlertTarget)
+# ai command
+command_manager.add_command("ai-ask", AiAsk)
+command_manager.add_command("ai-chat", AiChat)
+command_manager.add_command("ai-models", AiModels)
 
 
 def set_debug_option(args):

@@ -47,7 +47,11 @@ class Client:
     """QCOS client api."""
 
     verbose = False
-    timeout = 60
+    # Default request timeout in seconds. Quantum jobs (e.g. large
+    # QASM circuits, QUBO problems) can take several minutes to
+    # transpile and execute, so 600s is a safe default. Users can
+    # override via --timeout flag or QCOS_CLIENT_TIMEOUT env var.
+    timeout = 600
     # When True, the timeout was set via command line --timeout and the
     # QCOS_CLIENT_TIMEOUT env var must be ignored in call_json_rpc.
     timeout_from_cli = False
@@ -60,7 +64,7 @@ class Client:
         ssl_certfile=None,
         ssl_keyfile=None,
         ssl_cafile=None,
-        timeout=60,
+        timeout=600,
         timeout_from_cli=False,
     ):
         # Config
@@ -89,7 +93,10 @@ class Client:
         self.user_url = f"{endpoint_url}/user"
         self.project_url = f"{endpoint_url}/project"
         self.system_url = f"{endpoint_url}/system"
+        self.workflows_url = f"{endpoint_url}/workflows"
         self.metrics_url = f"{endpoint_url}/metrics"
+        self.alertmanager_url = f"{endpoint_url}/proxy/alertmanager"
+        self.alerts_url = f"{endpoint_url}/alerts"
         self.flavor_url = f"{endpoint_url}/flavor"
         self.device_group_url = f"{endpoint_url}/device_group"
 
@@ -140,8 +147,11 @@ class Client:
         method_name,
         body_data=None,
         filters=None,
+        pagination=None,
+        sort=None,
         fields=None,
         params=None,
+        search=None,
     ):
         """Call json-rpc.
 
@@ -150,8 +160,11 @@ class Client:
             method_name: json-rpc method
             body_data: json-rpc data (Default value = None)
             filters: json-rpc filters
+            pagination: json-rpc pagination
+            sort: json-rpc sort
             fields: json-rpc fields
             params: json-rpc params (Default value = None)
+            search: global search keyword (Default value = None)
         """
         status_code = None
         reason = None
@@ -197,12 +210,22 @@ class Client:
 
         # call http api
         data_params = {}
-        if body_data:
+        if body_data is not None:
             data_params["body"] = body_data
+        # Build query object for filters/pagination/sort/search
+        query = {}
         if filters:
-            data_params["filters"] = filters
+            query["filters"] = filters
+        if pagination:
+            query["pagination"] = pagination
+        if sort:
+            query["sort"] = sort
         if fields:
-            data_params["fields"] = fields
+            query["fields"] = fields
+        if search:
+            query["search"] = search
+        if query:
+            data_params["query"] = query
         jsonrpc_data = jsonrpcclient.request(method_name, params=data_params)
         try:
             status_code, reason, text, result = ClientLibrary.call_http_api(
@@ -270,8 +293,17 @@ class Client:
         return status_code, reason, text, result
 
     # [Driver]
-    def get_drivers(self):
+    def get_drivers(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
         """Get driver list.
+
+        Args:
+            filters: filter conditions dict
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
 
         Returns:
             Driver list message
@@ -280,7 +312,13 @@ class Client:
 
         # construct data and call json rpc
         status_code, reason, text, result = self.call_json_rpc(
-            self.driver_url, method_name, body_data=None
+            self.driver_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
         )
         return status_code, reason, text, result
 
@@ -305,8 +343,24 @@ class Client:
         return status_code, reason, text, result
 
     # [Device]
-    def get_devices(self, details=False):
+    def get_devices(
+        self,
+        *,
+        details=False,
+        filters=None,
+        pagination=None,
+        sort=None,
+        search=None,
+    ):
         """Get device list.
+
+        Args:
+            details: include detailed device information
+            filters: filter conditions dict
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
 
         Returns:
             Device list message
@@ -316,7 +370,13 @@ class Client:
         # construct data and call json rpc
         data = {"details": details}
         status_code, reason, text, result = self.call_json_rpc(
-            self.device_url, method_name, data
+            self.device_url,
+            method_name,
+            data,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
         )
         return status_code, reason, text, result
 
@@ -468,8 +528,17 @@ class Client:
         return status_code, reason, text, result
 
     # [Transpiler]
-    def get_transpilers(self):
+    def get_transpilers(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
         """Get transpiler list.
+
+        Args:
+            filters: filter conditions dict
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
 
         Returns:
             Transpiler list message
@@ -478,7 +547,13 @@ class Client:
 
         # construct data and call json rpc
         status_code, reason, text, result = self.call_json_rpc(
-            self.transpiler_url, method_name, body_data=None
+            self.transpiler_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
         )
         return status_code, reason, text, result
 
@@ -589,8 +664,18 @@ class Client:
         )
         return status_code, reason, text, result
 
-    def list_workers(self):
+    # [Workflow]
+    def list_workers(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
         """List all prefect workers with name and status.
+
+        Args:
+            filters: filter conditions dict
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
 
         Returns:
             list of workers
@@ -599,7 +684,71 @@ class Client:
 
         # construct data and call json rpc
         status_code, reason, text, result = self.call_json_rpc(
-            self.system_url, method_name, body_data=None
+            self.workflows_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
+        return status_code, reason, text, result
+
+    def get_worker(self, *, worker_name):
+        """Get a single prefect worker by worker name.
+
+        Args:
+            worker_name: worker name
+
+        Returns:
+            worker information
+        """
+        method_name = "get_worker"
+        data = {"worker_name": worker_name}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.workflows_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def list_work_pools(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
+        """List prefect work pools with queue details.
+
+        Args:
+            filters: filter conditions dict
+            pagination: pagination params dict
+            sort: sort fields list
+            search: global search keyword for OR fuzzy matching
+
+        Returns:
+            list of work pools
+        """
+        method_name = "list_work_pools"
+        status_code, reason, text, result = self.call_json_rpc(
+            self.workflows_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
+        return status_code, reason, text, result
+
+    def get_work_pools(self, *, work_pool_names):
+        """Get selected prefect work pools with queue details.
+
+        Args:
+            work_pool_names: list of work pool names
+
+        Returns:
+            selected work pools
+        """
+        method_name = "get_work_pools"
+        data = {"work_pool_names": work_pool_names}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.workflows_url, method_name, data
         )
         return status_code, reason, text, result
 
@@ -617,7 +766,7 @@ class Client:
         # construct data and call json rpc
         data = {"worker_name": worker_name}
         status_code, reason, text, result = self.call_json_rpc(
-            self.system_url, method_name, data
+            self.workflows_url, method_name, data
         )
         return status_code, reason, text, result
         return status_code, reason, text, result
@@ -646,6 +795,8 @@ class Client:
         flavor_id=None,
         qem_options=None,
         extra_specs=None,
+        params=None,
+        options=None,
     ):
         """Submit new job.
 
@@ -671,6 +822,9 @@ class Client:
             flavor_id: flavor UUID for auto scheduling
             qem_options: error mitigation options
             extra_specs: extra scheduling specifications
+            params: job params (JSON dict)
+            options: job options (JSON dict), e.g.
+                {"enable_wirecut": True}
 
         Returns:
             submit_job result
@@ -696,6 +850,12 @@ class Client:
             "qec_options": qec_options,
             "qem_options": qem_options,
         }
+
+        # params and options (only set if specified)
+        if params is not None:
+            data["params"] = params
+        if options is not None:
+            data["options"] = options
 
         # backend: only set if specified (None triggers auto scheduling)
         if backend:
@@ -861,22 +1021,31 @@ class Client:
         )
         return status_code, reason, text, result
 
-    def get_flavors(self, filters=None):
+    def get_flavors(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
         """Get all flavors with optional filtering.
 
         Args:
             filters: Optional filter conditions dictionary,
                 e.g. {"flavor_name": "g1.all"}
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
 
         Returns:
             get_flavors result
         """
         method_name = "get_flavors"
-        data = {}
-        if filters:
-            data["filters"] = filters
         status_code, reason, text, result = self.call_json_rpc(
-            self.flavor_url, method_name, data
+            self.flavor_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
         )
         return status_code, reason, text, result
 
@@ -996,22 +1165,31 @@ class Client:
         )
         return status_code, reason, text, result
 
-    def get_device_groups(self, filters=None):
+    def get_device_groups(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
         """Get all device groups with optional filtering.
 
         Args:
             filters: Optional filter conditions dictionary,
                 e.g. {"group_name": "my-group"}
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
 
         Returns:
             get_device_groups result
         """
         method_name = "get_device_groups"
-        data = {}
-        if filters:
-            data["filters"] = filters
         status_code, reason, text, result = self.call_json_rpc(
-            self.device_group_url, method_name, data
+            self.device_group_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
         )
         return status_code, reason, text, result
 
@@ -1124,11 +1302,17 @@ class Client:
         )
         return status_code, reason, text, result
 
-    def get_jobs(self, filters=None):
+    def get_jobs(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
         """Get job status.
 
         Args:
             filters: filters
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
 
         Returns:
             job status
@@ -1136,9 +1320,14 @@ class Client:
         method_name = "get_jobs"
 
         # construct data and call json rpc
-        data = {}
         status_code, reason, text, result = self.call_json_rpc(
-            self.job_url, method_name, data, filters=filters
+            self.job_url,
+            method_name,
+            body_data=None,
+            pagination=pagination,
+            sort=sort,
+            filters=filters,
+            search=search,
         )
         return status_code, reason, text, result
 
@@ -1504,16 +1693,27 @@ class Client:
         data = {"user_id": user_id, "force": force}
         return self.call_json_rpc(self.user_url, "delete_user", data)
 
-    def get_users(self, filters=None):
+    def get_users(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
         """Get users with optional filtering.
 
         Args:
             filters: Optional filter conditions dictionary
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
         """
-        data = {}
-        if filters:
-            data["filters"] = filters
-        return self.call_json_rpc(self.user_url, "get_users", data)
+        return self.call_json_rpc(
+            self.user_url,
+            "get_users",
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
 
     def create_role(self, role_name, permissions, description=None):
         """Create role."""
@@ -1555,17 +1755,28 @@ class Client:
         data = {"role_id": role_id}
         return self.call_json_rpc(self.user_url, "delete_role", data)
 
-    def get_roles(self, filters=None):
+    def get_roles(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
         """Get roles with optional filtering.
 
         Args:
             filters: Optional dict with filter conditions, e.g.
                 {'role_name': 'admin'}
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
         """
-        data = {}
-        if filters:
-            data["filters"] = filters
-        return self.call_json_rpc(self.user_url, "get_roles", data)
+        return self.call_json_rpc(
+            self.user_url,
+            "get_roles",
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
 
     def change_password(self, user_id, old_password, new_password):
         """Change password for user by ID.
@@ -1583,22 +1794,34 @@ class Client:
         return self.call_json_rpc(self.user_url, "change_password", data)
 
     def get_login_logs(
-        self, user_id=None, user_name=None, limit=100, offset=0
+        self,
+        *,
+        user_id=None,
+        user_name=None,
+        pagination=None,
+        sort=None,
     ):
-        """Get login logs by user ID or user_name.
+        """Get login logs by user ID or user_name with pagination.
 
         Args:
             user_id: User ID (UUID) to filter logs (optional)
             user_name: User name to filter logs (optional)
-            limit: Maximum number of logs to return (default: 100)
-            offset: Number of logs to skip (default: 0)
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-login_time"]
         """
-        data = {"limit": limit, "offset": offset}
+        data = {}
         if user_id:
             data["user_id"] = user_id
         if user_name:
             data["user_name"] = user_name
-        return self.call_json_rpc(self.user_url, "get_login_logs", data)
+        return self.call_json_rpc(
+            self.user_url,
+            "get_login_logs",
+            data,
+            pagination=pagination,
+            sort=sort,
+        )
 
     def clear_login_logs(self, user_id=None, user_name=None):
         """Clear login logs (all or for a specific user).
@@ -1642,20 +1865,31 @@ class Client:
         data = {"project_id": project_id}
         return self.call_json_rpc(self.project_url, "get_project", data)
 
-    def get_projects(self, filters=None):
+    def get_projects(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
         """Get projects with optional filtering.
 
         Args:
             filters: Optional filter conditions dictionary,
                 e.g. {"name": "default"}
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "job_name"]
+            search: global search keyword for OR fuzzy matching
 
         Returns:
             Dictionary of projects keyed by project ID
         """
-        data = {}
-        if filters:
-            data["filters"] = filters
-        return self.call_json_rpc(self.project_url, "get_projects", data)
+        return self.call_json_rpc(
+            self.project_url,
+            "get_projects",
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
 
     def update_project(self, project_id, project_name=None, description=None):
         """Update project by ID.
@@ -1834,3 +2068,750 @@ class Client:
             self.metrics_url, method_name, body_data=None
         )
         return status_code, reason, text, result
+
+    def get_system_stats(self):
+        """Get system statistics.
+
+        Returns:
+            System stats including process-level metrics (rss_mb,
+            vms_mb, thread_count, num_objects, cpu_percent) and
+            host-level metrics (cpu_count, host_cpu_percent,
+            mem_total_mb, mem_percent, disk_total_mb, disk_free_mb,
+            disk_percent).
+        """
+        method_name = "get_system_stats"
+        status_code, reason, text, result = self.call_json_rpc(
+            self.metrics_url, method_name, body_data=None
+        )
+        return status_code, reason, text, result
+
+    # [Proxy]
+    def list_proxies(self):
+        """List reverse-proxy upstream health status.
+
+        Returns:
+            Health status of every registered proxy target
+            (Prometheus, Alertmanager, ...)
+        """
+        method_name = "list_proxies"
+        status_code, reason, text, result = self.call_json_rpc(
+            self.metrics_url, method_name, body_data=None
+        )
+        return status_code, reason, text, result
+
+    def get_proxy(self, proxy_name):
+        """Get one reverse-proxy upstream by name.
+
+        Args:
+            proxy_name: Proxy path segment, e.g. ``prometheus``
+
+        Returns:
+            Configuration and health status of the selected proxy target
+        """
+        method_name = "get_proxy"
+        data = {"name": proxy_name}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.metrics_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alerts(self):
+        """Get current alerts from Alertmanager.
+
+        Returns:
+            List of Alertmanager alert objects, or None when Alertmanager
+            is disabled or unreachable.
+
+        Raises:
+            errors.GenericException: On an HTTP or response parsing error.
+        """
+        try:
+            response = requests.get(
+                f"{self.alertmanager_url}/api/v2/alerts",
+                headers=self._ai_headers(),
+                timeout=Client.timeout,
+                verify=self._ai_verify(),
+                cert=self._ai_cert(),
+            )
+        except requests.exceptions.RequestException:
+            return None
+
+        if response.status_code in (
+            HttpCode.ERROR_NOT_FOUND,
+            502,
+            HttpCode.ERROR_SERVICE_UNAVAILABLE,
+            504,
+        ):
+            return None
+        if response.status_code != HttpCode.SUCCESS_OK:
+            raise errors.GenericException(
+                "Failed to get alerts "
+                f"[status_code: {response.status_code}]: {response.text}"
+            )
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise errors.GenericException(
+                "Invalid JSON response from alert manager"
+            ) from exc
+
+    # [Alert Rules]
+    def create_alert_rule(
+        self,
+        group_name,
+        alert_name,
+        expr,
+        *,
+        for_duration="",
+        labels=None,
+        annotations=None,
+        enabled=True,
+    ):
+        """Create a user alert rule and sync it to Prometheus.
+
+        Args:
+            group_name: Prometheus rule group name
+            alert_name: alert name (``[a-zA-Z_][a-zA-Z0-9_]*``)
+            expr: PromQL expression
+            for_duration: for duration, e.g. '5m'; empty means 0
+            labels: rule labels dict (e.g. {"severity": "critical"})
+            annotations: rule annotations dict (summary/description)
+            enabled: whether the rule is enabled
+
+        Returns:
+            create_alert_rule result
+        """
+        method_name = "create_alert_rule"
+        data = {
+            "group_name": group_name,
+            "alert_name": alert_name,
+            "expr": expr,
+            "for_duration": for_duration,
+            "enabled": enabled,
+        }
+        if labels is not None:
+            data["labels"] = labels
+        if annotations is not None:
+            data["annotations"] = annotations
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def update_alert_rule(
+        self,
+        rule_id,
+        *,
+        group_name=_UNSET,
+        alert_name=_UNSET,
+        expr=_UNSET,
+        for_duration=_UNSET,
+        labels=_UNSET,
+        annotations=_UNSET,
+        enabled=_UNSET,
+    ):
+        """Update an alert rule by ID.
+
+        Fields default to _UNSET (omitted from the request); pass a
+        value to update it. Default rules only accept ``enabled``.
+
+        Args:
+            rule_id: alert rule UUID
+            group_name: rule group name (_UNSET skips)
+            alert_name: alert name (_UNSET skips)
+            expr: PromQL expression (_UNSET skips)
+            for_duration: for duration, e.g. '5m' (_UNSET skips)
+            labels: rule labels dict, replaces existing labels
+                (_UNSET skips)
+            annotations: rule annotations dict, replaces existing
+                annotations (_UNSET skips)
+            enabled: enable flag (_UNSET skips)
+
+        Returns:
+            update_alert_rule result
+        """
+        method_name = "update_alert_rule"
+        data = {"rule_id": str(rule_id)}
+        if group_name is not _UNSET:
+            data["group_name"] = group_name
+        if alert_name is not _UNSET:
+            data["alert_name"] = alert_name
+        if expr is not _UNSET:
+            data["expr"] = expr
+        if for_duration is not _UNSET:
+            data["for_duration"] = for_duration
+        if labels is not _UNSET:
+            data["labels"] = labels
+        if annotations is not _UNSET:
+            data["annotations"] = annotations
+        if enabled is not _UNSET:
+            data["enabled"] = enabled
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alert_rule(self, rule_id):
+        """Get an alert rule by ID.
+
+        Args:
+            rule_id: alert rule UUID
+
+        Returns:
+            get_alert_rule result
+        """
+        method_name = "get_alert_rule"
+        data = {"rule_id": str(rule_id)}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alert_rules(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
+        """Get alert rules with optional filtering.
+
+        Args:
+            filters: Optional filter conditions dictionary. Supported
+                keys: group_name, alert_name, enabled, is_default,
+                severity
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "alert_name"]
+            search: global search keyword for OR fuzzy matching
+
+        Returns:
+            get_alert_rules result
+        """
+        method_name = "get_alert_rules"
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
+        return status_code, reason, text, result
+
+    def delete_alert_rules(self, rule_ids):
+        """Delete user alert rules by IDs (batch).
+
+        Default rules cannot be deleted; the corresponding items
+        fail with an explanatory error.
+
+        Args:
+            rule_ids: list of alert rule UUIDs
+
+        Returns:
+            delete_alert_rules result
+        """
+        method_name = "delete_alert_rules"
+        data = {"rule_ids": [str(rid) for rid in rule_ids]}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    @staticmethod
+    def resolve_alert_rule_id(client, rule_identifier):
+        """Resolve rule_id from either UUID or group_name/alert_name.
+
+        If rule_identifier is a valid UUID, return it directly.
+        Otherwise, treat it as ``group_name/alert_name`` and fetch the
+        rule ID from the server via get_alert_rules().
+
+        Args:
+            client: The QCOS client instance
+            rule_identifier: Either a rule UUID or
+                ``group_name/alert_name``
+
+        Returns:
+            The rule UUID
+        """
+        try:
+            uuid.UUID(rule_identifier)
+            return rule_identifier
+        except ValueError:
+            parts = rule_identifier.split("/", 1)
+            if len(parts) != 2 or not all(parts):
+                raise errors.GenericException(
+                    f"Invalid alert rule identifier: '{rule_identifier}'. "
+                    "Must be a valid UUID or 'group_name/alert_name'"
+                )
+            group_name, alert_name = parts
+            status_code, reason, text, result = client.get_alert_rules(
+                filters={"group_name": group_name, "alert_name": alert_name}
+            )
+            if status_code != HttpCode.SUCCESS_OK:
+                raise errors.GenericException(
+                    f"Failed to fetch alert rules: {reason}"
+                )
+
+            rules_data = json.loads(text)
+            if "result" in rules_data and rules_data["result"]:
+                rules = rules_data["result"]
+                if isinstance(rules, dict):
+                    rules = rules.get("items", [])
+                if rules:
+                    return rules[0].get("id")
+
+            if "error" in rules_data and rules_data["error"]:
+                error_info = rules_data["error"]
+                err_msg = (
+                    f"{error_info['message']}: "
+                    f"{error_info.get('data', {}).get('details', '')}.\n"
+                    "You may query by rule uuid instead of "
+                    "group_name/alert_name."
+                )
+                raise errors.GenericException(err_msg)
+
+            raise errors.GenericException(
+                f"Alert rule '{rule_identifier}' not found"
+            )
+
+    # [Alert Targets]
+    def create_alert_target(
+        self,
+        name,
+        target_type,
+        *,
+        enabled=False,
+        config=None,
+        template=None,
+        subject_template=None,
+    ):
+        """Create an alert notification target.
+
+        Args:
+            name: target name (unique)
+            target_type: target type: email | dingtalk | webhook
+            enabled: whether the target is enabled
+            config: type-specific target configuration dict
+            template: notification content template ($var syntax);
+                empty uses the default template
+            subject_template: email subject template ($var syntax)
+
+        Returns:
+            create_alert_target result
+        """
+        method_name = "create_alert_target"
+        data = {
+            "name": name,
+            "target_type": target_type,
+            "enabled": enabled,
+            "config": config or {},
+        }
+        if template is not None:
+            data["template"] = template
+        if subject_template is not None:
+            data["subject_template"] = subject_template
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def update_alert_target(
+        self,
+        target_id,
+        *,
+        name=_UNSET,
+        target_type=_UNSET,
+        enabled=_UNSET,
+        config=_UNSET,
+        template=_UNSET,
+        subject_template=_UNSET,
+    ):
+        """Update an alert notification target by ID.
+
+        Fields default to _UNSET (omitted from the request). Pass
+        None explicitly to clear a nullable field (template,
+        subject_template); pass a value to update it. Secret config
+        values submitted with the mask placeholder keep their stored
+        value.
+
+        Args:
+            target_id: alert target UUID
+            name: target name (_UNSET skips)
+            target_type: target type (_UNSET skips)
+            enabled: enable flag (_UNSET skips)
+            config: target configuration dict, replaces existing
+                config (_UNSET skips)
+            template: notification content template
+                (None clears, _UNSET skips)
+            subject_template: email subject template
+                (None clears, _UNSET skips)
+
+        Returns:
+            update_alert_target result
+        """
+        method_name = "update_alert_target"
+        data = {"target_id": str(target_id)}
+        if name is not _UNSET:
+            data["name"] = name
+        if target_type is not _UNSET:
+            data["target_type"] = target_type
+        if enabled is not _UNSET:
+            data["enabled"] = enabled
+        if config is not _UNSET:
+            data["config"] = config
+        if template is not _UNSET:
+            data["template"] = template
+        if subject_template is not _UNSET:
+            data["subject_template"] = subject_template
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alert_target(self, target_id):
+        """Get an alert notification target by ID.
+
+        Args:
+            target_id: alert target UUID
+
+        Returns:
+            get_alert_target result (secrets masked)
+        """
+        method_name = "get_alert_target"
+        data = {"target_id": str(target_id)}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def get_alert_targets(
+        self, *, filters=None, pagination=None, sort=None, search=None
+    ):
+        """Get alert notification targets with optional filtering.
+
+        Args:
+            filters: Optional filter conditions dictionary. Supported
+                keys: name, target_type, enabled
+            pagination: pagination params dict, e.g.
+                {"page": 1, "page_size": 50}
+            sort: sort fields list, e.g. ["-created_at", "name"]
+            search: global search keyword for OR fuzzy matching
+
+        Returns:
+            get_alert_targets result (secrets masked)
+        """
+        method_name = "get_alert_targets"
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url,
+            method_name,
+            body_data=None,
+            filters=filters,
+            pagination=pagination,
+            sort=sort,
+            search=search,
+        )
+        return status_code, reason, text, result
+
+    def delete_alert_targets(self, target_ids):
+        """Delete alert notification targets by IDs (batch).
+
+        Args:
+            target_ids: list of alert target UUIDs
+
+        Returns:
+            delete_alert_targets result
+        """
+        method_name = "delete_alert_targets"
+        data = {"target_ids": [str(tid) for tid in target_ids]}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    def test_alert_target(self, target_id):
+        """Send a test notification to a stored alert target.
+
+        Args:
+            target_id: alert target UUID
+
+        Returns:
+            test_alert_target result with success flag and error
+            message on failure
+        """
+        method_name = "test_alert_target"
+        data = {"target_id": str(target_id)}
+        status_code, reason, text, result = self.call_json_rpc(
+            self.alerts_url, method_name, data
+        )
+        return status_code, reason, text, result
+
+    @staticmethod
+    def resolve_alert_target_id(client, target_identifier):
+        """Resolve target_id from either UUID or target name.
+
+        If target_identifier is a valid UUID, return it directly.
+        Otherwise, treat it as a target name and fetch the target ID
+        from the server via get_alert_targets().
+
+        Args:
+            client: The QCOS client instance
+            target_identifier: Either a target UUID or target name
+
+        Returns:
+            The target UUID
+        """
+        try:
+            uuid.UUID(target_identifier)
+            return target_identifier
+        except ValueError:
+            status_code, reason, text, result = client.get_alert_targets(
+                filters={"name": target_identifier}
+            )
+            if status_code != HttpCode.SUCCESS_OK:
+                raise errors.GenericException(
+                    f"Failed to fetch alert targets: {reason}"
+                )
+
+            targets_data = json.loads(text)
+            if "result" in targets_data and targets_data["result"]:
+                targets = targets_data["result"]
+                if isinstance(targets, dict):
+                    targets = targets.get("items", [])
+                if targets:
+                    return targets[0].get("id")
+
+            if "error" in targets_data and targets_data["error"]:
+                error_info = targets_data["error"]
+                err_msg = (
+                    f"{error_info['message']}: "
+                    f"{error_info.get('data', {}).get('details', '')}.\n"
+                    "You may query by target uuid instead of target name."
+                )
+                raise errors.GenericException(err_msg)
+
+            raise errors.GenericException(
+                f"Alert target '{target_identifier}' not found"
+            )
+
+    # [AI Agent]
+    # The AI endpoints are plain REST (not JSON-RPC) and the chat
+    # endpoint streams Server-Sent Events, so they use requests
+    # directly instead of call_json_rpc.
+
+    @property
+    def ai_url(self):
+        """Base URL for the AI agent endpoints."""
+        base = self.version_url.rsplit("/", 1)[0]
+        api_version = Constant.DEFAULT_API_VERSION
+        return f"{base}/{api_version}/ai"
+
+    def _ai_headers(self, accept_sse=False):
+        """Build request headers with the current JWT token."""
+        headers = {"Content-Type": "application/json"}
+        if accept_sse:
+            headers["Accept"] = "text/event-stream"
+        access_token = os.environ.get(Constant.ENV_VAR_ACCESS_TOKEN, None)
+        if self.access_token:
+            access_token = self.access_token
+        if access_token:
+            headers["Authorization"] = f"Bearer {access_token}"
+        virtual_instance_id = os.environ.get(
+            Constant.ENV_VAR_VIRTUAL_INSTANCE_ID, None
+        )
+        if virtual_instance_id:
+            headers["x-qcos-virtual-instance-id"] = virtual_instance_id
+        if self.request_headers:
+            headers.update(self.request_headers)
+        return headers
+
+    def _ai_verify(self):
+        """Return the verify argument for requests based on SSL config."""
+        if SSL.use_ssl:
+            return SSL.ca_file if SSL.ca_file else False
+        return False
+
+    def _ai_cert(self):
+        """Return the cert argument for requests based on SSL config."""
+        if SSL.use_ssl and SSL.cert_file and SSL.key_file:
+            return (SSL.cert_file, SSL.key_file)
+        return None
+
+    def ai_list_models(self):
+        """List AI models configured on the server.
+
+        Returns:
+            dict with default_model_id and the non-sensitive model list
+
+        Raises:
+            errors.GenericException: on non-200 HTTP status (404 on
+                older servers without multi-model support)
+        """
+        response = requests.get(
+            f"{self.ai_url}/models",
+            headers=self._ai_headers(),
+            timeout=Client.timeout,
+            verify=self._ai_verify(),
+            cert=self._ai_cert(),
+        )
+        if response.status_code != 200:
+            raise errors.GenericException(
+                f"Failed to list AI models "
+                f"[status_code: {response.status_code}]: {response.text}"
+            )
+        return response.json()
+
+    def ai_chat_stream(
+        self,
+        message,
+        session_id=None,
+        enable_rag=True,
+        timeout=None,
+        model_id=None,
+    ):
+        """Send a chat message and return the raw streaming response.
+
+        The caller is responsible for closing the returned response
+        object and iterating over its SSE lines.
+
+        Args:
+            message: user message text
+            session_id: existing session ID or None for a new session
+            enable_rag: whether to enable RAG retrieval
+            timeout: request timeout in seconds (None uses client default)
+            model_id: optional configured model ID; only included in
+                the payload when explicitly selected so older servers
+                keep receiving the legacy request shape
+
+        Returns:
+            requests.Response with stream=True
+
+        Raises:
+            requests.exceptions.RequestException: on connection errors
+            errors.GenericException: on non-200 HTTP status
+        """
+        url = f"{self.ai_url}/chat"
+        payload = {
+            "session_id": session_id,
+            "message": message,
+            "enable_rag": enable_rag,
+            "attachments": [],
+        }
+        if model_id is not None:
+            payload["model_id"] = model_id
+        headers = self._ai_headers(accept_sse=True)
+        if Client.verbose:
+            logger.info(
+                f"Request [ai_chat_stream]: {url}, "
+                f"METHOD: POST, HEADER: {headers}, "
+                f"PARAMS: None, DATA: None, JSON: {payload}"
+            )
+        response = requests.post(
+            url,
+            headers=headers,
+            json=payload,
+            stream=True,
+            timeout=timeout or Client.timeout,
+            verify=self._ai_verify(),
+            cert=self._ai_cert(),
+        )
+        if Client.verbose:
+            logger.info(
+                f"Response: status_code: {response.status_code}, "
+                f"reason: {response.reason}"
+            )
+        if response.status_code != 200:
+            detail = response.text
+            response.close()
+            raise errors.GenericException(
+                f"AI chat request failed "
+                f"[status_code: {response.status_code}]: {detail}"
+            )
+        return response
+
+    def ai_list_sessions(self):
+        """List all AI chat sessions for the current user.
+
+        Returns:
+            list of session info dicts
+        """
+        response = requests.get(
+            f"{self.ai_url}/sessions",
+            headers=self._ai_headers(),
+            timeout=Client.timeout,
+            verify=self._ai_verify(),
+            cert=self._ai_cert(),
+        )
+        if response.status_code != 200:
+            raise errors.GenericException(
+                f"Failed to list AI sessions "
+                f"[status_code: {response.status_code}]: {response.text}"
+            )
+        return response.json()
+
+    def ai_create_session(self, title="New conversation"):
+        """Create a new empty AI chat session.
+
+        Args:
+            title: session title
+
+        Returns:
+            dict with session_id and title
+        """
+        response = requests.post(
+            f"{self.ai_url}/sessions",
+            headers=self._ai_headers(),
+            json={"title": title},
+            timeout=Client.timeout,
+            verify=self._ai_verify(),
+            cert=self._ai_cert(),
+        )
+        if response.status_code != 200:
+            raise errors.GenericException(
+                f"Failed to create AI session "
+                f"[status_code: {response.status_code}]: {response.text}"
+            )
+        return response.json()
+
+    def ai_get_session(self, session_id):
+        """Get all messages of a single AI chat session.
+
+        Args:
+            session_id: session ID
+
+        Returns:
+            dict with session info and message list
+        """
+        response = requests.get(
+            f"{self.ai_url}/sessions/{session_id}",
+            headers=self._ai_headers(),
+            timeout=Client.timeout,
+            verify=self._ai_verify(),
+            cert=self._ai_cert(),
+        )
+        if response.status_code != 200:
+            raise errors.GenericException(
+                f"Failed to get AI session "
+                f"[status_code: {response.status_code}]: {response.text}"
+            )
+        return response.json()
+
+    def ai_delete_session(self, session_id):
+        """Delete an AI chat session.
+
+        Args:
+            session_id: session ID
+
+        Returns:
+            dict with deletion status
+        """
+        response = requests.delete(
+            f"{self.ai_url}/sessions/{session_id}",
+            headers=self._ai_headers(),
+            timeout=Client.timeout,
+            verify=self._ai_verify(),
+            cert=self._ai_cert(),
+        )
+        if response.status_code != 200:
+            raise errors.GenericException(
+                f"Failed to delete AI session "
+                f"[status_code: {response.status_code}]: {response.text}"
+            )
+        return response.json()

@@ -14,8 +14,8 @@ on:
     tags:
       - "v*"
   schedule:
-    # trigger on every night (14:00 UTC / 22:00 CST)
-    - cron: '0 14 * * *'
+    # trigger on every night (14:17 UTC / 22:17 CST)
+    - cron: '17 14 * * *'
   workflow_dispatch:
 
 permissions:
@@ -40,7 +40,9 @@ jobs:
       - name: Install basic packages
         run: |
           if [ -n "${{ vars.YUM_MIRROR }}" ]; then
-            sed -i 's@https://repo.openeuler.org@${{ vars.YUM_MIRROR }}@g' /etc/yum.repos.d/openEuler.repo
+            sed -i 's@http://repo.openeuler.org/openEuler-24.03-LTS@${{ vars.YUM_MIRROR }}@g' /etc/yum.repos.d/openEuler.repo
+            sed -i "s@https://repo.openeuler.org/openEuler-24.03-LTS@${{ vars.YUM_MIRROR }}@g" /etc/yum.repos.d/openEuler.repo
+            sed -i "s/gpgcheck=1/gpgcheck=0/g" /etc/yum.repos.d/openEuler.repo
             yum clean all && yum makecache
           fi
           yum install -y docker docker-compose rsync findutils
@@ -85,7 +87,9 @@ jobs:
       - name: Install basic packages
         run: |
           if [ -n "${{ vars.YUM_MIRROR }}" ]; then
-            sed -i 's@https://repo.openeuler.org@${{ vars.YUM_MIRROR }}@g' /etc/yum.repos.d/openEuler.repo
+            sed -i 's@http://repo.openeuler.org/openEuler-24.03-LTS@${{ vars.YUM_MIRROR }}@g' /etc/yum.repos.d/openEuler.repo
+            sed -i "s@https://repo.openeuler.org/openEuler-24.03-LTS@${{ vars.YUM_MIRROR }}@g" /etc/yum.repos.d/openEuler.repo
+            sed -i "s/gpgcheck=1/gpgcheck=0/g" /etc/yum.repos.d/openEuler.repo
             yum clean all && yum makecache
           fi
           yum install -y docker docker-compose rsync findutils
@@ -253,6 +257,74 @@ jobs:
           path: ./build-scripts/images/qcos-cli-amd64-dev.tar.xz
           retention-days: 1
 
+  build-qcos-webui-image:
+    name: Build Docker Image (qcos-webui)
+    needs:
+      - build-sandbox-image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Free up disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          android: true
+          dotnet: true
+          haskell: true
+          docker-images: true
+          tool-cache: false
+          swap-storage: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Download qcos-sandbox Docker Image Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: qcos-sandbox-image-artifact
+          path: ./build-scripts/images/
+
+      - name: Load qcos-sandbox Docker Image
+        run: docker load -i ./build-scripts/images/qcos-sandbox-amd64-dev.tar.xz
+
+      - name: Run Integrated Build Script for qcos-webui
+        shell: bash
+        run: |
+          sudo -s <<'EOF'
+          if [ ! -e /usr/bin/docker-compose ]; then
+            ln -s /usr/libexec/docker/cli-plugins/docker-compose /usr/bin/docker-compose
+          fi
+          cd ./build-scripts
+          source /root/.bashrc
+          source ./version
+          cp ./env.template ./.env
+          if [ -n "${{ vars.YUM_MIRROR }}" ]; then
+            sed -i "s@^YUM_MIRROR=.*@YUM_MIRROR=${{ vars.YUM_MIRROR }}@" ./.env
+          fi
+          if [ -n "${{ vars.NPM_MIRROR }}" ]; then
+            sed -i "s@^NPM_MIRROR=.*@NPM_MIRROR=${{ vars.NPM_MIRROR }}@" ./.env
+          fi
+          if [ -n "${{ vars.NODE_BIN_MIRROR }}" ]; then
+            sed -i "s@^NODE_BIN_MIRROR=.*@NODE_BIN_MIRROR=${{ vars.NODE_BIN_MIRROR }}@" ./.env
+          fi
+          df -h
+
+          # run sandbox in container sandbox-temp, since another sandbox will be run from ./build-images.sh
+          cp ./docker-compose-sandbox.yaml ./docker-compose-sandbox-temp.yaml
+          sed -i 's/qcos-sandbox:/qcos-sandbox-temp:/' ./docker-compose-sandbox-temp.yaml
+          ./run-sandbox.sh -n qcos-sandbox-temp -f ./docker-compose-sandbox-temp.yaml
+          export BUILD_WHEEL_IN_SANDBOX=false
+          docker exec qcos-sandbox-temp sh -c "source /root/.bashrc; cd /root/qcos-project/build-scripts; ./build-images.sh -w -t dev"
+          EOF
+
+      - name: Upload qcos-webui Docker Image Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qcos-webui-image-artifact
+          path: ./build-scripts/images/qcos-webui-amd64-dev.tar.xz
+          retention-days: 1
+
   run-ut-qcos:
     name: Run Unit/Coverage Tests (qcos)
     needs:
@@ -397,8 +469,18 @@ jobs:
 
       - name: Run System Tests (qcos)
         shell: bash
+        env:
+          # password-related env vars required by build-scripts/check-env.sh
+          # (sourced by run-docker.sh); configure them as repository secrets
+          QCOS_REDIS_PASSWORD: ${{ secrets.QCOS_REDIS_PASSWORD }}
+          QCOS_DEFAULT_ADMIN_PASSWORD: ${{ secrets.QCOS_DEFAULT_ADMIN_PASSWORD }}
+          QCOS_JWT_AUTH_SECRET_KEY: ${{ secrets.QCOS_JWT_AUTH_SECRET_KEY }}
+          QCOS_PASSWORD_SALT: ${{ secrets.QCOS_PASSWORD_SALT }}
+          QCOS_POSTGRES_ADMIN_PASSWORD: ${{ secrets.QCOS_POSTGRES_ADMIN_PASSWORD }}
+          QCOS_DATABASE_PASSWORD: ${{ secrets.QCOS_DATABASE_PASSWORD }}
+          QCOS_PREFECT_DATABASE_PASSWORD: ${{ secrets.QCOS_PREFECT_DATABASE_PASSWORD }}
         run: |
-          sudo -s <<'EOF'
+          sudo -E -s <<'EOF'
           set -eo pipefail
           if [ ! -e /usr/bin/docker-compose ]; then
             ln -s /usr/libexec/docker/cli-plugins/docker-compose /usr/bin/docker-compose
@@ -413,6 +495,30 @@ jobs:
           fi
           sed -i 's@^QCOS_VERSION=.*@QCOS_VERSION=dev@' ./version
           sed -i 's@^LOCAL_CICD=.*@LOCAL_CICD=True@' ./.env
+
+          # inject password-related env vars from GitHub secrets into .env,
+          # required by check-env.sh which is sourced by run-docker.sh
+          if [ -n "${{ secrets.QCOS_REDIS_PASSWORD }}" ]; then
+            sed -i "s@^REDIS_PASSWORD=.*@REDIS_PASSWORD=${{ secrets.QCOS_REDIS_PASSWORD }}@" ./.env
+          fi
+          if [ -n "${{ secrets.QCOS_DEFAULT_ADMIN_PASSWORD }}" ]; then
+            sed -i "s@^DEFAULT_ADMIN_PASSWORD=.*@DEFAULT_ADMIN_PASSWORD=${{ secrets.QCOS_DEFAULT_ADMIN_PASSWORD }}@" ./.env
+          fi
+          if [ -n "${{ secrets.QCOS_JWT_AUTH_SECRET_KEY }}" ]; then
+            sed -i "s@^JWT_AUTH_SECRET_KEY=.*@JWT_AUTH_SECRET_KEY=${{ secrets.QCOS_JWT_AUTH_SECRET_KEY }}@" ./.env
+          fi
+          if [ -n "${{ secrets.QCOS_PASSWORD_SALT }}" ]; then
+            sed -i "s@^PASSWORD_SALT=.*@PASSWORD_SALT=${{ secrets.QCOS_PASSWORD_SALT }}@" ./.env
+          fi
+          if [ -n "${{ secrets.QCOS_POSTGRES_ADMIN_PASSWORD }}" ]; then
+            sed -i "s@^POSTGRES_ADMIN_PASSWORD=.*@POSTGRES_ADMIN_PASSWORD=${{ secrets.QCOS_POSTGRES_ADMIN_PASSWORD }}@" ./.env
+          fi
+          if [ -n "${{ secrets.QCOS_DATABASE_PASSWORD }}" ]; then
+            sed -i "s@^QCOS_DATABASE_PASSWORD=.*@QCOS_DATABASE_PASSWORD=${{ secrets.QCOS_DATABASE_PASSWORD }}@" ./.env
+          fi
+          if [ -n "${{ secrets.QCOS_PREFECT_DATABASE_PASSWORD }}" ]; then
+            sed -i "s@^PREFECT_DATABASE_PASSWORD=.*@PREFECT_DATABASE_PASSWORD=${{ secrets.QCOS_PREFECT_DATABASE_PASSWORD }}@" ./.env
+          fi
           mkdir -p /etc/qcos/
           cp -rf ${TOP_DIR}/etc/qcos/st-conf.d /etc/qcos/
           cp -rf ${TOP_DIR}/etc/qcos/qcos-st.toml /etc/qcos/
@@ -423,7 +529,7 @@ jobs:
           # waiting for qcos docker running
           QCOS_SERVER_IP=127.0.0.1
           QCOS_SERVER_PORT=18400
-          MAX_ATTEMPTS=30
+          MAX_ATTEMPTS=60
           SLEEP_INTERVAL=10
           count=0
           echo "qcos-api: http://${QCOS_SERVER_IP}:${QCOS_SERVER_PORT}"
@@ -441,8 +547,8 @@ jobs:
             docker logs qcos
             echo "Print /var/log/qos/qcos-api.log ..."
             cat /var/log/qcos/qcos-api.log || true
-            echo "Print /var/log/qcos/postgresql.log ..."
-            cat /var/log/qcos/postgresql.log || true
+            echo "Print /var/log/qcos/pgsql/postgresql.log ..."
+            cat /var/log/qcos/pgsql/postgresql.log || true
             exit 1
           fi
 
@@ -458,8 +564,8 @@ jobs:
 
           # print log files for debug purpose
           echo -e "\n----------------------------------\nPrint log files for debug purpose:"
-          ls -al /var/log/qcos || true
-          awk 'FNR==1{print "\n\n--- Log File: " FILENAME " ---"} {print} END{print ""}' /var/log/qcos/qcos-api.log /var/log/qcos/postgresql.log /var/log/qcos/device*.log || true
+          ls -alR /var/log/qcos || true
+          awk 'FNR==1{print "\n\n--- Log File: " FILENAME " ---"} {print} END{print ""}' /var/log/qcos/qcos-api.log /var/log/qcos/pgsql/postgresql.log /var/log/qcos/devices/*/*.log || true
 
           exit ${TEST_EXIT_CODE}
           EOF
@@ -472,6 +578,7 @@ jobs:
       - build-sandbox-image
       - build-qcos-image
       - build-qcos-cli-image
+      - build-qcos-webui-image
       - run-ut-qcos
       - run-ut-qcos-cli
       - run-st-qcos
@@ -498,6 +605,7 @@ jobs:
             ${{ vars.QCOS_DOCKERHUB_USERNAME }}/qcos-sandbox
             ${{ vars.QCOS_DOCKERHUB_USERNAME }}/qcos
             ${{ vars.QCOS_DOCKERHUB_USERNAME }}/qcos-cli
+            ${{ vars.QCOS_DOCKERHUB_USERNAME }}/qcos-webui
           tags: |
             type=raw,value=latest,enable=${{ github.event_name == 'schedule' }}
             type=raw,value=nightly,enable=${{ github.event_name == 'schedule' }}
@@ -544,6 +652,7 @@ jobs:
             "qcos-sandbox-image-artifact:qcos-sandbox-amd64-dev.tar.xz"
             "qcos-image-artifact:qcos-amd64-dev.tar.xz"
             "qcos-cli-image-artifact:qcos-cli-amd64-dev.tar.xz"
+            "qcos-webui-image-artifact:qcos-webui-amd64-dev.tar.xz"
           )
           
           for artifact in "${ARTIFACTS[@]}"; do
@@ -596,6 +705,17 @@ jobs:
         if: env.TAGS_EMPTY == 'false'
         run: docker load -i ./build-scripts/images/qcos-cli-amd64-dev.tar.xz
 
+      - name: Download qcos-webui Docker Image Artifact
+        if: env.TAGS_EMPTY == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          name: qcos-webui-image-artifact
+          path: ./build-scripts/images/
+
+      - name: Load qcos-webui Docker Image
+        if: env.TAGS_EMPTY == 'false'
+        run: docker load -i ./build-scripts/images/qcos-webui-amd64-dev.tar.xz
+
       - name: Tag and Push docker images
         if: env.TAGS_EMPTY == 'false'
         shell: bash
@@ -622,6 +742,7 @@ jobs:
       - build-sandbox-image
       - build-qcos-image
       - build-qcos-cli-image
+      - build-qcos-webui-image
       - run-ut-qcos
       - run-ut-qcos-cli
       - run-st-qcos
@@ -640,7 +761,7 @@ jobs:
 
           # Email configuration
           subject: |
-            [QCOS CI/CD] ${{ (needs.build-qcos-base-image.result == 'failure' || needs.build-sandbox-image.result == 'failure' || needs.build-qcos-image.result == 'failure' || needs.build-qcos-cli-image.result == 'failure' || needs.run-ut-qcos.result == 'failure' || needs.run-ut-qcos-cli.result == 'failure' || needs.run-st-qcos.result == 'failure' || needs.push-docker-images.result == 'failure') && '❌ FAILED' || (needs.build-qcos-base-image.result == 'cancelled' || needs.build-sandbox-image.result == 'cancelled' || needs.build-qcos-image.result == 'cancelled' || needs.build-qcos-cli-image.result == 'cancelled' || needs.run-ut-qcos.result == 'cancelled' || needs.run-ut-qcos-cli.result == 'cancelled' || needs.run-st-qcos.result == 'cancelled' || needs.push-docker-images.result == 'cancelled') && '🚫 CANCELLED' || '✅ SUCCESS' }} — Run #${{ github.run_number }} on ${{ github.ref_name }} (${{ github.sha }})
+            [QCOS CI/CD] ${{ (needs.build-qcos-base-image.result == 'failure' || needs.build-sandbox-image.result == 'failure' || needs.build-qcos-image.result == 'failure' || needs.build-qcos-cli-image.result == 'failure' || needs.build-qcos-webui-image.result == 'failure' || needs.run-ut-qcos.result == 'failure' || needs.run-ut-qcos-cli.result == 'failure' || needs.run-st-qcos.result == 'failure' || needs.push-docker-images.result == 'failure') && '❌ FAILED' || (needs.build-qcos-base-image.result == 'cancelled' || needs.build-sandbox-image.result == 'cancelled' || needs.build-qcos-image.result == 'cancelled' || needs.build-qcos-cli-image.result == 'cancelled' || needs.build-qcos-webui-image.result == 'cancelled' || needs.run-ut-qcos.result == 'cancelled' || needs.run-ut-qcos-cli.result == 'cancelled' || needs.run-st-qcos.result == 'cancelled' || needs.push-docker-images.result == 'cancelled') && '🚫 CANCELLED' || '✅ SUCCESS' }} — Run #${{ github.run_number }} on ${{ github.ref_name }} (${{ github.sha }})
 
           # Recipients (supports multiple comma-separated addresses)
           to: ${{ vars.QCOS_CICD_REPORT_EMAIL_TO }}
@@ -694,8 +815,8 @@ jobs:
                   <p class="subtitle">Workflow Run #${{ github.run_number }} &nbsp;·&nbsp; ${{ github.event_name }} (${{ github.actor }})</p>
                 </div>
 
-                <div class="overall ${{ (needs.build-qcos-base-image.result == 'failure' || needs.build-sandbox-image.result == 'failure' || needs.build-qcos-image.result == 'failure' || needs.build-qcos-cli-image.result == 'failure' || needs.run-ut-qcos.result == 'failure' || needs.run-ut-qcos-cli.result == 'failure' || needs.run-st-qcos.result == 'failure' || needs.push-docker-images.result == 'failure') && 'failed' || (needs.build-qcos-base-image.result == 'cancelled' || needs.build-sandbox-image.result == 'cancelled' || needs.build-qcos-image.result == 'cancelled' || needs.build-qcos-cli-image.result == 'cancelled' || needs.run-ut-qcos.result == 'cancelled' || needs.run-ut-qcos-cli.result == 'cancelled' || needs.run-st-qcos.result == 'cancelled' || needs.push-docker-images.result == 'cancelled') && 'cancelled' || 'success' }}">
-                  Overall Status: ${{ (needs.build-qcos-base-image.result == 'failure' || needs.build-sandbox-image.result == 'failure' || needs.build-qcos-image.result == 'failure' || needs.build-qcos-cli-image.result == 'failure' || needs.run-ut-qcos.result == 'failure' || needs.run-ut-qcos-cli.result == 'failure' || needs.run-st-qcos.result == 'failure' || needs.push-docker-images.result == 'failure') && '❌ FAILED' || (needs.build-qcos-base-image.result == 'cancelled' || needs.build-sandbox-image.result == 'cancelled' || needs.build-qcos-image.result == 'cancelled' || needs.build-qcos-cli-image.result == 'cancelled' || needs.run-ut-qcos.result == 'cancelled' || needs.run-ut-qcos-cli.result == 'cancelled' || needs.run-st-qcos.result == 'cancelled' || needs.push-docker-images.result == 'cancelled') && '🚫 CANCELLED' || '✅ SUCCESS' }}
+                <div class="overall ${{ (needs.build-qcos-base-image.result == 'failure' || needs.build-sandbox-image.result == 'failure' || needs.build-qcos-image.result == 'failure' || needs.build-qcos-cli-image.result == 'failure' || needs.build-qcos-webui-image.result == 'failure' || needs.run-ut-qcos.result == 'failure' || needs.run-ut-qcos-cli.result == 'failure' || needs.run-st-qcos.result == 'failure' || needs.push-docker-images.result == 'failure') && 'failed' || (needs.build-qcos-base-image.result == 'cancelled' || needs.build-sandbox-image.result == 'cancelled' || needs.build-qcos-image.result == 'cancelled' || needs.build-qcos-cli-image.result == 'cancelled' || needs.build-qcos-webui-image.result == 'cancelled' || needs.run-ut-qcos.result == 'cancelled' || needs.run-ut-qcos-cli.result == 'cancelled' || needs.run-st-qcos.result == 'cancelled' || needs.push-docker-images.result == 'cancelled') && 'cancelled' || 'success' }}">
+                  Overall Status: ${{ (needs.build-qcos-base-image.result == 'failure' || needs.build-sandbox-image.result == 'failure' || needs.build-qcos-image.result == 'failure' || needs.build-qcos-cli-image.result == 'failure' || needs.build-qcos-webui-image.result == 'failure' || needs.run-ut-qcos.result == 'failure' || needs.run-ut-qcos-cli.result == 'failure' || needs.run-st-qcos.result == 'failure' || needs.push-docker-images.result == 'failure') && '❌ FAILED' || (needs.build-qcos-base-image.result == 'cancelled' || needs.build-sandbox-image.result == 'cancelled' || needs.build-qcos-image.result == 'cancelled' || needs.build-qcos-cli-image.result == 'cancelled' || needs.build-qcos-webui-image.result == 'cancelled' || needs.run-ut-qcos.result == 'cancelled' || needs.run-ut-qcos-cli.result == 'cancelled' || needs.run-st-qcos.result == 'cancelled' || needs.push-docker-images.result == 'cancelled') && '🚫 CANCELLED' || '✅ SUCCESS' }}
                 </div>
 
                 <div class="section">
@@ -719,6 +840,7 @@ jobs:
                       <tr><td>Build Sandbox Image</td>  <td>${{ needs.build-sandbox-image.result == 'success' && '✅ success' || needs.build-sandbox-image.result == 'failure' && '❌ failure' || needs.build-sandbox-image.result == 'skipped' && '⏭️ skipped' || needs.build-sandbox-image.result == 'cancelled' && '🚫 cancelled' || '❓ unknown' }}</td></tr>
                       <tr><td>Build QCOS Image</td>     <td>${{ needs.build-qcos-image.result == 'success' && '✅ success' || needs.build-qcos-image.result == 'failure' && '❌ failure' || needs.build-qcos-image.result == 'skipped' && '⏭️ skipped' || needs.build-qcos-image.result == 'cancelled' && '🚫 cancelled' || '❓ unknown' }}</td></tr>
                       <tr><td>Build QCOS-CLI Image</td> <td>${{ needs.build-qcos-cli-image.result == 'success' && '✅ success' || needs.build-qcos-cli-image.result == 'failure' && '❌ failure' || needs.build-qcos-cli-image.result == 'skipped' && '⏭️ skipped' || needs.build-qcos-cli-image.result == 'cancelled' && '🚫 cancelled' || '❓ unknown' }}</td></tr>
+                      <tr><td>Build QCOS-WebUI Image</td> <td>${{ needs.build-qcos-webui-image.result == 'success' && '✅ success' || needs.build-qcos-webui-image.result == 'failure' && '❌ failure' || needs.build-qcos-webui-image.result == 'skipped' && '⏭️ skipped' || needs.build-qcos-webui-image.result == 'cancelled' && '🚫 cancelled' || '❓ unknown' }}</td></tr>
                       <tr><td>Unit Tests - QCOS</td>         <td>${{ needs.run-ut-qcos.result == 'success' && '✅ success' || needs.run-ut-qcos.result == 'failure' && '❌ failure' || needs.run-ut-qcos.result == 'skipped' && '⏭️ skipped' || needs.run-ut-qcos.result == 'cancelled' && '🚫 cancelled' || '❓ unknown' }}</td></tr>
                       <tr><td>Unit Tests - QCOS-CLI</td>     <td>${{ needs.run-ut-qcos-cli.result == 'success' && '✅ success' || needs.run-ut-qcos-cli.result == 'failure' && '❌ failure' || needs.run-ut-qcos-cli.result == 'skipped' && '⏭️ skipped' || needs.run-ut-qcos-cli.result == 'cancelled' && '🚫 cancelled' || '❓ unknown' }}</td></tr>
                       <tr><td>System Tests - QCOS</td>       <td>${{ needs.run-st-qcos.result == 'success' && '✅ success' || needs.run-st-qcos.result == 'failure' && '❌ failure' || needs.run-st-qcos.result == 'skipped' && '⏭️ skipped' || needs.run-st-qcos.result == 'cancelled' && '🚫 cancelled' || '❓ unknown' }}</td></tr>

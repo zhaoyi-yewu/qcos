@@ -12,7 +12,12 @@
 # MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
-# build wheel package
+
+# build wheel package.
+# Prerequisite:
+# yum install -y cmake
+# pip install auditwheel
+# ./build-wheel.sh
 
 set -e
 
@@ -30,10 +35,19 @@ fi
 # clean env
 rm -rf ${TOP_DIR}/build
 rm -rf ${TOP_DIR}/src/wy_qcos.egg-info
+rm -rf ${OUTPUT_DIR}/*-linux_x86_64.whl
 
 # build
 poetry build -C ${TOP_DIR} -o ${OUTPUT_DIR}
 if [ -n "${PIP_MIRROR}" ]; then
   poetry source -C ${TOP_DIR} remove pip_mirror
 fi
+
+if [ "${AUDIT_WHEEL,,}" = "true" ]; then
+  # convert format required by pypi: from linux_x86_64 into manylinux
+  auditwheel repair ${OUTPUT_DIR}/*-linux_x86_64.whl -w ${OUTPUT_DIR}
+  rm -rf ${OUTPUT_DIR}/*-linux_x86_64.whl
+fi
+
+# print dist package dir
 echo "Dist package dir: ${OUTPUT_DIR}"

@@ -63,7 +63,12 @@
      --transpiler TRANSPILER
                            Set transpiler name.
      --transpiler-options TRANSPILER_OPTIONS
-                           Set transpiler options
+                           Set transpiler options. Supported options:
+                           cmss/high_performance_cmss:
+                           optimization_level, enable_transpiler, enable_na_move, na_mapping_type, enable_mapping,
+                           sc_mapping_options (high_performance_cmss also: target_bits);
+                           qiskit: optimization_level;
+                           dummy/cmss_qubo: none
      --profiling [{all,code,queuing,scheduling,driver:parse,driver:transpile,driver:run,machine} ...]
                            Profiling types: all,code,queuing,scheduling,driver:parse,driver:transpile,driver:run,machine
      --qec-options QEC_OPTIONS
@@ -113,13 +118,13 @@
    qcos-cli submit-job --code-type qasm --shots 10 --backend dummy  --job-priority 5 -f ./samples/qasm/2.0/simple-qasm.qasm
 
    # 开启电路切割
-   qcos-cli submit-job --code-type qasm --shots 10 --backend quafu --driver-options '{"enable_wirecut":true, "wirecut_qubit_width": 10}' -f ./samples/qasm/2.0/wirecut/12_30.qasm
+   qcos-cli submit-job --code-type qasm --shots 10 --backend quafu_dongling --driver-options '{"enable_wirecut":true, "wirecut_qubit_width": 10}' -f ./samples/qasm/2.0/wirecut/12_30.qasm
 
    # 自动用项目内理想模拟器生成预期概率，并计算概率保真度
-   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu --driver-options '{"compute_fidelity":true}' -f ./samples/qasm/2.0/simple-qasm.qasm
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu_dongling --driver-options '{"compute_fidelity":true}' -f ./samples/qasm/2.0/simple-qasm.qasm
 
    # 3-bit Grover 示例，无需手工填写 101 的理论概率
-   qcos-cli submit-job --code-type qasm --shots 10240 --backend quafu --driver-options '{"compute_fidelity":true}' -f ./samples/qasm/2.0/wirecut/grover_3_search_3_qubit.qasm
+   qcos-cli submit-job --code-type qasm --shots 10240 --backend quafu_dongling --driver-options '{"compute_fidelity":true}' -f ./samples/qasm/2.0/wirecut/grover_3_search_3_qubit.qasm
 
 将 ``compute_fidelity`` 设为 ``true`` 后，Job Engine 会使用项目内的
 Qiskit Aer 独立环境进行理想态矢模拟，直接从 OpenQASM 2.0 源码计算
@@ -241,6 +246,12 @@ Qiskit Aer 独立环境进行理想态矢模拟，直接从 OpenQASM 2.0 源码�
    # SQC-25 云平台超导驱动
    qcos-cli submit-job --code-type qasm --shots 1024 --backend spinq_sqc_25 --transpiler-options '{"enable_mapping": false}' -f ./samples/qasm/2.0/simple-qasm.qasm
 
+   # triangulum 三角座核磁驱动
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend spinq_triangulum --transpiler-options '{"enable_mapping": false}' -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # gemini 双子座核磁驱动
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend spinq_gemini --transpiler-options '{"enable_mapping": false}' -f ./samples/qasm/2.0/simple-qasm.qasm
+
    # 量旋科技 真实运行
    qcos-cli submit-job --code-type qasm --shots 10 --backend spinq_rpc -f ./samples/qasm/2.0/simple-qasm.qasm
 
@@ -267,6 +278,13 @@ Qiskit Aer 独立环境进行理想态矢模拟，直接从 OpenQASM 2.0 源码�
    # 百花驱动+使用高性能转译器
    qcos-cli submit-job --code-type qasm --shots 1024 --backend cetc_baihua --transpiler high_performance_cmss --transpiler-options '{"enable_mapping": false}' -f ./samples/qasm/2.0/simple-qasm.qasm
 
+- 启科量子
+
+.. code-block:: shell
+
+   # qudoor_abaqu100 离子阱驱动
+   qcos-cli submit-job --code-type qasm2 --shots 1024 --backend qudoor_abaqu100 --transpiler-options '{"enable_mapping": false}' -f ./samples/qasm/2.0/simple-qasm-2q-2sg-1dg.qasm
+
 - 幺正量子
 
 .. code-block:: shell
@@ -279,7 +297,13 @@ Qiskit Aer 独立环境进行理想态矢模拟，直接从 OpenQASM 2.0 源码�
 .. code-block:: shell
 
    # 夸父 超导量子计算机 真实运行
-   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu -f ./samples/qasm/2.0/simple-qasm.qasm
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu_dongling -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu_baihua -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu_shenglian -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu_haituo -f ./samples/qasm/2.0/simple-qasm.qasm
 
 - 逻辑比特 超导量子计算机
 
@@ -287,6 +311,18 @@ Qiskit Aer 独立环境进行理想态矢模拟，直接从 OpenQASM 2.0 源码�
 
    # 逻辑比特 超导量子计算机 真实运行
    qcos-cli submit-job --code-type qasm --shots 100 --backend lq_qz01_surface -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # 逻辑比特 QZ01-repetition 超导量子计算机 真实运行
+   qcos-cli submit-job --code-type qasm --shots 100 --backend lq_qz01_repetition -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # 逻辑比特 MQ02 超导量子计算机 真实运行
+   qcos-cli submit-job --code-type qasm --shots 100 --backend lq_mq02 -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # 逻辑比特 QZ03 超导量子计算机 真实运行
+   qcos-cli submit-job --code-type qasm --shots 100 --backend lq_qz03 -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # 适用于线路已完成转译、仅需透传给后端执行的场景
+   qcos-cli submit-job --code-type qasm --shots 100 --backend lq_qz03 --transpiler-options '{"enable_transpiler": false}' -f ./samples/qasm/2.0/simple-qasm.qasm
 
 - stim 驱动 (量子纠错用)
 
@@ -540,3 +576,28 @@ Qiskit Aer 独立环境进行理想态矢模拟，直接从 OpenQASM 2.0 源码�
 
    # 设置多作业结果（针对多源代码作业, 第2个结果带错误）
    qcos-cli set-job-results 00000000-0000-4000-8000-000000000001 --results '{"results": {"01":100}, "num_qubits": 2}' '{"code": -104, "message": "error test"}'
+
+分页、排序与过滤
+~~~~~~~~~~~~~~~~
+
+所有 list 命令均支持以下服务端参数：
+
+.. code-block:: shell
+
+    # 分页查询（第1页，每页20条）
+    qcos-cli list-jobs --page 1 --page-size 20
+
+    # 获取全部记录（不分页）
+    qcos-cli list-jobs --page-size -1
+
+    # 按字段排序（'-'前缀表示降序）
+    qcos-cli list-jobs --sort=-name
+
+    # 多字段排序
+    qcos-cli list-jobs --sort=-name,created_at
+
+    # 服务端过滤（key=value，可重复）
+    qcos-cli list-jobs --filter job_name=example
+
+    # 多条件过滤
+    qcos-cli list-jobs --filter job_name=example --filter backend=qutip_sim

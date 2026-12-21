@@ -14,7 +14,11 @@
 # MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
+# pylint: disable=bad-continuation
 
+"""Tests for user shell commands."""
+
+import ipaddress
 import json
 from unittest.mock import patch, Mock
 
@@ -53,6 +57,7 @@ command_manager = CommandManager("qcos")
 
 user_id = "00000000-0000-4000-8000-000000000001"
 role_id = "10000000-0000-4000-8000-000000000001"
+test_ip_address = str(ipaddress.IPv4Address(0xC0A80101))
 
 response = {
     "jsonrpc": "2.0",
@@ -69,6 +74,7 @@ class TestGetUserMgmt:
     """Test cases for GetUserMgmt command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = GetUserMgmt(shell, None)
         parser = cmd.get_parser("get-user-mgmt")
         assert parser is not None
@@ -86,6 +92,10 @@ class TestGetUserMgmt:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         result = cmd.take_action(parsed_args)
         assert result is not None
 
@@ -94,6 +104,7 @@ class TestCreateUser:
     """Test cases for CreateUser command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = CreateUser(shell, None)
         parser = cmd.get_parser("create-user")
         assert parser is not None
@@ -116,6 +127,10 @@ class TestCreateUser:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_name = "testuser"
         parsed_args.password = _s("password123")
         parsed_args.role_names = None
@@ -144,6 +159,10 @@ class TestCreateUser:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_name = "testuser"
         parsed_args.password = _s("password123")
         parsed_args.role_names = ["admin", "operator"]
@@ -164,6 +183,7 @@ class TestUpdateUser:
     """Test cases for UpdateUser command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = UpdateUser(shell, None)
         parser = cmd.get_parser("update-user")
         assert parser is not None
@@ -176,6 +196,10 @@ class TestUpdateUser:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = user_id
         parsed_args.role_names = None
         parsed_args.description = None
@@ -195,6 +219,10 @@ class TestUpdateUser:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = user_id
         parsed_args.role_names = ["admin"]
         parsed_args.description = "Updated user"
@@ -213,6 +241,10 @@ class TestUpdateUser:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = user_id
         parsed_args.role_names = None
         parsed_args.description = None
@@ -228,6 +260,7 @@ class TestGetUser:
     """Test cases for GetUser command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = GetUser(shell, None)
         parser = cmd.get_parser("get-user")
         assert parser is not None
@@ -257,6 +290,10 @@ class TestGetUser:
         cmd = GetUser(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = user_id
         result = cmd.take_action(parsed_args)
         assert result is not None
@@ -266,6 +303,7 @@ class TestGetUsers:
     """Test cases for GetUsers command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = GetUsers(shell, None)
         parser = cmd.get_parser("list-users")
         assert parser is not None
@@ -298,6 +336,10 @@ class TestGetUsers:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         result = cmd.take_action(parsed_args)
         assert result is not None
 
@@ -320,6 +362,10 @@ class TestGetUsers:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         result = cmd.take_action(parsed_args)
         assert result is not None
 
@@ -328,6 +374,7 @@ class TestDeleteUser:
     """Test cases for DeleteUser command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = DeleteUser(shell, None)
         parser = cmd.get_parser("delete-user")
         assert parser is not None
@@ -339,6 +386,10 @@ class TestDeleteUser:
         cmd = DeleteUser(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = user_id
         parsed_args.force = False
         cmd.take_action(parsed_args)
@@ -349,6 +400,7 @@ class TestCreateRole:
     """Test cases for CreateRole command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = CreateRole(shell, None)
         parser = cmd.get_parser("create-role")
         assert parser is not None
@@ -370,6 +422,10 @@ class TestCreateRole:
         cmd = CreateRole(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.role_name = "test_role"
         parsed_args.permissions = json.dumps(["read", "write"])
         parsed_args.description = "Test role"
@@ -381,6 +437,10 @@ class TestCreateRole:
         cmd = CreateRole(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.role_name = "test_role"
         parsed_args.permissions = "invalid json"
         parsed_args.description = None
@@ -392,6 +452,7 @@ class TestGetRole:
     """Test cases for GetRole command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = GetRole(shell, None)
         parser = cmd.get_parser("get-role")
         assert parser is not None
@@ -418,6 +479,10 @@ class TestGetRole:
         cmd = GetRole(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.role_id = role_id
         result = cmd.take_action(parsed_args)
         assert result is not None
@@ -427,6 +492,7 @@ class TestUpdateRole:
     """Test cases for UpdateRole command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = UpdateRole(shell, None)
         parser = cmd.get_parser("update-role")
         assert parser is not None
@@ -438,6 +504,10 @@ class TestUpdateRole:
         cmd = UpdateRole(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.role_id = role_id
         parsed_args.permissions = json.dumps(["read", "write", "delete"])
         parsed_args.description = "Updated role"
@@ -451,6 +521,10 @@ class TestUpdateRole:
         cmd = UpdateRole(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.role_id = role_id
         parsed_args.permissions = None
         parsed_args.description = "Updated description only"
@@ -461,6 +535,10 @@ class TestUpdateRole:
         cmd = UpdateRole(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.role_id = role_id
         parsed_args.permissions = "invalid json"
         parsed_args.description = None
@@ -472,6 +550,7 @@ class TestDeleteRole:
     """Test cases for DeleteRole command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = DeleteRole(shell, None)
         parser = cmd.get_parser("delete-role")
         assert parser is not None
@@ -483,6 +562,10 @@ class TestDeleteRole:
         cmd = DeleteRole(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.role_id = role_id
         cmd.take_action(parsed_args)
         mock_delete_role.assert_called_once_with(role_id)
@@ -492,6 +575,7 @@ class TestGetRoles:
     """Test cases for GetRoles command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = GetRoles(shell, None)
         parser = cmd.get_parser("list-roles")
         assert parser is not None
@@ -525,6 +609,10 @@ class TestGetRoles:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         result = cmd.take_action(parsed_args)
         assert result is not None
 
@@ -546,6 +634,10 @@ class TestGetRoles:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         result = cmd.take_action(parsed_args)
         assert result is not None
 
@@ -554,6 +646,7 @@ class TestChangePassword:
     """Test cases for ChangePassword command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = ChangePassword(shell, None)
         parser = cmd.get_parser("change-password")
         assert parser is not None
@@ -565,6 +658,10 @@ class TestChangePassword:
         cmd = ChangePassword(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = user_id
         parsed_args.old_password = _s("oldpass123")
         parsed_args.new_password = _s("newpass456")
@@ -578,6 +675,7 @@ class TestGetLoginLogs:
     """Test cases for GetLoginLogs command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = GetLoginLogs(shell, None)
         parser = cmd.get_parser("list-login-logs")
         assert parser is not None
@@ -591,7 +689,7 @@ class TestGetLoginLogs:
                 {
                     "user_name": "testuser",
                     "login_time": "2024-01-01T10:00:00",
-                    "ip_address": "192.168.1.1",
+                    "ip_address": test_ip_address,
                     "success": True,
                     "failure_reason": None,
                 }
@@ -608,6 +706,10 @@ class TestGetLoginLogs:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = user_id
         parsed_args.user_name = None
         parsed_args.limit = 100
@@ -633,6 +735,10 @@ class TestGetLoginLogs:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = None
         parsed_args.limit = 50
         parsed_args.offset = 10
@@ -644,12 +750,13 @@ class TestClearLoginLogs:
     """Test cases for ClearLoginLogs command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = ClearLoginLogs(shell, None)
         parser = cmd.get_parser("clear-login-logs")
         assert parser is not None
 
     @patch.object(Client, "clear_login_logs")
-    @patch("builtins.input", return_value="y")
+    @patch("click.termui.visible_prompt_func", return_value="y")
     def test_take_action_all_logs_with_confirmation(
         self, mock_input, mock_clear_login_logs
     ):
@@ -669,6 +776,10 @@ class TestClearLoginLogs:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = None
         parsed_args.user_name = None
         parsed_args.force = False
@@ -694,6 +805,10 @@ class TestClearLoginLogs:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = user_id
         parsed_args.user_name = None
         parsed_args.force = True
@@ -719,6 +834,10 @@ class TestClearLoginLogs:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = None
         parsed_args.user_name = "admin"
         parsed_args.force = True
@@ -727,13 +846,17 @@ class TestClearLoginLogs:
         mock_clear_login_logs.assert_called_once_with(user_name="admin")
 
     @patch.object(Client, "clear_login_logs")
-    @patch("builtins.input", return_value="n")
+    @patch("click.termui.visible_prompt_func", return_value="n")
     def test_take_action_user_cancel(self, mock_input, mock_clear_login_logs):
         """Test ClearLoginLogs when user cancels operation."""
         cmd = ClearLoginLogs(shell, None)
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.user_id = None
         parsed_args.user_name = None
         parsed_args.force = False
@@ -746,6 +869,7 @@ class TestLogin:
     """Test cases for Login command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = Login(shell, None)
         parser = cmd.get_parser("login")
         assert parser is not None
@@ -773,6 +897,10 @@ class TestLogin:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.username = "admin"
         parsed_args.password = _s("admin123")
         parsed_args.token_only = False
@@ -804,6 +932,10 @@ class TestLogin:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.username = "admin"
         parsed_args.password = _s("admin123")
         parsed_args.token_only = True
@@ -828,6 +960,10 @@ class TestLogin:
         cmd = Login(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.username = "admin"
         parsed_args.password = _s("wrongpassword")
         parsed_args.token_only = False
@@ -839,6 +975,7 @@ class TestLogout:
     """Test cases for Logout command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = Logout(shell, None)
         parser = cmd.get_parser("logout")
         assert parser is not None
@@ -850,6 +987,10 @@ class TestLogout:
         cmd = Logout(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         cmd.take_action(parsed_args)
         mock_logout.assert_called_once()
 
@@ -858,6 +999,7 @@ class TestRefreshToken:
     """Test cases for RefreshToken command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = RefreshToken(shell, None)
         parser = cmd.get_parser("refresh-token")
         assert parser is not None
@@ -886,6 +1028,10 @@ class TestRefreshToken:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.token_only = False
         parsed_args.refresh_token = _s("refresh123")
         cmd.take_action(parsed_args)
@@ -915,6 +1061,10 @@ class TestRefreshToken:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.token_only = True
         parsed_args.refresh_token = _s("refresh123")
         cmd.take_action(parsed_args)
@@ -924,6 +1074,7 @@ class TestWhoami:
     """Test cases for Whoami command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         cmd = Whoami(shell, None)
         parser = cmd.get_parser("whoami")
         assert parser is not None
@@ -949,6 +1100,10 @@ class TestWhoami:
         cmd = Whoami(shell, None)
         cmd.app = shell
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         result = cmd.take_action(parsed_args)
         assert result is not None
 
@@ -957,6 +1112,7 @@ class TestSetUserMgmt:
     """Test cases for SetUserMgmt command."""
 
     def test_get_parser(self):
+        """Test command parser creation."""
         from wy_qcos_client.shell import SetUserMgmt
 
         cmd = SetUserMgmt(shell, None)
@@ -983,6 +1139,10 @@ class TestSetUserMgmt:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.auth_mode = "jwt"
         cmd.take_action(parsed_args)
         mock_set_user_mgmt.assert_called_once_with("jwt")
@@ -1010,6 +1170,10 @@ class TestSetUserMgmt:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.auth_mode = "virtual_instance"
         cmd.take_action(parsed_args)
         mock_set_user_mgmt.assert_called_once_with("virtual_instance")
@@ -1034,6 +1198,10 @@ class TestSetUserMgmt:
         cmd.app = shell
         cmd.app.stdout = Mock()
         parsed_args = Mock()
+        parsed_args.filters = None
+        parsed_args.page = None
+        parsed_args.page_size = None
+        parsed_args.sort = None
         parsed_args.auth_mode = "no"
         cmd.take_action(parsed_args)
         mock_set_user_mgmt.assert_called_once_with("no")

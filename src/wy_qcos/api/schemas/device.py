@@ -25,7 +25,9 @@ class GetDevicesRequest(BaseModel):
     """
 
     # need details or not
-    details: bool = Field(description="Details info needed or not")
+    details: bool = Field(
+        default=False, description="Details info needed or not"
+    )
 
 
 class GetDeviceRequest(BaseModel):
@@ -37,7 +39,9 @@ class GetDeviceRequest(BaseModel):
     # device name
     name: str = Field(description="Device name")
     # need details or not
-    details: bool = Field(description="Details info needed or not")
+    details: bool = Field(
+        default=False, description="Details info needed or not"
+    )
 
 
 class GetDeviceResponse(BaseModel):
@@ -56,6 +60,10 @@ class GetDeviceResponse(BaseModel):
     description: str | None = Field(default=None, description="Description")
     # driver name
     driver_name: str = Field(description="Driver name")
+    # device vendor name
+    vendor_name: str | None = Field(
+        default=None, description="Device vendor name"
+    )
     # device enable
     enable: bool = Field(description="Device enable status")
     # device status
@@ -103,10 +111,11 @@ class GetDeviceResponse(BaseModel):
     configs: dict | None = Field(
         default=None, description="Device configurations"
     )
-    # job count by job status (e.g. QUEUED, RUNNING, COMPLETED)
+    # job count by status and consecutive failures since latest success
     job_count: dict = Field(
         default_factory=dict,
-        description="Job count grouped by job status",
+        description="Job count grouped by job status, including "
+        "consecutive_failed derived from existing job records",
     )
     # device status last updated at
     last_updated_at: str | None = Field(

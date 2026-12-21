@@ -23,7 +23,7 @@ import pytest
 from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit
 from wy_qcos.common.cmss.gate_operation import GateOperation
 from wy_qcos.common.cmss.base_operation import OperationType
-from wy_qcos.error_mitigation.zne_mitigation import (
+from wy_qcos.qem.zne_mitigation import (
     ZNEMitigation,
     apply_zne_cz_scaling,
     apply_zne_cz_tripling,
@@ -33,7 +33,7 @@ from wy_qcos.error_mitigation.zne_mitigation import (
     richardson_coefficients,
     zne_linear_extrapolate,
 )
-from wy_qcos.error_mitigation.zne_mitigation import (
+from wy_qcos.qem.zne_mitigation import (
     _entropy,
     _prune_scale_points,
     _probs_to_counts,
@@ -395,6 +395,22 @@ class TestZNEMitigation:
         output = zne.postprocess(results, num_qubits=2)
         assert output["metadata"]["applied"] is True
 
+    @pytest.mark.parametrize(
+        ("label", "expected"),
+        [
+            ("zne_s0", 0.0),
+            ("zne_s1", 1.0),
+            ("zne_s01.50", 1.5),
+            ("zne_s1.5\n", 1.5),
+            ("zne_s1.", None),
+            ("zne_s.5", None),
+            ("zne_s+1", None),
+            ("zne_s1e3", None),
+        ],
+    )
+    def test_parse_scale_label(self, label, expected):
+        assert ZNEMitigation()._parse_scale(label) == expected
+
     def test_postprocess_no_scaled(self):
         zne = ZNEMitigation()
         results = {"zne_s1": {"00": 5000, "11": 5000}}
@@ -676,7 +692,7 @@ class TestApplyZneCzFolding:
     """Test apply_zne_cz_folding (arbitrary fractional folding)."""
 
     def test_scale_two_partial_fold(self):
-        from wy_qcos.error_mitigation.zne_mitigation import (
+        from wy_qcos.qem.zne_mitigation import (
             apply_zne_cz_folding,
         )
 
@@ -686,7 +702,7 @@ class TestApplyZneCzFolding:
         assert count_cz_gates(scaled) == 4
 
     def test_scale_below_one_raises(self):
-        from wy_qcos.error_mitigation.zne_mitigation import (
+        from wy_qcos.qem.zne_mitigation import (
             apply_zne_cz_folding,
         )
 
@@ -695,7 +711,7 @@ class TestApplyZneCzFolding:
             apply_zne_cz_folding(qc, 0.5)
 
     def test_scale_one_is_identity(self):
-        from wy_qcos.error_mitigation.zne_mitigation import (
+        from wy_qcos.qem.zne_mitigation import (
             apply_zne_cz_folding,
         )
 
@@ -703,7 +719,7 @@ class TestApplyZneCzFolding:
         assert apply_zne_cz_folding(qc, 1.0) is qc
 
     def test_no_cz_gates_unchanged(self):
-        from wy_qcos.error_mitigation.zne_mitigation import (
+        from wy_qcos.qem.zne_mitigation import (
             apply_zne_cz_folding,
         )
 
@@ -855,6 +871,24 @@ class TestProbsToCounts:
 
 class TestZneSetConfigEdges:
     """Cover set_config edge cases."""
+
+    def test_nullable_metadata_matches_factory_semantics(self):
+        metadata = ZNEMitigation.get_qem_options_metadata()
+        nullable_fields = {
+            name
+            for name, field in metadata.items()
+            if field.get("field_constraints", {})
+            .get("schema", {})
+            .get("nullable")
+        }
+        assert nullable_fields == {
+            "scale_factors",
+            "scale_factor",
+            "polynomial_degree",
+            "folding_seed",
+            "fold_gate_names",
+        }
+        assert "全部内置自逆门" in metadata["fold_gate_names"]["description"]
 
     def test_set_config_fold_gate_names_none(self):
         zne = ZNEMitigation()

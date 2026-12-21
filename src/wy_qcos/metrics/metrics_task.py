@@ -16,13 +16,16 @@
 # ----------------------------------------------------------------------
 
 import asyncio
+import gc
 import logging
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import partial
 
+import psutil
 import redis.asyncio as async_redis
 from prefect.client.schemas.objects import WorkerStatus
 from sqlalchemy.orm import Session
@@ -34,7 +37,7 @@ from wy_qcos.common.constant import (
 )
 from wy_qcos.db.models import Job
 from wy_qcos.db.repositories.job import JobRepository
-from wy_qcos.metrics import metrics_collector
+from wy_qcos.metrics import get_metrics_collector
 from wy_qcos.task_manager import scheduler
 
 
@@ -44,11 +47,14 @@ PREFECT_CHECK_TIMEOUT = 3.0
 WORKER_CHECK_TIMEOUT = 5.0
 WORKER_CHECK_RETRY_DELAY = 2.0
 REDIS_CHECK_TIMEOUT = 2.0
+RESOURCE_CHECK_TIMEOUT = 8.0
 METRICS_TOTAL_TIMEOUT = 15.0
 
 _redis_client = None
 _worker_check_executor = None
 _executor_lock = threading.Lock()
+_resource_pool_query_lock = threading.Lock()
+_resource_worker_query_lock = threading.Lock()
 _app = None
 
 
@@ -227,6 +233,29 @@ def require_sync_client(func):
     return wrapper
 
 
+def _collect_device_job_counts(job_repo):
+    """Collect queued and consecutive failed jobs for every device."""
+    device_manager = scheduler.get_device_manager()
+    if device_manager is None:
+        return []
+
+    device_job_counts = []
+    devices = device_manager.get_devices()
+    for device_name in sorted(devices):
+        counts = job_repo.count_by_status(device_name)
+        device_job_counts.append({
+            "device": device_name,
+            Constant.JOB_METRICS_FIELD_QUEUED: counts.get(
+                Constant.JOB_STATUS_QUEUED,
+                0,
+            ),
+            Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED: (
+                job_repo.count_consecutive_failed(device_name)
+            ),
+        })
+    return device_job_counts
+
+
 async def update_job_metrics():
     """Update job metrics from database using fresh session per call."""
     logger.debug("Querying job metrics from database")
@@ -281,10 +310,25 @@ async def update_job_metrics():
             job_status=Constant.JOB_STATUS_COMPLETED,
         )
 
-        data = metrics_collector.job_metrics.JobMetricsData(
+        device_job_counts = None
+        try:
+            device_job_counts = _collect_device_job_counts(repo)
+        except Exception as e:
+            logger.error(f"Error collecting device job metrics: {e}")
+
+        job_metrics = get_metrics_collector().job_metrics
+        if device_job_counts is None:
+            consecutive_failed = job_metrics.get_values().consecutive_failed
+        else:
+            consecutive_failed = sum(
+                item[Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED]
+                for item in device_job_counts
+            )
+        data = job_metrics.JobMetricsData(
             total=total,
             completed=completed,
             failed=failed,
+            consecutive_failed=consecutive_failed,
             running=running,
             queued=queued,
             cancelling=cancelling,
@@ -296,7 +340,11 @@ async def update_job_metrics():
             completed_job_rate_min=float(completed_job_count),
         )
 
-        metrics_collector.update_job_metrics(data=data)
+        get_metrics_collector().update_job_metrics(data=data)
+        if device_job_counts is not None:
+            get_metrics_collector().resource_metrics.update_device_job_counts(
+                device_job_counts
+            )
     except Exception as e:
         logger.error(f"Error updating job metrics from database: {e}")
     finally:
@@ -313,27 +361,60 @@ async def update_job_metrics():
 async def check_worker_health(sync_client=None) -> tuple[bool, str]:
     """Check worker health.
 
-    Check if there is at least one online worker in all work pools,
-    execute concurrently with timeout.
+    Check if there is at least one online worker in all relevant work
+    pools (device, monitor, manager, virtual device), execute
+    concurrently with timeout.
     """
-    device_names = list(scheduler.get_device_manager().get_devices().keys())
+    device_manager = scheduler.get_device_manager()
+    devices = device_manager.get_devices()
+    device_names = list(devices.keys())
     if not device_names:
         return False, "No devices configured"
 
-    async def check_single_device(device_name):
-        """Check single device with retry on timeout.
+    # Build the list of pool names to check:
+    #   - dev|{device} for every device (required)
+    #   - mon|{device} when device monitor is enabled
+    #   - mgr|{device} when device manager is enabled
+    #   - vdev|wirecut for the virtual device (always)
+    pool_names_to_check = []
+    for device_name in device_names:
+        device = devices.get(device_name)
+        pool_names_to_check.append(f"{Constant.WORK_POOL_DEV}|{device_name}")
+        if device:
+            # monitor enabled?
+            # device monitor is enabled only when both the config flag
+            # (device.get_enable_device_monitor) and the driver flag
+            # (driver.enable_device_monitor) are True
+            config_enable = device.get_enable_device_monitor()
+            driver_enable = device.get_driver().enable_device_monitor
+            if config_enable is not False and driver_enable:
+                pool_names_to_check.append(
+                    f"{Constant.WORK_POOL_MON}|{device_name}"
+                )
+            # manager enabled?
+            if device.get_driver().enable_device_mgr:
+                pool_names_to_check.append(
+                    f"{Constant.WORK_POOL_MGR}|{device_name}"
+                )
+
+    # virtual device (wirecut) pool
+    pool_names_to_check.append(
+        f"{Constant.WORK_POOL_VDEV}|{Constant.VIRT_DEVICE_WIRECUT}"
+    )
+
+    async def check_single_pool(pool_name):
+        """Check a single work pool with retry on timeout.
 
         Args:
-            device_name (str): Device name
+            pool_name (str): work pool name
 
         Returns:
-            (device_name, status_str)
+            (pool_name, status_str)
         """
         worker_executor = _get_worker_check_executor()
 
         for attempt in range(2):
             try:
-                pool_name = f"{Constant.WORK_POOL_DEVICE_PREFIX}{device_name}"
                 workers = await call_sync_with_timeout(
                     sync_client.read_workers_for_work_pool,
                     timeout=WORKER_CHECK_TIMEOUT,
@@ -342,41 +423,40 @@ async def check_worker_health(sync_client=None) -> tuple[bool, str]:
                 )
 
                 if not workers:
-                    return device_name, "no_workers"
+                    return pool_name, "no_workers"
                 online_workers = [
                     w for w in workers if w.status == WorkerStatus.ONLINE
                 ]
                 if not online_workers:
-                    return device_name, "no_online"
-                return device_name, "ok"
+                    return pool_name, "no_online"
+                return pool_name, "ok"
             except TimeoutError:
                 if attempt == 0:
                     logger.warning(
-                        f"First timeout checking workers for {device_name}, "
+                        f"First timeout checking workers for "
+                        f"{pool_name}, "
                         f"retrying after {WORKER_CHECK_RETRY_DELAY}s"
                     )
                     await asyncio.sleep(WORKER_CHECK_RETRY_DELAY)
                     continue
 
-                logger.warning(f"All retries timeout for {device_name}")
-                return device_name, "timeout"
+                logger.warning(f"All retries timeout for {pool_name}")
+                return pool_name, "timeout"
             except Exception as e:
-                logger.warning(
-                    f"Error checking workers for {device_name}: {e}"
-                )
-                return device_name, f"error:{str(e)}"
+                logger.warning(f"Error checking workers for {pool_name}: {e}")
+                return pool_name, f"error:{str(e)}"
 
     results = await asyncio.gather(*[
-        check_single_device(d) for d in device_names
+        check_single_pool(p) for p in pool_names_to_check
     ])
 
     all_healthy = True
     errors = []
-    for device, status in results:
+    for pool_name, status in results:
         if status == "ok":
             continue
         all_healthy = False
-        errors.append(f"{device}: {status}")
+        errors.append(f"{pool_name}: {status}")
 
     if all_healthy:
         return True, ""
@@ -461,14 +541,15 @@ async def update_system_health_metrics():
         fastapi_healthy, fastapi_error = unpack_result(results[2])
         redis_healthy, redis_error = unpack_result(results[3])
 
-        data = metrics_collector.system_health_metrics.SystemHealthMetricsData(
+        health_metrics = get_metrics_collector().system_health_metrics
+        data = health_metrics.SystemHealthMetricsData(
             heartbeat_timestamp=timestamp_second,
             worker_healthy=worker_healthy,
             prefect_healthy=prefect_healthy,
             fastapi_healthy=fastapi_healthy,
             redis_healthy=redis_healthy,
         )
-        metrics_collector.update_system_health(data)
+        get_metrics_collector().update_system_health(data)
 
         logger.debug(
             f"System health component status: "
@@ -509,13 +590,297 @@ async def update_system_health_metrics():
         )
 
 
+def _call_resource_query(lock, query):
+    """Prevent new queries while a timed-out synchronous call is alive."""
+    if not lock.acquire(blocking=False):
+        raise TimeoutError("Previous resource query is still running")
+    try:
+        return query()
+    finally:
+        lock.release()
+
+
+def _collect_device_snapshots():
+    """Read effective device states from the in-process device manager."""
+    device_manager = scheduler.get_device_manager()
+    if device_manager is None:
+        raise RuntimeError("Device manager is not initialized")
+
+    snapshots = []
+    devices = device_manager.get_devices()
+    for device_name, device in sorted(devices.items()):
+        status, _ = device.get_effective_status()
+        snapshots.append({
+            "device": device_name,
+            "status": status or "unknown",
+            "enabled": device.get_enable() is True,
+        })
+    return snapshots
+
+
+def _mark_resource_collection_failure(resource_metrics, resource, error):
+    """Expose a failed source query and remove stale resource samples."""
+    logger.warning("Failed to collect %s metrics: %s", resource, error)
+    resource_metrics.clear(resource)
+    resource_metrics.update_collection_status(resource, False)
+
+
+def _raise_if_cancelled(result):
+    """Preserve task cancellation when gather returns exceptions."""
+    if isinstance(result, asyncio.CancelledError):
+        raise result
+
+
+async def update_resource_metrics():
+    """Refresh device, work pool, worker and work queue gauges."""
+    resource_metrics = get_metrics_collector().resource_metrics
+
+    devices = None
+    try:
+        devices = _collect_device_snapshots()
+        resource_metrics.update_devices(devices)
+        resource_metrics.update_collection_status(
+            resource_metrics.RESOURCE_DEVICE,
+            True,
+        )
+    except Exception as error:
+        _mark_resource_collection_failure(
+            resource_metrics,
+            resource_metrics.RESOURCE_DEVICE,
+            error,
+        )
+
+    task_manager = scheduler.get_task_manager()
+    if task_manager is None:
+        task_manager_error = RuntimeError("Task manager is not initialized")
+        for resource in (
+            resource_metrics.RESOURCE_WORK_POOL,
+            resource_metrics.RESOURCE_WORKER,
+            resource_metrics.RESOURCE_WORK_QUEUE,
+        ):
+            _mark_resource_collection_failure(
+                resource_metrics, resource, task_manager_error
+            )
+        return
+
+    executor = _get_worker_check_executor()
+    pool_result, worker_result = await asyncio.gather(
+        call_sync_with_timeout(
+            _call_resource_query,
+            timeout=RESOURCE_CHECK_TIMEOUT,
+            executor=executor,
+            lock=_resource_pool_query_lock,
+            query=task_manager.list_work_pools,
+        ),
+        call_sync_with_timeout(
+            _call_resource_query,
+            timeout=RESOURCE_CHECK_TIMEOUT,
+            executor=executor,
+            lock=_resource_worker_query_lock,
+            query=task_manager.list_workers,
+        ),
+        return_exceptions=True,
+    )
+    _raise_if_cancelled(pool_result)
+    _raise_if_cancelled(worker_result)
+
+    if (
+        isinstance(pool_result, list)
+        and not pool_result
+        and getattr(task_manager, "_client", None) is None
+    ):
+        pool_result = RuntimeError("Prefect async client is not initialized")
+    if isinstance(worker_result, list):
+        if devices is None:
+            worker_result = RuntimeError(
+                "Device query failed; worker enablement is unknown"
+            )
+        elif (
+            not worker_result
+            and getattr(task_manager, "_sync_client", None) is None
+        ):
+            worker_result = RuntimeError(
+                "Prefect sync client is not initialized"
+            )
+        elif isinstance(pool_result, Exception):
+            worker_result = RuntimeError(
+                "Work pool query failed; worker completeness is unknown"
+            )
+        elif isinstance(pool_result, list):
+            # list_workers() emits one record for every readable pool,
+            # including no_workers. Any missing pool therefore means its
+            # internal exception fallback hid a partial query failure.
+            expected_pools = {pool["work_pool_name"] for pool in pool_result}
+            actual_pools = {worker["work_pool"] for worker in worker_result}
+            missing_pools = expected_pools - actual_pools
+            if missing_pools:
+                worker_result = RuntimeError(
+                    "Worker query missing work pools: "
+                    + ", ".join(sorted(missing_pools))
+                )
+
+    if isinstance(pool_result, Exception):
+        for resource in (
+            resource_metrics.RESOURCE_WORK_POOL,
+            resource_metrics.RESOURCE_WORK_QUEUE,
+        ):
+            _mark_resource_collection_failure(
+                resource_metrics, resource, pool_result
+            )
+    else:
+        try:
+            resource_metrics.update_work_pools(pool_result)
+            for resource in (
+                resource_metrics.RESOURCE_WORK_POOL,
+                resource_metrics.RESOURCE_WORK_QUEUE,
+            ):
+                resource_metrics.update_collection_status(resource, True)
+        except Exception as error:
+            for resource in (
+                resource_metrics.RESOURCE_WORK_POOL,
+                resource_metrics.RESOURCE_WORK_QUEUE,
+            ):
+                _mark_resource_collection_failure(
+                    resource_metrics, resource, error
+                )
+
+    if isinstance(worker_result, Exception):
+        _mark_resource_collection_failure(
+            resource_metrics,
+            resource_metrics.RESOURCE_WORKER,
+            worker_result,
+        )
+    else:
+        try:
+            resource_metrics.update_workers(
+                worker_result,
+                devices=devices,
+                work_pools=pool_result,
+            )
+            resource_metrics.update_collection_status(
+                resource_metrics.RESOURCE_WORKER,
+                True,
+            )
+        except Exception as error:
+            _mark_resource_collection_failure(
+                resource_metrics,
+                resource_metrics.RESOURCE_WORKER,
+                error,
+            )
+
+
+def _collect_system_stats_sync():
+    """Synchronously collect all psutil metrics (blocking).
+
+    ``psutil.cpu_percent(interval=...)`` and
+    ``process.cpu_percent(interval=...)`` each block for the given
+    interval (~0.1s each). Running them directly
+    inside an async coroutine freezes the event loop, so this helper is
+    intended to be scheduled on the default executor via
+    :func:`asyncio.AbstractEventLoop.run_in_executor`. All blocking calls
+    are batched here so the async wrapper pays the executor overhead
+    only once per cycle.
+
+    Returns:
+        Tuple of ``(rss_mb, vms_mb, thread_count, num_objects, cpu_percent,
+        cpu_count, host_cpu_percent, mem_total_mb, mem_percent,
+        disk_total_mb, disk_free_mb, disk_percent)``.
+    """
+    process = psutil.Process(os.getpid())
+    mem_info = process.memory_info()
+
+    # cpu_percent(interval=...) blocks for the given interval; use a
+    # small non-zero interval to get a meaningful reading without
+    # noticeably delaying the periodic task. Two calls total ~0.2s,
+    # offloaded to a worker thread so the event loop is not stalled.
+    host_cpu_percent = psutil.cpu_percent(interval=0.1)
+    process_cpu_percent = process.cpu_percent(interval=0.1)
+    cpu_count = psutil.cpu_count(logical=True) or 0
+    virtual_mem = psutil.virtual_memory()
+    disk = psutil.disk_usage(os.getcwd())
+
+    return (
+        round(mem_info.rss / 1024 / 1024, 2),
+        round(mem_info.vms / 1024 / 1024, 2),
+        process.num_threads(),
+        len(gc.get_objects()),
+        process_cpu_percent,
+        cpu_count,
+        host_cpu_percent,
+        round(virtual_mem.total / 1024 / 1024, 2),
+        virtual_mem.percent,
+        round(disk.total / 1024 / 1024, 2),
+        round(disk.free / 1024 / 1024, 2),
+        disk.percent,
+    )
+
+
+async def update_system_stats_metrics():
+    """Update system stats metrics (process + host CPU/memory/disk).
+
+    Reads process-level metrics via psutil for the current PID, and
+    host-level metrics (CPU count/usage, memory, disk) for the machine
+    hosting the API server. Updates the ``qcos_system_*`` Prometheus
+    gauges so the WebUI monitor center and Grafana can render trends.
+
+    The blocking psutil calls are offloaded to the default executor so
+    the event loop is not stalled; see :func:`_collect_system_stats_sync`.
+    """
+    try:
+        loop = asyncio.get_running_loop()
+        (
+            rss_mb,
+            vms_mb,
+            thread_count,
+            num_objects,
+            process_cpu_percent,
+            cpu_count,
+            host_cpu_percent,
+            mem_total_mb,
+            mem_percent,
+            disk_total_mb,
+            disk_free_mb,
+            disk_percent,
+        ) = await loop.run_in_executor(None, _collect_system_stats_sync)
+
+        stats_metrics = get_metrics_collector().system_stats_metrics
+        data = stats_metrics.SystemStatsData(
+            rss_mb=rss_mb,
+            vms_mb=vms_mb,
+            thread_count=thread_count,
+            num_objects=num_objects,
+            cpu_percent=process_cpu_percent,
+            cpu_count=cpu_count,
+            host_cpu_percent=host_cpu_percent,
+            mem_total_mb=mem_total_mb,
+            mem_percent=mem_percent,
+            disk_total_mb=disk_total_mb,
+            disk_free_mb=disk_free_mb,
+            disk_percent=disk_percent,
+        )
+        get_metrics_collector().update_system_stats(data)
+    except asyncio.CancelledError:
+        # Graceful shutdown: caller (update_metrics_task_async) was
+        # cancelled while we were running in the executor. Swallow so the
+        # gather() future does not surface an unretrieved CancelledError
+        # traceback at process exit.
+        logger.debug("System stats metrics update cancelled during shutdown")
+    except Exception as e:
+        logger.error(
+            f"Error updating system stats metrics: {e}", exc_info=True
+        )
+
+
 async def update_metrics_task_async():
     """Asynchronously update task metrics from task scheduler."""
     try:
         logger.debug("update_metrics_task_async() called")
         await asyncio.wait_for(
             asyncio.gather(
-                update_job_metrics(), update_system_health_metrics()
+                update_job_metrics(),
+                update_system_health_metrics(),
+                update_system_stats_metrics(),
+                update_resource_metrics(),
             ),
             timeout=METRICS_TOTAL_TIMEOUT,
         )
@@ -523,5 +888,10 @@ async def update_metrics_task_async():
         logger.error(
             f"Metrics update timed out after {METRICS_TOTAL_TIMEOUT} seconds"
         )
+    except asyncio.CancelledError:
+        # Graceful shutdown: the surrounding scheduler job was cancelled
+        # while gather() was in flight. Swallow to avoid noisy ERROR
+        # tracebacks on process exit.
+        logger.debug("Metrics update task cancelled during shutdown")
     except Exception as e:
         logger.error(f"Error updating task metrics: {e}", exc_info=True)

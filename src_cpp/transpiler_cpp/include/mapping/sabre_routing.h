@@ -54,7 +54,8 @@ std::vector<int> sabre_initial_mapping(
  * @param single_qubit_fidelities 单比特保真度数组, 空则不使用。
  * @param layout_method 初始映射方法: "vf2_layout"(默认) 或 "dense_layout"。
  * @param target_bits 目标物理位(空=不限制); 全单比特门时映射到这些位,
- * 含双比特门时在其诱导子图上路由。
+ * 含双比特门时在其诱导子图上路由。诱导子图可包含多个连通分量,
+ * 前提是电路各逻辑连通分量能分别放入各物理连通分量。
  * @param fidelity_threshold 保真度阈值, <0 自适应计算, 默认 -1。
  * @param fidelity_weight DenseLayout 保真度权重，取值 [0, 1]，默认 0.5。
  * @param extension_size 扩展集大小，用于 lookahead 成本计算，默认 20。
@@ -112,7 +113,8 @@ class SABRE {
    * @param single_qubit_fidelities 单比特保真度数组，空则不使用
    * @param layout_method 初始映射方法: "vf2_layout"(默认) 或 "dense_layout"
    * @param target_bits 目标物理位(空=不限制); 全单比特门时映射到这些位,
-   * 含双比特门时在其诱导子图上路由。
+   * 含双比特门时在其诱导子图上路由。诱导子图可包含多个连通分量,
+   * 前提是电路各逻辑连通分量能分别放入各物理连通分量。
    * @param fidelity_threshold 保真度阈值, <0 自适应计算 (mean - std, clamp
    * [0.3, 0.9]),
    *                           >=0 使用传入值, 默认 -1
@@ -193,9 +195,11 @@ class SABRE {
   std::vector<std::vector<int>> adj_list_;       ///< 物理耦合图邻接表
   std::vector<std::vector<bool>> adj_matrix_;    ///< 邻接矩阵(O(1)查询)
   std::vector<std::vector<int>> dist_;           ///< 最短路径距离矩阵
-  std::vector<int> cur_l2p_;                     ///< 当前逻辑到物理映射
-  std::vector<int> cur_p2l_;                     ///< 当前物理到逻辑映射
-  std::vector<Node*> front_layer_;               ///< 前沿层节点列表
+  std::vector<std::vector<int>>
+      phy_component_qubits_;        ///< 物理耦合图各连通分量
+  std::vector<int> cur_l2p_;        ///< 当前逻辑到物理映射
+  std::vector<int> cur_p2l_;        ///< 当前物理到逻辑映射
+  std::vector<Node*> front_layer_;  ///< 前沿层节点列表
   std::vector<std::shared_ptr<BaseOperation>>
       phy_exe_gates_;             ///< 映射后的物理门序列(含measure)
   std::vector<int> logic2phy_;    ///< 最终逻辑到物理映射
@@ -216,7 +220,8 @@ class SABRE {
    * @param coupling_list 物理耦合对
    */
   void build_coupling_graph(
-      const std::vector<std::pair<int, int>>& coupling_list);
+      const std::vector<std::pair<int, int>>& coupling_list,
+      const std::vector<int>& phy_nodes = {});
 
   /**
    * @brief 初始化物理量子比特的最短路径距离矩阵
@@ -225,6 +230,11 @@ class SABRE {
    * 填充成员变量`dist_`，用于后续启发式代价评估的O(1)距离查询。
    */
   void init_distance_matrix();
+
+  /**
+   * @brief 收集 target_bits 诱导和保真度过滤后可用的物理比特。
+   */
+  std::vector<int> collect_phy_nodes() const;
 
   /**
    * @brief 全单比特门直接映射 (无 SWAP, 无路由)

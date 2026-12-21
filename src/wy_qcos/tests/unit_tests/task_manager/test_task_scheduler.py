@@ -276,6 +276,47 @@ class TestTaskScheduler:
         assert submit_args[1]["transpiler"]["module_name"] == "trans_module"
         assert submit_args[1]["transpiler"]["class_name"] == "TransClass"
 
+    @patch("wy_qcos.task_manager.task_scheduler.logger")
+    def test_submit_deployment_not_found(self, mock_logger):
+        """Test submit returns a clear error when deployment is missing."""
+        scheduler = TaskScheduler()
+        scheduler._task_manager = Mock()
+        scheduler._task_manager.get_flow_runs_with_filters.side_effect = [
+            [],
+            [],
+            [],
+        ]
+        scheduler._task_manager.convert_to_prefect_states.return_value = []
+        # deployment lookup returns None (backend not registered)
+        scheduler._task_manager.get_deployment.return_value = None
+        mock_driver = Mock(
+            get_module_name=Mock(return_value="driver_module"),
+            get_class_name=Mock(return_value="DriverClass"),
+            get_package_paths=Mock(return_value=[]),
+            get_transpiler=Mock(return_value=None),
+        )
+        mock_device = Mock(enable=True)
+        mock_device.get_max_queued_jobs.return_value = -1
+        mock_device.get_driver.return_value = mock_driver
+        mock_device.get_configs.return_value = {}
+        scheduler._device_manager = Mock()
+        scheduler._device_manager.get_device.return_value = mock_device
+        scheduler._transpiler_manager = Mock()
+        scheduler._transpiler_manager.get_transpiler.return_value = None
+        scheduler._policy_handler = Mock()
+        job_info = Mock()
+        job_info.backend = "dummy"
+        job_info.transpiler = None
+        job_info.model_dump.return_value = ConstantForTest.job_info
+
+        result, error = scheduler.submit(job_info, None)
+
+        assert result is None
+        assert "Deployment" in error
+        assert "not found" in error
+        # policy_handler.exec_task must not be called when deployment missing
+        assert not scheduler._policy_handler.exec_task.called
+
     def test_submit_exec_task_exception(self):
         scheduler = TaskScheduler()
         scheduler._task_manager = Mock()
@@ -502,83 +543,6 @@ class TestTaskScheduler:
         assert result is not None
 
     @patch("wy_qcos.task_manager.task_scheduler.create_db_session")
-    def test_process_unfinished_jobs(self, mock_create_db_session):
-        scheduler = TaskScheduler()
-        scheduler._db_engine = Mock()
-        # avoid real task_manager side-effects when cancelling flow runs
-        scheduler._task_manager = Mock()
-
-        # process_unfinished_jobs only resets jobs in intermediate states
-        # (UNKNOWN/CANCELLING) to FAILED; use CANCELLING so the job is
-        # updated and committed.
-        job_running = Mock(
-            id="job-1",
-            job_status=Constant.JOB_STATUS_CANCELLING,
-            flow_run_id=None,
-        )
-        job_done = Mock(id="job-2", job_status=Constant.JOB_STATUS_COMPLETED)
-        db_session = Mock()
-        mock_create_db_session.return_value = nullcontext(db_session)
-
-        with patch(
-            "wy_qcos.task_manager.task_scheduler.JobRepository"
-        ) as mock_repo_cls:
-            mock_repo = Mock()
-            mock_repo.get_jobs.return_value = (
-                True,
-                None,
-                [job_running, job_done],
-            )
-            mock_repo_cls.return_value = mock_repo
-
-            scheduler.process_unfinished_jobs()
-
-        assert job_running.job_status == Constant.JOB_STATUS_FAILED
-        assert job_done.job_status == Constant.JOB_STATUS_COMPLETED
-        db_session.commit.assert_called_once()
-
-    @patch("wy_qcos.task_manager.task_scheduler.logger")
-    @patch("wy_qcos.task_manager.task_scheduler.create_db_session")
-    def test_process_unfinished_jobs_commit_failure(
-        self,
-        mock_create_db_session,
-        mock_logger,
-    ):
-        scheduler = TaskScheduler()
-        scheduler._db_engine = Mock()
-        # avoid real task_manager side-effects when cancelling flow runs
-        scheduler._task_manager = Mock()
-        # process_unfinished_jobs only commits jobs in intermediate states
-        # (UNKNOWN/CANCELLING); use CANCELLING so the commit path (and
-        # thus the rollback on failure) is exercised.
-        job_running = Mock(
-            id="job-1",
-            job_status=Constant.JOB_STATUS_CANCELLING,
-            flow_run_id=None,
-        )
-        db_session = Mock()
-        db_session.commit.side_effect = RuntimeError("commit failed")
-        mock_create_db_session.return_value = nullcontext(db_session)
-
-        with patch(
-            "wy_qcos.task_manager.task_scheduler.JobRepository"
-        ) as mock_repo_cls:
-            mock_repo = Mock()
-            mock_repo.get_jobs.return_value = (True, None, [job_running])
-            mock_repo_cls.return_value = mock_repo
-
-            scheduler.process_unfinished_jobs()
-
-        db_session.rollback.assert_called_once()
-        assert mock_logger.error.called
-
-    @patch("wy_qcos.task_manager.task_scheduler.logger")
-    def test_process_unfinished_jobs_without_db_engine(self, mock_logger):
-        scheduler = TaskScheduler()
-        scheduler.process_unfinished_jobs()
-        mock_logger.warning.assert_called_once()
-
-    @patch("wy_qcos.task_manager.task_scheduler.create_db_session")
     def test_process_callbacks(self, mock_create_db_session):
         scheduler = TaskScheduler()
         scheduler._db_engine = Mock()
@@ -706,5 +670,5 @@ class TestPrioritySchedulingPolicy:
         mock_run_flow.assert_called_once()
         _, call_kwargs = mock_run_flow.call_args
         assert call_kwargs["work_queue_name"] == (
-            f"{Constant.WORK_POOL_DEVICE_PREFIX}{Constant.DRIVER_DUMMY}_1"
+            f"{Constant.WORK_POOL_DEV}|{Constant.DRIVER_DUMMY}_1"
         )

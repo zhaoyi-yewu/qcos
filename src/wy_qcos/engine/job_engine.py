@@ -31,8 +31,8 @@ from prefect import flow, task, pause_flow_run
 from prefect.input import RunInput
 from prefect.runtime import flow_run
 
-from wy_qcos.common.constant import Constant
 from wy_qcos.common import errors
+from wy_qcos.common.constant import Constant
 from wy_qcos.common.errors import BaseException
 from wy_qcos.common.library import (
     Library,
@@ -67,9 +67,10 @@ from wy_qcos.transpiler.common.wirecut.cut_wire import (
 from wy_qcos.transpiler.common.wirecut.result_cache import (
     SubcircuitResultCache,
 )
-from wy_qcos.error_mitigation.mitigation_manager import MitigationManager
+from wy_qcos.qem.mitigation_manager import MitigationManager
 from wy_qcos.common.cmss.qasm_converter import QasmConverter
 from wy_qcos.db.utils import db_utils
+from wy_qcos.db.utils.db_utils import set_redis_client
 from wy_qcos.db.database import init_database
 
 _import_module = importlib.import_module  # security issue
@@ -142,6 +143,9 @@ def init_driver(
 
         # copy device configs to driver
         driver.set_configs(device_configs)
+
+        # update driver params from configs
+        driver.update_driver_params_from_configs()
 
         # init driver
         logger.info("init_driver: calling driver.init_driver()")
@@ -257,7 +261,21 @@ def task_monitor(monitor_info):
     last_job_progress = 0
     job_id = monitor_info.get("job_id")
     db_engine = monitor_info.get("db_engine")
+    flow_run_id = monitor_info.get("flow_run_id")
     agg_sub_job_list = monitor_info.get("agg_sub_job_list")
+
+    # resolve storage backend config from monitor_info so that
+    # progress updates are persisted to the correct backend (sql or
+    # redis) matching the job's db_config.
+    db_config = monitor_info.get("db_config", {})
+    results_db_storage = db_config.get(
+        "results_db_storage",
+        monitor_info.get(
+            "results_db_storage",
+            Constant.RESULTS_DB_STORAGE_DEFAULT,
+        ),
+    )
+    ttl = db_config.get("ttl")
 
     if not job_id or not db_engine:
         logger.warning("job_id or db_engine not found in monitor_info")
@@ -275,19 +293,47 @@ def task_monitor(monitor_info):
             )
             if last_job_progress != job_progress:
                 # update job progress to database
-                update_progress(job_id, db_engine, job_progress)
+                update_progress(
+                    job_id,
+                    db_engine,
+                    job_progress,
+                    results_db_storage=results_db_storage,
+                    flow_run_id=flow_run_id,
+                    ttl=ttl,
+                )
                 # update agg sub job progress to database
                 if agg_sub_job_list:
                     for sub_job_id in agg_sub_job_list:
-                        update_progress(sub_job_id, db_engine, job_progress)
+                        update_progress(
+                            sub_job_id,
+                            db_engine,
+                            job_progress,
+                            results_db_storage=results_db_storage,
+                            flow_run_id=flow_run_id,
+                            ttl=ttl,
+                        )
             last_job_progress = job_progress
         time.sleep(1)
     # update job progress to database
-    update_progress(job_id, db_engine, 100)
+    update_progress(
+        job_id,
+        db_engine,
+        100,
+        results_db_storage=results_db_storage,
+        flow_run_id=flow_run_id,
+        ttl=ttl,
+    )
     # update agg sub job progress to database
     if agg_sub_job_list:
         for sub_job_id in agg_sub_job_list:
-            update_progress(sub_job_id, db_engine, 100)
+            update_progress(
+                sub_job_id,
+                db_engine,
+                100,
+                results_db_storage=results_db_storage,
+                flow_run_id=flow_run_id,
+                ttl=ttl,
+            )
 
 
 @task(persist_result=False)
@@ -455,7 +501,7 @@ def _apply_zne_circuit_transform(transpile_results):
     Returns:
         New gate list with each CZ gate tripled.
     """
-    from wy_qcos.error_mitigation.zne_mitigation import apply_zne_cz_tripling
+    from wy_qcos.qem.zne_mitigation import apply_zne_cz_tripling
     from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit
 
     if transpile_results is None:
@@ -540,9 +586,7 @@ def driver_run(job_info, driver, num_qubits, data, transpiler=None):
                                 all_cal_circuits,
                             )
 
-                            rem_tech = mitigation_mgr.get_technique(
-                                "rem"
-                            ) or mitigation_mgr.get_technique("readout")
+                            rem_tech = mitigation_mgr.get_technique("readout")
                             if rem_tech and hasattr(
                                 rem_tech, "process_calibration_results"
                             ):
@@ -780,11 +824,36 @@ def register_signals(job_id, monitor):
         """
         logger.info(f"Received sigterm, cancelling job: {job_id} ...")
 
-        # Update job status to CANCELLED in database
+        # Resolve storage backend config from monitor so the status
+        # updates below are persisted to the correct backend (sql or
+        # redis) matching the job's db_config. For redis storage the
+        # flow_run_id/ttl must also be forwarded, otherwise the key
+        # built by the storage backend would not match the one used
+        # at submission time.
+        db_config = monitor.get("db_config", {})
+        results_db_storage = db_config.get(
+            "results_db_storage",
+            monitor.get(
+                "results_db_storage",
+                Constant.RESULTS_DB_STORAGE_DEFAULT,
+            ),
+        )
+        flow_run_id = monitor.get("flow_run_id")
+        ttl = db_config.get("ttl")
+
+        # Mark the job as CANCELLING first so monitors / clients can
+        # observe the cancel intent.
         try:
             db_engine = monitor.get("db_engine")
             job_status = Constant.JOB_STATUS_CANCELLING
-            db_utils.db_update_job(job_id, db_engine, job_status=job_status)
+            db_utils.db_update_job(
+                job_id,
+                db_engine,
+                job_status=job_status,
+                results_db_storage=results_db_storage,
+                flow_run_id=flow_run_id,
+                ttl=ttl,
+            )
         except Exception as e:
             logger.error(
                 f"Failed to update job status to CANCELLING: {str(e)}"
@@ -793,20 +862,57 @@ def register_signals(job_id, monitor):
         driver = monitor["driver"]
         driver_cancel(job_id, driver)
 
+        # os._exit(1) terminates the worker process immediately, which
+        # prevents Prefect from running the on_cancellation hook
+        # (db_job_callback) that would normally transition the job to
+        # CANCELLED. Persist the terminal CANCELLED status here so the
+        # job does not get stuck in CANCELLING.
+        try:
+            db_utils.db_update_job(
+                job_id,
+                db_engine,
+                job_status=Constant.JOB_STATUS_CANCELLED,
+                ended_at=Library.get_current_datetime().isoformat(),
+                results_db_storage=results_db_storage,
+                flow_run_id=flow_run_id,
+                ttl=ttl,
+            )
+        except Exception as e:
+            logger.error(f"Failed to update job status to CANCELLED: {str(e)}")
+        time.sleep(1)
+
         os._exit(1)  # force to exit when user cancelled a job
 
     signal.signal(signal.SIGTERM, handle_sigterm)
 
 
-def update_progress(job_id, db_engine, progress):
-    """Update job progress to database.
+def update_progress(
+    job_id,
+    db_engine,
+    progress,
+    results_db_storage=Constant.RESULTS_DB_STORAGE_DEFAULT,
+    flow_run_id=None,
+    ttl=None,
+):
+    """Update job progress to the configured storage backend.
 
     Args:
         job_id: job ID
         db_engine: database engine instance
         progress: progress value (0-100)
+        results_db_storage: storage backend ("sql" or "redis")
+        flow_run_id: optional flow run id; used as part of the redis
+            key when results are stored in redis.
+        ttl: optional redis key TTL in seconds
     """
-    db_utils.db_update_job(job_id, db_engine, progress=progress)
+    db_utils.db_update_job(
+        job_id,
+        db_engine,
+        progress=progress,
+        results_db_storage=results_db_storage,
+        flow_run_id=flow_run_id,
+        ttl=ttl,
+    )
 
 
 def create_src_code_info(job_data):
@@ -1042,6 +1148,13 @@ def job_flow(job_info):
     backend = job_data["backend"]
     flow_run_id = flow_run.id
     callbacks = job_data.get("callbacks", None)
+    db_config = job_data.get("db_config", {})
+    results_db_storage = db_config.get(
+        "results_db_storage",
+        job_data.get(
+            "results_db_storage", Constant.RESULTS_DB_STORAGE_DEFAULT
+        ),
+    )
     job_enqueue_at = job_data["job_enqueue_at"]
     scheduling_started_at = job_data["job_schedule_started_at"]
     scheduling_ended_at = job_data["job_schedule_ended_at"]
@@ -1059,6 +1172,7 @@ def job_flow(job_info):
         "redis": {
             "url": global_configs["REDIS"].get("REDIS_URL", None),
         },
+        "db_config": db_config,
         "running": True,
         "driver": None,
         "source_code_index": 0,
@@ -1071,7 +1185,9 @@ def job_flow(job_info):
     debug = global_configs.get("DEBUG", False)
     if "debug" in device_configs:
         debug = device_configs["debug"]
-    device_log_file = f"/var/log/qcos/device_{backend}.log"
+    # Default per-device log layout:
+    # /var/log/qcos/devices/<name>/dev-<name>.log
+    device_log_file = f"/var/log/qcos/devices/{backend}/dev-{backend}.log"
     if "device_log_file" in device_configs:
         device_log_file = device_configs["device_log_file"]
 
@@ -1090,21 +1206,47 @@ def job_flow(job_info):
         log_rotate_compression=log_rotate_compression,
     )
     logger.info(f"Processing work flow: job_engine. job_id: {job_id}")
-    logger.debug(f"Job details: job_id: {job_id}, job_info: {job_info}")
+    logger.debug(
+        f"Job details: job_id: {job_id}, backend: {backend}, "
+        f"flow_run_id: {flow_run_id}"
+    )
 
-    # init db engine
-    try:
-        logger.info(f"Initializing database for job_id: {job_id}")
-        db_url = global_configs["DATABASE"]["QCOS_DATABASE_CONNECTION_URL"]
-        db_engine = init_database(db_url)
-        monitor_info["db_engine"] = db_engine
-        db_utils.set_db_engine(db_engine)
-        logger.info(f"Database initialized for job_id: {job_id}")
-    except Exception as e:
-        logger.error(f"Failed to initialize database: {str(e)}")
-        db_engine = None
+    # init db engine based on results_db_storage: for the sql backend
+    # a SQLAlchemy engine is created; for the redis backend a redis
+    # client is created instead. Either way the result is stored in
+    # db_engine (and monitor_info["db_engine"]) so that
+    # get_job_storage_backend() can accept a single db_engine param.
+    db_engine = None
+    if results_db_storage == Constant.RESULTS_DB_STORAGE_REDIS:
+        try:
+            logger.info(f"Initializing redis client for job_id: {job_id}")
+            db_engine = redis.Redis.from_url(
+                monitor_info["redis"]["url"],
+                decode_responses=True,
+                protocol=2,
+            )
+            set_redis_client(db_engine)
+            logger.info(f"Redis client initialized for job_id: {job_id}")
+        except Exception as e:
+            logger.error(f"Failed to initialize redis client: {str(e)}")
+            db_engine = None
+    else:
+        try:
+            logger.info(f"Initializing database for job_id: {job_id}")
+            db_url = global_configs["DATABASE"]["QCOS_DATABASE_CONNECTION_URL"]
+            db_engine = init_database(db_url)
+            db_utils.set_db_engine(db_engine)
+            logger.info(f"Database initialized for job_id: {job_id}")
+        except Exception as e:
+            logger.error(f"Failed to initialize database: {str(e)}")
+            db_engine = None
+    monitor_info["db_engine"] = db_engine
 
-    # update job status to RUNNING and set started_at
+    # update job status to RUNNING and set started_at. Forward the
+    # storage backend config and flow_run_id so the record is written
+    # to the correct backend (sql or redis); otherwise redis storage
+    # would fall back to the sql backend and fail with a redis client
+    # passed as the db_engine.
     logger.info(f"Updating job status to RUNNING for job_id: {job_id}")
     db_utils.db_update_job(
         job_id,
@@ -1112,6 +1254,9 @@ def job_flow(job_info):
         job_status=Constant.JOB_STATUS_RUNNING,
         started_at=Library.to_iso(worker_started_at),
         progress=-1,
+        results_db_storage=results_db_storage,
+        flow_run_id=flow_run_id,
+        ttl=db_config.get("ttl"),
     )
 
     # register signals for job cancelling
@@ -1165,6 +1310,7 @@ def job_flow(job_info):
         # handle sub job which is unexpected
         # should be processed in db_job_callback
         if not aggregation_info.is_parent:
+            logger.info(f"skip aggregation sub job id: {job_id}")
             return None
 
         logger.debug(
@@ -1172,7 +1318,9 @@ def job_flow(job_info):
             f"{aggregation_info}"
         )
 
-        # update job_status and worker_started_at for agg sub jobs
+        # update job_status and worker_started_at for agg sub jobs.
+        # The storage backend config and flow_run_id must be forwarded
+        # for the same reason as the parent RUNNING update above.
         for sub_job_id, sub_info_info in aggregation_info.sub_jobs.items():
             db_utils.db_update_job(
                 sub_job_id,
@@ -1180,6 +1328,9 @@ def job_flow(job_info):
                 job_status=Constant.JOB_STATUS_RUNNING,
                 started_at=Library.to_iso(worker_started_at),
                 progress=-1,
+                results_db_storage=results_db_storage,
+                flow_run_id=flow_run_id,
+                ttl=db_config.get("ttl"),
             )
             monitor_info["agg_sub_job_list"].append(sub_job_id)
 
@@ -1265,13 +1416,13 @@ def job_flow(job_info):
     # set monitor_info
     monitor_info["running"] = False
 
-    # cancel all agg sub-flows
+    # delete all agg sub-flows
     # results of sub-flows will be handled by _db_update_job
     if src_code_info.aggregation_type == Constant.AGGREGATION_TYPE_EXTERNAL:
         channel_name = f"{Constant.REDIS_CHANNEL_JOB_AGG_PREFIX}/{flow_run_id}"
         flow_agg_info = {
             "flow_run_id": flow_run_id,
-            "cancel": True,
+            "delete": True,
             "sub_flow_list": src_code_info.sub_flow_list,
         }
         redis_instance.publish(channel_name, json.dumps(flow_agg_info))
@@ -1542,6 +1693,30 @@ def run_code(
     return job_results, driver, transpiler, mapping_dict
 
 
+def resolve_job_option(job_data, key, default=False):
+    """Resolve a job option from driver_options with options fallback.
+
+    The API layer keeps driver_options as-is (idempotent input/output),
+    so feature flags carried in job options (e.g. enable_wirecut,
+    enable_subqubo) are resolved here instead.  Values explicitly set
+    in driver_options take precedence over the same-named key in job
+    options.
+
+    Args:
+        job_data: job data dict (job_info["data"])
+        key: option key to resolve
+        default: value when the key is absent in both dicts
+
+    Returns:
+        resolved option value
+    """
+    driver_options = job_data.get("driver_options") or {}
+    if key in driver_options:
+        return driver_options[key]
+    job_options = job_data.get("options") or {}
+    return job_options.get(key, default)
+
+
 def run_qubo_code(
     source_code_index,
     src_code_dict,
@@ -1565,8 +1740,9 @@ def run_qubo_code(
     mapping_dict = None
     job_id = job_info["data"]["job_id"]
     max_qubits = driver.get_max_qubits()
-    enable_subqubo = driver.get_enable_subqubo()
-    enable_prec_reduce = driver.get_enable_prec_reduce()
+    job_data = job_info["data"]
+    enable_subqubo = resolve_job_option(job_data, "enable_subqubo")
+    enable_prec_reduce = resolve_job_option(job_data, "enable_prec_reduce")
     qubo_matrix = src_code_dict[f"{job_id}-{source_code_index}"]
     max_precision_value = 2 ** (Constant.MAX_QUBO_BIT_WIDTH - 1) - 1
     # Check if the matrix is valid
@@ -1826,7 +2002,7 @@ def run_circuit_code(
     code_type = job_info["data"]["code_type"]
     # device's max support qubits
     max_qubits = driver.get_max_qubits()
-    enable_wirecut = driver.get_enable_wirecut()
+    enable_wirecut = resolve_job_option(job_info["data"], "enable_wirecut")
     # wirecut qubit width
     wirecut_qubit_width = driver.get_wirecut_qubit_width()
     driver_name = driver.get_name()
@@ -2571,6 +2747,27 @@ def flow_task_monitor(monitor_info):
     task_monitor.submit(monitor_info)
 
 
+def _resolve_driver_task_timeout(driver):
+    """Resolve a positive task timeout in seconds from the driver.
+
+    Falls back to ``Constant.DEFAULT_JOB_WAIT_TIME`` when the driver is
+    missing, the attribute is absent, or the configured value is not a
+    positive number. This guarantees that the Prefect task framework
+    always enforces a finite upper bound even if a vendor SDK ignores
+    its own timeout parameter.
+    """
+    timeout = getattr(driver, "max_job_wait_time", None)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        return Constant.DEFAULT_JOB_WAIT_TIME
+    try:
+        timeout = int(timeout)
+    except (ValueError, OverflowError):
+        return Constant.DEFAULT_JOB_WAIT_TIME
+    if timeout <= 0:
+        return Constant.DEFAULT_JOB_WAIT_TIME
+    return timeout
+
+
 def flow_run_driver(job_info, num_qubits, driver, data, transpiler=None):
     """Flow: run driver.
 
@@ -2590,7 +2787,16 @@ def flow_run_driver(job_info, num_qubits, driver, data, transpiler=None):
 
     wait_for = [init_driver, transpile]
 
-    run_task = driver_run.submit(
+    # Enforce a Prefect task-level timeout derived from the device
+    # config max_job_wait_time. This bounds the entire driver.run()
+    # call at the framework layer, independent of whether the vendor
+    # SDK honors its own timeout parameter.
+    task_timeout = _resolve_driver_task_timeout(driver)
+    logger.info(f"Driver max_job_wait_time: {task_timeout}")
+    # ensure sdk timeouts gracefully before driver_run timeout, leave extra 60s
+    _task_timeout = task_timeout + 60
+
+    run_task = driver_run.with_options(timeout_seconds=_task_timeout).submit(
         job_info,
         driver,
         num_qubits,
@@ -2599,7 +2805,30 @@ def flow_run_driver(job_info, num_qubits, driver, data, transpiler=None):
         wait_for=wait_for,
     )
 
-    run_task_results = run_task.result()
+    try:
+        run_task_results = run_task.result()
+    except Exception as exc:
+        # Prefect raises TaskRunTimeoutError (or TimeoutError on some
+        # versions) when timeout_seconds is exceeded. Detect by class
+        # name to remain compatible across Prefect releases.
+        if type(exc).__name__ not in ("TaskRunTimeoutError", "TimeoutError"):
+            raise
+        job_id = job_info["data"]["job_id"]
+        logger.error(
+            f"driver_run task timed out after {task_timeout}s "
+            f"(job_id={job_id})"
+        )
+        run_task_results = {
+            "results": None,
+            "metadata": {},
+            "error": {
+                "error": (
+                    f"Driver run exceeded max_job_wait_time={task_timeout}s"
+                ),
+                "vendor_error_code": None,
+                "vendor_error_message": None,
+            },
+        }
 
     # record driver_run end_time
     driver_run_ended_at = time.time()
@@ -2616,10 +2845,34 @@ def flow_run_driver_batch(job_info, driver, data_list):
     """Submit a prepared circuit list through a driver's native batch API."""
     driver_run_started_at = time.time()
     wait_for = [init_driver, transpile]
-    run_task = driver_run_batch.submit(
-        job_info, driver, data_list, wait_for=wait_for
-    )
-    run_task_results = run_task.result()
+
+    # Enforce a Prefect task-level timeout derived from the device
+    # config max_job_wait_time, consistent with flow_run_driver.
+    task_timeout = _resolve_driver_task_timeout(driver)
+    # ensure sdk timeouts gracefully before driver_run timeout, leave extra 60s
+    _task_timeout = task_timeout + 60
+
+    run_task = driver_run_batch.with_options(
+        timeout_seconds=_task_timeout
+    ).submit(job_info, driver, data_list, wait_for=wait_for)
+
+    try:
+        run_task_results = run_task.result()
+    except Exception as exc:
+        if type(exc).__name__ not in ("TaskRunTimeoutError", "TimeoutError"):
+            raise
+        job_id = job_info["data"]["job_id"]
+        logger.error(
+            f"driver_run_batch task timed out after {task_timeout}s "
+            f"(job_id={job_id})"
+        )
+        run_task_results = {
+            "results": None,
+            "error": ValueError(
+                f"Driver batch run exceeded max_job_wait_time={task_timeout}s"
+            ),
+        }
+
     driver_run_ended_at = time.time()
     driver_run_profiling = {
         "driver_run_started_at": driver_run_started_at,

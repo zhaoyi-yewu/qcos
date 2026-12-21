@@ -37,4 +37,7 @@ services:
       - /etc/qcos:/etc/qcos
       - /var/log/qcos:/var/log/qcos
       - ${QCOS_LOCAL_SRC_DIR}/webui:/root/qcos-webui
+      # The source bind mount above hides the docs bundled in the image.
+      # Expose the locally built Sphinx HTML through Vite's public directory.
+      - ${QCOS_LOCAL_SRC_DIR}/docs/sphinx/dist/html:/root/qcos-webui/public/docs:ro
     entrypoint: /entrypoint.sh

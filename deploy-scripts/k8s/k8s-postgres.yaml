@@ -46,7 +46,7 @@ spec:
         - name: TZ
           value: "Asia/Shanghai"
         - name: POSTGRES_PASSWORD
-          value: ${POSTGRES_PASSWORD}
+          value: ${POSTGRES_ADMIN_PASSWORD}
         resources:
           requests:
             cpu: "1000m"

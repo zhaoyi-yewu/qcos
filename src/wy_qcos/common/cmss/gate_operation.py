@@ -74,8 +74,6 @@ def _safe_eval(expr, locals_dict):
             return _eval(node.body)
         if isinstance(node, ast.Constant):
             return node.value
-        if isinstance(node, ast.Num):  # pragma: no cover  # py<3.8 compat
-            return node.n
         if isinstance(node, ast.Name):
             if node.id in locals_dict:
                 return locals_dict[node.id]

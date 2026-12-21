@@ -17,6 +17,7 @@
 
 import json
 import logging
+import os
 import time
 
 import wy_qcos.api.posiq.routes_jsonrpc.errors as jsonrpc_errors
@@ -28,6 +29,62 @@ logger = logging.getLogger(__name__)
 
 class StLibrary:
     """ST Library."""
+
+    # Default keyfile path used by the spinq st-conf.d configs.
+    SPINQ_TEST_KEYFILE = "/etc/qcos/st-conf.d/spinq/spinq_pri.key"
+
+    # Extra wait (seconds) after a job reaches a terminal status so
+    # that the worker subprocess can exit and the work queue slot can
+    # be released before the next job is submitted. On slow machines
+    # (e.g. CI virtual machines) this cleanup takes noticeably longer,
+    # and submitting the next job too early may leave it stuck in
+    # QUEUED until the test times out.
+    JOB_CLEANUP_WAIT_SECONDS = 20
+
+    @staticmethod
+    def ensure_spinq_test_keyfile(keyfile=SPINQ_TEST_KEYFILE):
+        """Generate a test RSA keyfile for SpinQ Cloud auth if absent.
+
+        The spinqit SDK reads the keyfile and signs the username with
+        RSA/SHA256 during login (SpinQCloudBackend.__init__).  The ST
+        mock server does not verify the signature, so any valid RSA
+        private key in PEM format is sufficient.  An existing keyfile
+        is never overwritten.
+
+        Args:
+            keyfile: path to the RSA private key file
+
+        Returns:
+            path of the keyfile
+        """
+        if os.path.exists(keyfile):
+            return keyfile
+        # Lazy import: cryptography is a direct QCOS dependency.  It
+        # generates a standard PKCS#1 PEM that the spinqit SDK
+        # (PyCryptodome RSA.importKey) parses without issue.
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pem = key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.TraditionalOpenSSL,
+            # The spinqit SDK reads the keyfile without a passphrase
+            # (RSA.importKey), so the PEM itself must stay unencrypted;
+            # file permissions below restrict access instead.
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+        dirname = os.path.dirname(keyfile)
+        if dirname:
+            os.makedirs(dirname, exist_ok=True)
+        # Create with 0o600 so the key is only readable by the current
+        # user from the start (no write-then-chmod race window).  On
+        # Windows os.open mode is approximated and stays harmless.
+        fd = os.open(keyfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(pem)
+        logger.info(f"Generated test RSA keyfile: {keyfile}")
+        return keyfile
 
     @staticmethod
     def is_response_success(status_code, text):
@@ -82,6 +139,7 @@ class StLibrary:
         dry_run = job_info.get("dry_run", False)
         qec_options = job_info.get("qec_options", None)
         qem_options = job_info.get("qem_options", None)
+        options = job_info.get("options", None)
         status_code, reason, text, response = client.submit_job(
             source_code_list,
             code_type=code_type,
@@ -103,6 +161,7 @@ class StLibrary:
             dry_run=dry_run,
             qec_options=qec_options,
             qem_options=qem_options,
+            options=options,
         )
         if status_code != HttpCode.SUCCESS_OK:
             raise AssertionError(
@@ -151,7 +210,7 @@ class StLibrary:
             job_info["job_id"],
         )
         # wait for additional time for job to finish resource cleanup
-        time.sleep(5)
+        time.sleep(StLibrary.JOB_CLEANUP_WAIT_SECONDS)
 
         # check results
         job_result = StLibrary.get_job_results(client, job_info["job_id"])
@@ -690,8 +749,16 @@ class StLibrary:
         client, username=None, user_id=None, limit=100, offset=0
     ):
         """Get login logs."""
+        # Convert legacy limit/offset to pagination params
+        if limit > 0:
+            page = (offset // limit) + 1
+            pagination = {"page": page, "page_size": limit}
+        else:
+            pagination = {"page": 1, "page_size": -1}
         status_code, reason, text, result = client.get_login_logs(
-            user_id=user_id, user_name=username, limit=limit, offset=offset
+            user_id=user_id,
+            user_name=username,
+            pagination=pagination,
         )
         assert status_code == HttpCode.SUCCESS_OK, (
             f"Get login logs failed: {status_code} {reason} {text}"
@@ -701,8 +768,11 @@ class StLibrary:
         error_code = error.get("code", 0)
         msg = f"Get login logs error: {error_code}"
         assert error_code == 0, msg
-        logs = response.get("result", response)
-        return logs
+        result_data = response.get("result", response)
+        # If result is a paginated dict, extract items list
+        if isinstance(result_data, dict) and "items" in result_data:
+            return result_data["items"]
+        return result_data
 
     @staticmethod
     def clear_login_logs(client, user_id=None, user_name=None):

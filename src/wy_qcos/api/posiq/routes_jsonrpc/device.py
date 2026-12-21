@@ -17,23 +17,29 @@
 
 import logging
 
-from wy_qcos.metrics.device_availability_collector import (
-    DeviceAvailabilityCollector,
-)
-
 from fastapi import Depends
 
+from .dependencies.authentication import auth, validate_virtual_instance
 from wy_qcos.api import schemas
 from wy_qcos.api.posiq.routes_jsonrpc import errors as jsonrpc_errors
 from wy_qcos.api.posiq.routes_jsonrpc.routes import device_api_v1
 from wy_qcos.common.constant import Constant
+from wy_qcos.common.pagination import (
+    apply_memory_filters,
+    apply_memory_search,
+    apply_memory_sort,
+    paginate_list,
+    parse_query,
+)
 from wy_qcos.db.repositories.device_availability import (
     DeviceAvailabilityRepository,
 )
 from wy_qcos.db.repositories.job import JobRepository
 from wy_qcos.db.utils.db_utils import get_repository
+from wy_qcos.metrics.device_availability_collector import (
+    DeviceAvailabilityCollector,
+)
 from wy_qcos.task_manager import scheduler
-from .dependencies.authentication import auth, validate_virtual_instance
 
 logger = logging.getLogger(__name__)
 module_name = "DEVICE"
@@ -135,13 +141,14 @@ def _get_job_count(device_name, job_repo=None):
 
     Returns:
         dict mapping each job status in Constant.JOB_STATUSES to
-        its count for the given device, plus a TOTAL entry that
-        sums all statuses.
+        its count for the given device, a TOTAL entry that sums all
+        statuses, and consecutive_failed since the latest completion.
     """
     job_count = {
         status.lower(): 0
         for status in ([Constant.JOB_STATUS_TOTAL] + Constant.JOB_STATUSES)
     }
+    job_count[Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED] = 0
     if not isinstance(job_repo, JobRepository):
         job_count[Constant.JOB_STATUS_TOTAL.lower()] = 0
         return job_count
@@ -157,6 +164,9 @@ def _get_job_count(device_name, job_repo=None):
         job_count[status.lower()] = count
         total += count
     job_count[Constant.JOB_STATUS_TOTAL.lower()] = total
+    job_count[Constant.JOB_METRICS_FIELD_CONSECUTIVE_FAILED] = (
+        job_repo.count_consecutive_failed(device_name)
+    )
     return job_count
 
 
@@ -229,11 +239,11 @@ def _get_device_info(
     device_manager_status = "offline"
     enable_device_manager = device.get_driver().enable_device_mgr
     if workers:
-        monitor_pool = f"{Constant.WORK_POOL_MONITOR_PREFIX}{device.name}"
-        mgr_pool = f"{Constant.WORK_POOL_MGR_PREFIX}{device.name}"
+        mon_pool = f"{Constant.WORK_POOL_MON}|{device.name}"
+        mgr_pool = f"{Constant.WORK_POOL_MGR}|{device.name}"
         for worker in workers:
             pool_name = worker.get("work_pool", "")
-            if pool_name == monitor_pool:
+            if pool_name == mon_pool:
                 device_monitor_status = worker.get("worker_status", "unknown")
             elif pool_name == mgr_pool:
                 device_manager_status = worker.get("worker_status", "unknown")
@@ -256,6 +266,7 @@ def _get_device_info(
         "alias_name": device.alias_name,
         "description": device.description,
         "driver_name": device.driver.get_name(),
+        "vendor_name": device.get_driver().vendor_name,
         "enable": device.enable,
         "status": eff_status,
         "is_manual": is_manual,
@@ -284,27 +295,32 @@ def _get_device_info(
     errors=[],
 )
 def get_devices(
-    body: schemas.GetDevicesRequest,
+    body: schemas.GetDevicesRequest = schemas.GetDevicesRequest(),
+    query: dict | None = None,
     auth_data: dict | None = Depends(auth),
     job_repo: JobRepository = Depends(get_repository(JobRepository)),
     availability_repo: DeviceAvailabilityRepository = Depends(
         get_repository(DeviceAvailabilityRepository)
     ),
-) -> dict[str, schemas.GetDeviceResponse]:
-    """Get device dict request.
+) -> dict[str, schemas.GetDeviceResponse] | schemas.PaginatedResponse:
+    """Get device dict request with optional pagination.
 
     Args:
         body(schemas.GetDevicesRequest): devices request
+        query: dict containing optional filters, pagination, and sort
         auth_data: auth data
         job_repo: JobRepository instance for querying job counts
         availability_repo: DeviceAvailabilityRepository instance for querying
             historical availability rates
 
     Returns:
-        Get devices response
+        Get devices response, or PaginatedResponse when pagination is provided
     """
     func_name = "get_devices"
-    logger.info(f"Call {func_name}: {body}")
+    logger.info(f"Call {func_name}: body={body}, query={query}")
+
+    # Extract filters/pagination/sort/search from query dict
+    filters, pagination, sort, search = parse_query(query)
 
     details = body.details
     device_manager = scheduler.get_device_manager()
@@ -334,6 +350,21 @@ def get_devices(
         response_info[device_name] = schemas.GetDeviceResponse.model_validate(
             _response_info
         )
+    items = list(response_info.values())
+    if filters:
+        items = apply_memory_filters(items, filters)
+    if search:
+        items = apply_memory_search(
+            items, search, ["name", "alias_name", "description"]
+        )
+    if filters or search:
+        # Rebuild dict with only filtered items
+        response_info = {getattr(item, "name", ""): item for item in items}
+    if sort:
+        items = apply_memory_sort(items, sort)
+        response_info = {getattr(item, "name", ""): item for item in items}
+    if pagination:
+        return paginate_list(items, pagination.page, pagination.page_size)
     return response_info
 
 

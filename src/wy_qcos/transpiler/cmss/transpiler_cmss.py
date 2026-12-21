@@ -15,6 +15,7 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+import copy
 import logging
 
 from wy_qcos.log.logger import log_perf
@@ -43,6 +44,7 @@ from wy_qcos.transpiler.cmss.mapping.empty_mapping import (
 from wy_qcos.transpiler.cmss.mapping.mapping_factory import MappingFactory
 from wy_qcos.transpiler.cmss.mapping.sc_mapping import (
     SCRoute,
+    SC_MAPPING_OPTIONS_METADATA,
     SC_MAPPING_OPTIONS_SCHEMA,
 )
 
@@ -66,6 +68,7 @@ class TranspilerCmss(TranspilerBase):
     def __init__(
         self,
         optimization_level: int = Constant.DEFAULT_OPTIMIZATION_LEVEL,
+        enable_transpiler: bool = True,
         enable_na_move: bool = False,
         na_mapping_type: str = "default",
         enable_mapping: bool = True,
@@ -96,6 +99,7 @@ class TranspilerCmss(TranspilerBase):
         self.transpiler_options = {
             # default optimization level
             "optimization_level": optimization_level,
+            "enable_transpiler": enable_transpiler,
             "enable_na_move": enable_na_move,
             "na_mapping_type": na_mapping_type,
             "enable_mapping": enable_mapping,
@@ -105,10 +109,58 @@ class TranspilerCmss(TranspilerBase):
         # transpiler_options schema used in submit-job from user
         self.transpiler_options_schema = {
             Optional("optimization_level"): int,
+            Optional("enable_transpiler"): bool,
             Optional("enable_na_move"): bool,
             Optional("na_mapping_type"): str,
             Optional("enable_mapping"): bool,
             Optional("sc_mapping_options"): SC_MAPPING_OPTIONS_SCHEMA,
+        }
+        self.transpiler_options_metadata = {
+            "optimization_level": {
+                "alias_name": "优化级别",
+                "description": (
+                    "控制 CMSS 转译优化级别，运行时接受 0 到 3，"
+                    "级别越高优化开销越大。"
+                ),
+                "field_constraints": {"runtime": {"minimum": 0, "maximum": 3}},
+            },
+            "enable_transpiler": {
+                "alias_name": "启用转译器",
+                "description": (
+                    "是否执行转译核心流程；设为 False 时跳过优化、映射与"
+                    "门分解，直接透传解析结果且不产生映射信息。"
+                ),
+            },
+            "enable_na_move": {
+                "alias_name": "启用中性原子移动",
+                "description": (
+                    "是否为支持 MOVE 的中性原子设备启用相应映射与门分解流程。"
+                ),
+            },
+            "na_mapping_type": {
+                "alias_name": "中性原子映射类型",
+                "description": (
+                    "选择 Python CMSS 主路径使用的中性原子映射算法，"
+                    "仅在启用中性原子移动时生效。"
+                ),
+                "field_constraints": {
+                    "runtime": {"enum": ["default", "ZAC", "ZAP", "multi"]}
+                },
+            },
+            "enable_mapping": {
+                "alias_name": "启用比特映射",
+                "description": (
+                    "是否根据设备拓扑执行逻辑比特到物理比特的映射。"
+                ),
+            },
+            "sc_mapping_options": {
+                "alias_name": "超导映射参数",
+                "description": (
+                    "配置 Python CMSS 主路径的超导映射算法参数，"
+                    "仅在超导映射流程中生效。"
+                ),
+                **copy.deepcopy(SC_MAPPING_OPTIONS_METADATA),
+            },
         }
         # qpu_config
         self.qpu_config = None
@@ -296,6 +348,21 @@ class TranspilerCmss(TranspilerBase):
             mapping_dict(dict): mapping dict by cmss mapping.
             only for neutral atom now
         """
+        # when the transpiler is disabled, skip the core transpile
+        # pipeline (optimize/mapping/decompose) and pass through the
+        # parse result as the basis gate list directly.
+        enable_transpiler = self.transpiler_options.get(
+            "enable_transpiler", True
+        )
+        if not enable_transpiler:
+            basis_gate_list = [
+                operation
+                for _, value in parse_result.items()
+                for operation in value[1]
+            ]
+            logger.debug(f"final basis_gate_list: {basis_gate_list}")
+            return basis_gate_list, None, None
+
         enable_na_move = self.transpiler_options.get("enable_na_move", False)
         # support cz gate for NARoute
         if enable_na_move:

@@ -55,6 +55,8 @@ class DriverHanyuan1(DriverGateBase):
 
     def __init__(self) -> None:
         super().__init__()
+        self.vendor_name = "中科酷原"
+        self.deprecated = False
         self.version = "0.0.1"
         self.alias_name = "中科酷原-汉原1 中性原子驱动"
         self.description = "中科酷原-汉原1 中性原子驱动"

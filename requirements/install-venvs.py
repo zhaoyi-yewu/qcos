@@ -29,6 +29,23 @@ from collections import OrderedDict
 from pathlib import Path
 
 TOP_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_VENV_BASE_DIR = Path("/var/lib/qcos/venv")
+
+# Whitelist for config section names that are embedded into generated
+# shell scripts; anything else is rejected at config load time
+SAFE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+# Command substitution vectors rejected in post_scripts entries: a
+# backtick or "$(" would let a tampered config inject arbitrary commands
+CMD_SUBSTITUTION_PATTERN = re.compile(r"`|\$\(")
+
+
+def resolve_path_within(path, root):
+    """Resolve a path and require it to stay within an allowed root."""
+    root_path = Path(root).resolve()
+    resolved_path = (root_path / path).resolve()
+    if not resolved_path.is_relative_to(root_path):
+        raise ValueError(f"path must be within {root_path}: {path}")
+    return resolved_path
 
 
 def load_pyproject_deps(pyproject_file, sections):
@@ -115,6 +132,13 @@ def load_driver_env_file(config_file, envs=None, skip_env_list=None):
         sorted_items = non_copy_items + copy_items
         configs = OrderedDict(sorted_items)
         for driver_class, driver_info in configs.items():
+            # reject section names with shell metacharacters early:
+            # they are embedded into generated shell scripts later
+            if not SAFE_NAME_PATTERN.fullmatch(str(driver_class)):
+                raise Exception(
+                    f"Invalid driver name: {driver_class!r}. Only "
+                    "letters, digits, '-' and '_' are allowed."
+                )
             if "copy_from" in driver_info:
                 continue
             if "deps_sections" not in driver_info:
@@ -187,8 +211,94 @@ def run_command(command, check=True, capture_output=True, text=True):
         raise
 
 
+def validate_post_script(script):
+    """Validate a post-install script entry from the driver config.
+
+    Entries are shell command fragments by design, so only command
+    substitution vectors are rejected: backticks and ``$(...)`` would
+    let a tampered configuration file smuggle arbitrary commands into
+    the generated shell script.
+
+    Args:
+        script: post script entry to validate
+
+    Returns:
+        script: the validated script string
+
+    Raises:
+        ValueError: when the entry is not a non-empty string or
+            contains forbidden shell metacharacters
+    """
+    if not isinstance(script, str) or not script.strip():
+        raise ValueError(
+            f"Invalid post_scripts entry: {script!r}. Entries must be "
+            "non-empty strings."
+        )
+    if CMD_SUBSTITUTION_PATTERN.search(script):
+        raise ValueError(
+            f"Invalid post_scripts entry: {script!r}. Command "
+            "substitution (backticks or '$(') is not allowed."
+        )
+    return script
+
+
+def build_post_scripts_block(driver_venv_dir, post_scripts):
+    """Build shell commands to run post-install scripts in a venv.
+
+    The venv path is escaped with ``shlex.quote()`` before being
+    interpolated into the shell template, and every ``post_scripts``
+    entry is validated by ``validate_post_script()``, so neither a
+    crafted path nor a tampered config entry can inject arbitrary
+    shell commands.
+
+    The generated block activates the venv, changes into the venv
+    directory so that relative paths inside ``post_scripts`` resolve
+    against the venv root, then executes each script in order and
+    finally deactivates the venv.
+
+    Args:
+        driver_venv_dir: absolute path to the venv directory
+        post_scripts: list of shell script strings to run in order
+
+    Returns:
+        cmd: shell script string that runs the post scripts, or empty
+             string when ``post_scripts`` is falsy
+    """
+    if not post_scripts:
+        return ""
+    # escape the venv path so shell metacharacters in it cannot
+    # turn the generated script into command injection
+    safe_venv = shlex.quote(driver_venv_dir)
+    # dedent each script line and join to build the body
+    body_lines = []
+    for index, script in enumerate(post_scripts, start=1):
+        validate_post_script(script)
+        body_lines.append(f"  # post_scripts[{index}]: {script}")
+        body_lines.append(f"  {script}")
+    body = "\n".join(body_lines)
+    cmd = f"""
+        if [ -f {safe_venv}/bin/activate ]; then
+          source {safe_venv}/bin/activate
+          cd {safe_venv}
+          echo -e "\\nRunning post_scripts in" {safe_venv}
+{body}
+          deactivate
+        else
+          echo -e "\\npost_scripts skipped: venv not found"
+          echo -e "  path:" {safe_venv}
+        fi
+    """
+    return cmd
+
+
 def install_venv(configs, venv_base_dir, debug=True, dry_run=False):
     """Install venv.
+
+    When a config section defines a ``post_scripts`` key (list of shell
+    command strings), each command is executed in order inside the
+    venv directory after the dependencies have been installed. Every
+    path is escaped with ``shlex.quote()`` before it is embedded into
+    the generated shell script.
 
     Args:
         configs: configs
@@ -202,13 +312,16 @@ def install_venv(configs, venv_base_dir, debug=True, dry_run=False):
     cmds = []
     for driver_class, driver_info in configs.items():
         driver_venv_dir = f"{venv_base_dir}/{driver_class}"
+        # escape the venv path so metacharacters in it cannot turn
+        # the generated script into command injection
+        safe_venv = shlex.quote(driver_venv_dir)
         copy_from = driver_info.get("copy_from", None)
         if copy_from:
             src_dir = f"{venv_base_dir}/{copy_from}"
-            dst_dir = driver_venv_dir
+            safe_src = shlex.quote(src_dir)
             cmd = f"""
             echo -e "\\nInstalling venv: {driver_class} - link"
-            [ ! -L "{dst_dir}" ] && ln -s {src_dir} {dst_dir}
+            [ ! -L {safe_venv} ] && ln -s {safe_src} {safe_venv}
             """
             cmds.append(cmd)
         else:
@@ -216,28 +329,36 @@ def install_venv(configs, venv_base_dir, debug=True, dry_run=False):
             # dependencies resolved from pyproject.toml sections
             deps_list = driver_info.get("deps", [])
             envs = driver_info.get("envs", [])
+            # post-install scripts to run inside the venv directory
+            post_scripts = driver_info.get("post_scripts", [])
             # write deps to a temporary requirements file inside the
             # venv dir so that poetry can install them via pip
             deps_req_file = f"{driver_venv_dir}/requirements.txt"
+            safe_req_file = shlex.quote(deps_req_file)
             deps_file_content = "\n".join(deps_list)
             for env in envs:
+                safe_env = shlex.quote(env)
                 cmd = f"""
                 set -e
-                if which {env} >/dev/null 2>&1; then
+                if which {safe_env} >/dev/null 2>&1; then
                   echo -e "\\nInstalling venv: {driver_class}"
-                  {env} -m venv {driver_venv_dir}
-                  source {driver_venv_dir}/bin/activate
+                  {safe_env} -m venv {safe_venv}
+                  source {safe_venv}/bin/activate
                   # write resolved dependencies to a requirements file
-                  printf '%s\\n' {shlex.quote(deps_file_content)} > {deps_req_file}
+                  printf '%s\\n' {shlex.quote(deps_file_content)} > {safe_req_file}
                   # install dependencies via poetry-managed pip
-                  pip3 install --no-cache-dir --prefer-binary {"--no-deps" if no_deps_option else ""} -r {deps_req_file}
+                  pip3 install --no-cache-dir --prefer-binary {"--no-deps" if no_deps_option else ""} -r {safe_req_file}
                   deactivate
                 else
                   echo -e "\\nInstalling venv: {driver_class} - skipped"
-                  echo -e "\\nCan't find env: {env}"
+                  echo -e "\\nCan't find env:" {safe_env}
                 fi
                 """
                 cmds.append(cmd)
+            # run post_scripts after dependencies are installed
+            post_cmd = build_post_scripts_block(driver_venv_dir, post_scripts)
+            if post_cmd:
+                cmds.append(post_cmd)
     if debug:
         print("\n[Install venv for drivers]")
         print("\n".join(cmds))
@@ -320,14 +441,14 @@ USAGE
             "--file",
             dest="file_path",
             default=f"{TOP_DIR}/requirements/venv-configs.toml",
-            help="Driver dependencies config file path",
+            help="Driver dependencies config file path within the project",
         )
         parser.add_argument(
             "-V",
             "--venv-dir",
             dest="venv_base_dir",
-            default="/var/lib/qcos/venv",
-            help="Driver venv base dir",
+            default=str(DEFAULT_VENV_BASE_DIR),
+            help="Driver venv base dir within /var/lib/qcos/venv",
         )
         parser.add_argument(
             "--default-python3",
@@ -379,8 +500,10 @@ USAGE
 
         # parse arguments
         args = parser.parse_args()
-        file_path = args.file_path
-        venv_base_dir = args.venv_base_dir
+        file_path = resolve_path_within(args.file_path, TOP_DIR)
+        venv_base_dir = resolve_path_within(
+            args.venv_base_dir, DEFAULT_VENV_BASE_DIR
+        )
         default_python3 = args.default_python3
         default_pypy3 = args.default_pypy3
         skip_envs = args.skip_envs

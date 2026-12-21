@@ -15,6 +15,8 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+"""Tests for Client flavor management methods."""
+
 import json
 import uuid
 from unittest.mock import patch
@@ -38,6 +40,7 @@ class TestClientFlavor:
 
     @classmethod
     def setup_class(cls):
+        """Provide shared flavor response values."""
         cls.return_values = (200, "OK", "text", "result")
 
     # --------------------------------------------------------------- #
@@ -45,6 +48,7 @@ class TestClientFlavor:
     # --------------------------------------------------------------- #
     @patch.object(Client, "call_json_rpc")
     def test_create_flavor_basic(self, mock_call):
+        """Test creating a flavor with basic parameters."""
         mock_call.return_value = self.return_values
         status_code, reason, text, result = client.create_flavor(
             name="test-flavor", device_groups=DEVICE_GROUPS
@@ -62,6 +66,7 @@ class TestClientFlavor:
 
     @patch.object(Client, "call_json_rpc")
     def test_create_flavor_all_params(self, mock_call):
+        """Test creating a flavor with all parameters."""
         mock_call.return_value = self.return_values
         client.create_flavor(
             name="full-flavor",
@@ -102,7 +107,13 @@ class TestClientFlavor:
             extra_properties=None,
             device_groups=DEVICE_GROUPS,
         )
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         assert "project_id" not in data
         assert "description" not in data
         assert "min_qubits" not in data
@@ -118,7 +129,13 @@ class TestClientFlavor:
         client.create_flavor(
             name="x", description="", device_groups=DEVICE_GROUPS
         )
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         assert "description" not in data
 
     # --------------------------------------------------------------- #
@@ -126,6 +143,7 @@ class TestClientFlavor:
     # --------------------------------------------------------------- #
     @patch.object(Client, "call_json_rpc")
     def test_update_flavor_basic(self, mock_call):
+        """Test updating a flavor with basic parameters."""
         mock_call.return_value = self.return_values
         client.update_flavor(flavor_id=FLAVOR_ID, device_groups=DEVICE_GROUPS)
         call_args = mock_call.call_args[0]
@@ -136,6 +154,7 @@ class TestClientFlavor:
 
     @patch.object(Client, "call_json_rpc")
     def test_update_flavor_all_params(self, mock_call):
+        """Test updating a flavor with all parameters."""
         mock_call.return_value = self.return_values
         client.update_flavor(
             flavor_id=FLAVOR_ID,
@@ -150,7 +169,13 @@ class TestClientFlavor:
             extra_properties={"qc:devices": "new"},
             device_groups=DEVICE_GROUPS,
         )
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         assert data["flavor_id"] == FLAVOR_ID
         assert data["name"] == "updated"
         assert data["description"] == "new desc"
@@ -164,6 +189,7 @@ class TestClientFlavor:
 
     @patch.object(Client, "call_json_rpc")
     def test_update_flavor_none_clears(self, mock_call):
+        """Test clearing nullable flavor fields with None."""
         mock_call.return_value = self.return_values
         client.update_flavor(
             flavor_id=FLAVOR_ID,
@@ -178,7 +204,13 @@ class TestClientFlavor:
             extra_properties=None,
             device_groups=None,
         )
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         # explicit None clears nullable fields
         assert data["name"] is None
         assert data["description"] is None
@@ -191,12 +223,19 @@ class TestClientFlavor:
 
     @patch.object(Client, "call_json_rpc")
     def test_update_flavor_omit_skips(self, mock_call):
+        """Test omitting unspecified flavor update fields."""
         mock_call.return_value = self.return_values
         client.update_flavor(
             flavor_id=FLAVOR_ID,
             device_groups=DEVICE_GROUPS,
         )
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         # omitted fields are not sent
         assert data == {
             "flavor_id": FLAVOR_ID,
@@ -205,6 +244,7 @@ class TestClientFlavor:
 
     @patch.object(Client, "call_json_rpc")
     def test_update_flavor_returns_values(self, mock_call):
+        """Test returning flavor update response values."""
         mock_call.return_value = (201, "Created", "resp", "data")
         sc, reason, text, result = client.update_flavor(
             FLAVOR_ID, device_groups=DEVICE_GROUPS
@@ -219,6 +259,7 @@ class TestClientFlavor:
     # --------------------------------------------------------------- #
     @patch.object(Client, "call_json_rpc")
     def test_get_flavor(self, mock_call):
+        """Test getting a flavor by ID."""
         mock_call.return_value = self.return_values
         client.get_flavor(FLAVOR_ID)
         mock_call.assert_called_once_with(
@@ -233,7 +274,13 @@ class TestClientFlavor:
         mock_call.return_value = self.return_values
         uid = uuid.UUID(FLAVOR_ID)
         client.get_flavor(uid)
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         assert data["flavor_id"] == FLAVOR_ID
 
     # --------------------------------------------------------------- #
@@ -241,22 +288,47 @@ class TestClientFlavor:
     # --------------------------------------------------------------- #
     @patch.object(Client, "call_json_rpc")
     def test_get_flavors_no_filter(self, mock_call):
+        """Test getting flavors without filters."""
         mock_call.return_value = self.return_values
         client.get_flavors()
-        mock_call.assert_called_once_with(client.flavor_url, "get_flavors", {})
+        mock_call.assert_called_once_with(
+            client.flavor_url,
+            "get_flavors",
+            body_data=None,
+            filters=None,
+            pagination=None,
+            sort=None,
+            search=None,
+        )
 
     @patch.object(Client, "call_json_rpc")
     def test_get_flavors_with_filter(self, mock_call):
+        """Test getting flavors with a name filter."""
         mock_call.return_value = self.return_values
         client.get_flavors(filters={"flavor_name": "g1.all"})
-        data = mock_call.call_args[0][2]
-        assert data["filters"] == {"flavor_name": "g1.all"}
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
+        assert mock_call.call_args.kwargs["filters"] == {
+            "flavor_name": "g1.all"
+        }
 
     @patch.object(Client, "call_json_rpc")
     def test_get_flavors_none_filter(self, mock_call):
+        """Test getting flavors with a None filter."""
         mock_call.return_value = self.return_values
         client.get_flavors(filters=None)
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         assert "filters" not in data
 
     # --------------------------------------------------------------- #
@@ -264,6 +336,7 @@ class TestClientFlavor:
     # --------------------------------------------------------------- #
     @patch.object(Client, "call_json_rpc")
     def test_delete_flavors_single(self, mock_call):
+        """Test deleting a single flavor."""
         mock_call.return_value = self.return_values
         client.delete_flavors([FLAVOR_ID])
         mock_call.assert_called_once_with(
@@ -274,25 +347,46 @@ class TestClientFlavor:
 
     @patch.object(Client, "call_json_rpc")
     def test_delete_flavors_multiple(self, mock_call):
+        """Test deleting multiple flavors."""
         mock_call.return_value = self.return_values
         second_id = "00000000-0000-4000-8000-000000000002"
         client.delete_flavors([FLAVOR_ID, second_id])
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         assert data["flavor_ids"] == [FLAVOR_ID, second_id]
 
     @patch.object(Client, "call_json_rpc")
     def test_delete_flavors_uuid_object(self, mock_call):
+        """Test deleting a flavor identified by a UUID object."""
         mock_call.return_value = self.return_values
         uid = uuid.UUID(FLAVOR_ID)
         client.delete_flavors([uid])
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         assert data["flavor_ids"] == [FLAVOR_ID]
 
     @patch.object(Client, "call_json_rpc")
     def test_delete_flavors_empty_list(self, mock_call):
+        """Test deleting flavors with an empty ID list."""
         mock_call.return_value = self.return_values
         client.delete_flavors([])
-        data = mock_call.call_args[0][2]
+        call_args = mock_call.call_args[0]
+        call_kwargs = mock_call.call_args.kwargs
+        data = (
+            call_args[2]
+            if len(call_args) > 2
+            else call_kwargs.get("body_data") or {}
+        )
         assert data["flavor_ids"] == []
 
     # --------------------------------------------------------------- #
@@ -304,6 +398,7 @@ class TestClientFlavor:
         assert result == FLAVOR_ID
 
     def test_resolve_flavor_id_uuid_object(self):
+        """Test resolving a flavor ID from a UUID string."""
         uid = uuid.UUID(FLAVOR_ID)
         result = Client.resolve_flavor_id(client, str(uid))
         assert result == str(uid)

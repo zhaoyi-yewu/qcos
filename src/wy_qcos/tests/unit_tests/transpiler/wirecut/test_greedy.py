@@ -15,6 +15,8 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+"""Unit tests for the greedy wire-cutting model."""
+
 import unittest
 
 from wy_qcos.transpiler.common.wirecut.greedy import GreedyModel
@@ -158,6 +160,21 @@ class TestGreedyModel(unittest.TestCase):
         # The test includes subcircuits with vertices
         width = model._compute_subcircuit_width([0, 1])
         assert width >= 0
+
+    def test_incoming_cut_edges_count_toward_width(self):
+        """Incoming cut edges should create input wire segments."""
+        model = GreedyModel(
+            nvertex=4,
+            edges=[(0, 2), (1, 2), (2, 3)],
+            nsubcircuit=3,
+            max_subcircuit_width=2,
+            max_cuts=3,
+        )
+        subcircuits = [[0], [1], [2, 3]]
+
+        assert sum(model.weight[vertex] for vertex in subcircuits[2]) == 1
+        assert model._compute_subcircuit_width(subcircuits[2]) == 3
+        assert not model._is_valid_solution(subcircuits)
 
     def test_is_valid_solution(self):
         """Test the validity check of the solution."""

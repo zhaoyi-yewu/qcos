@@ -1,0 +1,285 @@
+@use './variables.scss' as *;
+
+#app {
+
+  /* layout: app-wrapper is a flex row pinned to 100vh so only the main
+     container scrolls internally; the sidebar is a fixed-height column
+     (height: 100vh) that never moves, regardless of how much the main
+     content overflows. This replaces the older sticky-based approach
+     which broke when the main content scrolled via the window. */
+  .app-wrapper {
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .main-container {
+    flex: 1;
+    min-width: 0;
+    height: 100vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    position: relative;
+  }
+
+  .sidebar-container {
+    flex-shrink: 0;
+    transition: width 0.28s;
+    // width is driven by the runtime CSS variable --qcos-sidebar-width
+    // (set on .app-wrapper) so it tracks user-driven resizes; the SCSS
+    // variable remains as the first-paint fallback. Sidebar/index.vue
+    // also sets an inline width that takes precedence over this rule.
+    width: var(--qcos-sidebar-width, $sideBarWidth);
+    // sidebar background follows the active theme via CSS variable.
+    // defaults to the legacy dark blue; theme.js overrides --qcos-menu-bg
+    // when a primary color preset is selected.
+    background-color: var(--qcos-menu-bg, $menuBg);
+    // sidebar is pinned to the viewport height and never scrolls; the
+    // menu's own el-scrollbar inside handles overflow if the menu items
+    // exceed the available height
+    height: 100vh;
+    font-size: 0px;
+    overflow: hidden;
+    // the sidebar lives in normal document flow as the left column of
+    // the app-wrapper flex row; it does NOT use position:fixed anymore
+
+    // reset element-ui css
+    .horizontal-collapse-transition {
+      transition: 0s width ease-in-out, 0s padding-left ease-in-out, 0s padding-right ease-in-out;
+    }
+
+    .scrollbar-wrapper {
+      overflow-x: hidden !important;
+    }
+
+    .el-scrollbar__bar.is-vertical {
+      right: 0px;
+    }
+
+    /* NOTE: the legacy rules `.el-scrollbar { height: 100% }` and
+       `&.has-logo .el-scrollbar { height: calc(100% - 50px) }` were
+       removed because the sidebar is now a flex column with the menu
+       scrollbar sized by `flex: 1` (see Sidebar/index.vue). Hard-coding
+       heights here would fight the flex layout and push the theme picker
+       out of view. */
+
+    .is-horizontal {
+      display: none;
+    }
+
+    a {
+      display: inline-block;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    .svg-icon {
+      margin-right: 16px;
+    }
+
+    .sub-el-icon {
+      margin-right: 12px;
+      margin-left: -2px;
+    }
+
+    .el-menu {
+      border: none;
+      height: 100%;
+      width: 100% !important;
+    }
+
+    // menu hover
+    // element-plus 2.x renders sub-menu titles as .el-sub-menu__title
+    // (not the legacy .el-submenu__title), so both selectors are listed.
+    .submenu-title-noDropdown,
+    .el-sub-menu__title,
+    .el-submenu__title {
+      font-size: 15px;
+      font-weight: 600;
+
+      &:hover {
+        background-color: var(--qcos-menu-hover, $menuHover) !important;
+      }
+    }
+
+
+    .is-active>.el-sub-menu__title,
+    .is-active>.el-submenu__title {
+      color: var(--qcos-sub-menu-active-text, $subMenuActiveText) !important;
+    }
+
+    & .nest-menu .el-sub-menu>.el-sub-menu__title,
+    & .nest-menu .el-submenu>.el-submenu__title,
+    & .el-sub-menu .el-menu-item,
+    & .el-submenu .el-menu-item {
+      min-width: $sideBarWidth !important;
+      background-color: var(--qcos-sub-menu-bg, $subMenuBg) !important;
+      font-size: 14px;
+      font-weight: 400;
+      padding-left: 56px !important;
+
+      &:hover {
+        background-color: var(--qcos-sub-menu-hover, $subMenuHover) !important;
+      }
+    }
+  }
+
+  .hideSidebar {
+    .sidebar-container {
+      // fully collapse the sidebar so no remnant is visible. Use both
+      // display:none (removes it from the flex layout) and width:0 as a
+      // fallback for older browsers / transition smoothing.
+      display: none !important;
+      width: 0 !important;
+      min-width: 0 !important;
+      padding: 0 !important;
+      border: none !important;
+      overflow: hidden !important;
+    }
+
+    .submenu-title-noDropdown {
+      padding: 0 !important;
+      position: relative;
+
+      .el-tooltip {
+        padding: 0 !important;
+
+        .svg-icon {
+          margin-left: 20px;
+        }
+
+        .sub-el-icon {
+          margin-left: 19px;
+        }
+      }
+    }
+
+    .el-sub-menu,
+    .el-submenu {
+      overflow: hidden;
+
+      &>.el-sub-menu__title,
+      &>.el-submenu__title {
+        padding: 0 !important;
+
+        .svg-icon {
+          margin-left: 20px;
+        }
+
+        .sub-el-icon {
+          margin-left: 19px;
+        }
+
+        .el-sub-menu__icon-arrow,
+        .el-submenu__icon-arrow {
+          display: none;
+        }
+      }
+    }
+
+    .el-menu--collapse {
+      .el-sub-menu,
+      .el-submenu {
+        &>.el-sub-menu__title,
+        &>.el-submenu__title {
+          &>span {
+            height: 0;
+            width: 0;
+            overflow: hidden;
+            visibility: hidden;
+            display: inline-block;
+          }
+        }
+      }
+    }
+  }
+
+  .el-menu--collapse .el-menu .el-sub-menu,
+  .el-menu--collapse .el-menu .el-submenu {
+    min-width: $sideBarWidth !important;
+  }
+
+  // mobile responsive: sidebar overlays the main container as a drawer
+  .mobile {
+    .sidebar-container {
+      // on mobile the sidebar becomes an overlay drawer (fixed) so it
+      // can slide in/out without pushing the main container
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      z-index: 1001;
+      transition: transform .28s;
+      width: $sideBarWidth !important;
+    }
+
+    &.hideSidebar {
+      .sidebar-container {
+        pointer-events: none;
+        transition-duration: 0.3s;
+        transform: translate3d(-$sideBarWidth, 0, 0);
+      }
+    }
+  }
+
+  .withoutAnimation {
+
+    .main-container,
+    .sidebar-container {
+      transition: none;
+    }
+  }
+}
+
+// when menu collapsed
+.el-menu--vertical {
+  &>.el-menu {
+    .svg-icon {
+      margin-right: 16px;
+    }
+    .sub-el-icon {
+      margin-right: 12px;
+      margin-left: -2px;
+    }
+  }
+  
+  .nest-menu .el-sub-menu>.el-sub-menu__title,
+  .nest-menu .el-submenu>.el-submenu__title,
+  .el-menu-item {
+    &:hover {
+      background-color: var(--qcos-menu-hover, $menuHover) !important;
+    }
+  }
+
+  // the scroll bar appears when the subMenu is too long
+  >.el-menu--popup {
+    max-height: 100vh;
+    overflow-y: auto;
+
+    &::-webkit-scrollbar-track-piece {
+      background: #d3dce6;
+    }
+
+    &::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: #99a9bf;
+      border-radius: 20px;
+    }
+  }
+}
+
+// Light-mode override: ensure the first-level sidebar menu hover stays
+// light even if --qcos-menu-hover is not yet set (falls back to the
+// legacy dark blue #263445). Placed outside #app to raise specificity
+// without relying on the CSS variable being present.
+html:not(.dark) #app .sidebar-container {
+  .submenu-title-noDropdown,
+  .el-sub-menu__title,
+  .el-submenu__title {
+    &:hover {
+      background-color: var(--qcos-menu-hover, #e9ecef) !important;
+    }
+  }
+}

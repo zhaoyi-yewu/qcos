@@ -34,6 +34,8 @@ class DriverDummy(DriverGateBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "QCOS"
+        self.deprecated = False
         self.version = "0.0.1"
         self.alias_name = "空载测试驱动(中性原子)"
         self.description = "空载测试驱动(中性原子)"
@@ -45,6 +47,7 @@ class DriverDummy(DriverGateBase):
             Constant.TWO_QUBIT_GATE_CZ,
         ]
         self.supported_transpilers = [
+            Constant.TRANSPILER_DUMMY,
             Constant.TRANSPILER_CMSS,
             Constant.TRANSPILER_HIGH_PERFORMANCE_CMSS,
         ]
@@ -59,10 +62,19 @@ class DriverDummy(DriverGateBase):
             Optional("max_qubits"): int,
             Optional("wirecut_qubit_width"): int,
         })
+        self.driver_options_metadata.update({
+            "max_qubits": {
+                "alias_name": "最大比特数",
+                "description": (
+                    "声明空载测试驱动可接受的最大线路比特数，"
+                    "实际提交仍受设备配置限制。"
+                ),
+            }
+        })
         # transpiler_option schema for specific driver
         # enable_mapping: only true is allowed
         self.transpiler_options_schema["enable_mapping"] = (
-            Optional("enable_mapping", default=True),
+            Optional("enable_mapping", default=False),
             bool,
         )
 

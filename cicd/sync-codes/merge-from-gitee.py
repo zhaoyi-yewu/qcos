@@ -46,7 +46,7 @@ gitee_remote = "gitee"
 gitee_remote_branch = "develop"
 gitee_local_branch = "gitee-develop"
 cmss_remote = "origin"
-cmss_local_branch = "dev_gitee"
+cmss_local_branch = "develop"
 
 
 class MergeException(Exception):
@@ -179,6 +179,7 @@ def merge_branches(commit_id):
             'Code Source From': (False, 'Others'),
             '市场项目编号（名称）': (False, '{default_project_id}'),
             'AI Co-author': (False, '{default_ai_co_author}'),
+            'Add #CMSSRD20240011-6',
         }}
         last_message = None
         decoded_message = commit.message.decode('utf-8')

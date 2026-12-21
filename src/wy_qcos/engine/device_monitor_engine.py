@@ -34,17 +34,21 @@ from wy_qcos.engine.common import init_logger
 from wy_qcos.engine.job_engine import init_driver
 
 
-def validate_device_info(device_info):
+def validate_device_info(device_name, device_info):
     """Validate device info.
 
     Args:
+        device_name: device name
         device_info: device info
     """
     success, err_msgs = Library.validate_schema(
         device_info, args_schema.DEVICE_INFO_SCHEMA, allow_none=True
     )
     if not success:
-        logger.warning(f"Invalid device info. Reason: {'; '.join(err_msgs)}")
+        logger.warning(
+            f"Invalid device info: {device_name}. "
+            f"Reason: {'; '.join(err_msgs)}"
+        )
 
 
 @flow(
@@ -78,7 +82,11 @@ def device_monitor_flow(device_monitor_info):
     debug = global_configs.get("DEBUG", False)
     if "debug" in device_configs:
         debug = device_configs["debug"]
-    device_monitor_log_file = f"/var/log/qcos/device_monitor_{device_name}.log"
+    # Default per-device log layout:
+    # /var/log/qcos/devices/<name>/mon-<name>.log
+    device_monitor_log_file = (
+        f"/var/log/qcos/devices/{device_name}/mon-{device_name}.log"
+    )
     # monitor_log_file now lives under the [device.device_monitor]
     # sub-table; fall back to the top-level key for backward
     # compatibility.
@@ -134,6 +142,13 @@ def device_monitor_flow(device_monitor_info):
 
     # poll device running info periodically (in {polling_interval} secs)
     fetch_timeout = Constant.DEFAULT_DEVICE_MONITOR_FETCH_TIMEOUT
+    alive_log_interval = Constant.DEFAULT_DEVICE_MONITOR_ALIVE_LOG_INTERVAL
+    # Track last heartbeat emission so the monitor logs a liveness line
+    # roughly once per hour regardless of polling cadence.
+    last_alive_log_ts = time.monotonic()
+    # Track previous device status so every status transition is logged.
+    # Initialized to UNKNOWN to match the initially published state.
+    prev_status = Device.DEVICE_STATUS_UNKNOWN
     while True:
         # get running device info by driver with a timeout
         # to avoid long hangs when the device is unreachable
@@ -181,7 +196,30 @@ def device_monitor_flow(device_monitor_info):
             device_running_info["available_qubits"] = None
         else:
             # validate device_info schema
-            validate_device_info(device_running_info)
+            validate_device_info(device_name, device_running_info)
+
+        # hourly liveness heartbeat log so operators can confirm the
+        # monitor is still running even when nothing changes.
+        now_monotonic = time.monotonic()
+        if now_monotonic - last_alive_log_ts >= alive_log_interval:
+            logger.info(
+                f"[{device_name}] Device monitor alive, "
+                f"device status: "
+                f"{device_running_info.get('status', 'unknown')}"
+            )
+            last_alive_log_ts = now_monotonic
+
+        # log every device status transition, including but not limited
+        # to online -> offline/disconnected.
+        current_status = device_running_info.get(
+            "status", Device.DEVICE_STATUS_UNKNOWN
+        )
+        if current_status != prev_status:
+            logger.info(
+                f"[{device_name}] Device status: {prev_status} ->"
+                f" {current_status}"
+            )
+            prev_status = current_status
 
         # convert device info to json format and publish by redis
         device_info_json = json.dumps(device_running_info)

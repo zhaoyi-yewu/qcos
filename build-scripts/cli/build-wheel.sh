@@ -30,6 +30,7 @@ fi
 # clean env
 rm -rf ${TOP_DIR}/build
 rm -rf ${TOP_DIR}/src/wy_qcos_client*.egg-info
+rm -rf ${OUTPUT_DIR}/*-py3-none-any.whl
 
 # build
 poetry build -C ${SRC_DIR} -o ${OUTPUT_DIR}

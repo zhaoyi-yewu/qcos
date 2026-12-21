@@ -32,7 +32,7 @@ pipeline {
                defaultValue: '',
                description: 'NPM mirror URL. Leave empty to use default. e.g. GitLab (http://qcos-mirrors.bclinux.org:28081/repository/qcos/)')
         persistentString(name: 'PYTHON_SRC_MIRROR',
-               defaultValue: '',
+               defaultValue: 'false',
                description: 'PYTHON source mirror URL. Leave empty to use default. e.g. GitLab (http://qcos-mirrors.bclinux.org/bigcloud/bc-uns/bc-uns/extra_pkgs/pkgs/python/python-src/3.11.6/Python-3.11.6.tgz)')
         persistentString(name: 'PYPY3_BIN_MIRROR',
                defaultValue: '',

@@ -15,6 +15,7 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+import copy
 import logging
 from schema import Optional
 
@@ -35,6 +36,7 @@ from wy_qcos.transpiler.cmss.mapping.empty_mapping import (
 from wy_qcos.transpiler.cmss.mapping.mapping_factory import MappingFactory
 from wy_qcos.transpiler.cmss.mapping.sc_mapping import (
     SCRoute,
+    SC_MAPPING_OPTIONS_METADATA,
     SC_MAPPING_OPTIONS_SCHEMA,
 )
 from wy_qcos.transpiler.common.errors import TranspilerException
@@ -50,7 +52,8 @@ from wy_qcos.transpiler.high_performance import (
     transpile_from_ir as cpp_transpile_from_ir,
     transpile_na_from_qasm as cpp_transpile_na_from_qasm,
     transpile_na_from_ir as cpp_transpile_na_from_ir,
-    cpp_na_default_routing,
+    cpp_na_routing,
+    cpp_na_multi_routing,
 )
 from wy_qcos.transpiler.cmss.mapping.sc_mapping import (
     DEFAULT_SC_MAPPING_OPTIONS,
@@ -68,6 +71,7 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
     def __init__(
         self,
         optimization_level: int = Constant.DEFAULT_OPTIMIZATION_LEVEL,
+        enable_transpiler: bool = True,
         enable_na_move: bool = False,
         na_mapping_type: str = "default",
         enable_mapping: bool = True,
@@ -98,6 +102,7 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
         self.transpiler_options = {
             # default optimization level
             "optimization_level": optimization_level,
+            "enable_transpiler": enable_transpiler,
             "enable_na_move": enable_na_move,
             "na_mapping_type": na_mapping_type,
             "enable_mapping": enable_mapping,
@@ -108,11 +113,81 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
         # transpiler_options schema used in submit-job from user
         self.transpiler_options_schema = {
             Optional("optimization_level"): int,
+            Optional("enable_transpiler"): bool,
             Optional("enable_na_move"): bool,
             Optional("na_mapping_type"): str,
             Optional("enable_mapping"): bool,
             Optional("sc_mapping_options"): SC_MAPPING_OPTIONS_SCHEMA,
             Optional("target_bits"): [int],
+        }
+        self.transpiler_options_metadata = {
+            "optimization_level": {
+                "alias_name": "优化级别",
+                "description": (
+                    "控制高性能 CMSS 转译优化级别，运行时接受 0 到 3，"
+                    "级别越高优化开销越大。"
+                ),
+                "field_constraints": {"runtime": {"minimum": 0, "maximum": 3}},
+            },
+            "enable_transpiler": {
+                "alias_name": "启用转译器",
+                "description": (
+                    "是否执行转译核心流程；设为 False 时跳过优化、映射与"
+                    "门分解，直接透传解析结果且不产生映射信息。"
+                ),
+            },
+            "enable_na_move": {
+                "alias_name": "启用中性原子移动",
+                "description": (
+                    "是否为支持 MOVE 的中性原子设备启用高性能映射"
+                    "与门分解流程。"
+                ),
+            },
+            "na_mapping_type": {
+                "alias_name": "中性原子映射类型",
+                "description": (
+                    "选择高性能 C++ 主路径支持的中性原子映射算法，"
+                    "仅在启用中性原子移动时生效。"
+                ),
+                "field_constraints": {
+                    "runtime": {"enum": ["default", "ZAP", "multi"]}
+                },
+            },
+            "enable_mapping": {
+                "alias_name": "启用比特映射",
+                "description": (
+                    "是否根据设备拓扑执行逻辑比特到物理比特的映射。"
+                ),
+            },
+            "sc_mapping_options": {
+                "alias_name": "超导映射参数",
+                "description": (
+                    "保留的超导映射配置；高性能 C++ 标准主路径不消费这些参数，"
+                    "仅在回退到 Python SCRoute 时可能生效。"
+                ),
+                **copy.deepcopy(SC_MAPPING_OPTIONS_METADATA),
+            },
+            "target_bits": {
+                "alias_name": "目标物理比特",
+                "description": (
+                    "限制高性能超导映射可使用的物理比特索引列表，"
+                    "仅在启用映射时生效。"
+                ),
+                "field_constraints": {
+                    "runtime": {
+                        "custom": [
+                            {
+                                "when": "高性能超导映射指定 target_bits",
+                                "rule": (
+                                    "索引必须位于设备有效范围内，"
+                                    "数量需容纳线路比特，不得重复，"
+                                    "并满足设备连通性要求。"
+                                ),
+                            }
+                        ]
+                    }
+                },
+            },
         }
         # qpu_config
         self.qpu_config = None
@@ -215,10 +290,25 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
                     edge_fidelities=edge_fidelities,
                     single_qubit_fidelities=single_qubit_fidelities,
                 )
-            elif routing_algorithm == "default" and enable_na_move:
-                mapping_res, final_layout = cpp_na_default_routing(
-                    value[1], qpu_cfg, value[0]
-                )
+            elif (
+                trans_cfg_inst.get_tech_type()
+                == Constant.TECH_TYPE_NEUTRAL_ATOM
+                and enable_na_move
+                and routing_algorithm.lower() in ("default", "zap", "multi")
+            ):
+                if routing_algorithm.lower() == "multi":
+                    mapping_res, final_layout = cpp_na_multi_routing(
+                        gates_list=value[1],
+                        qpu_cfg=qpu_cfg,
+                        qbit_num=value[0],
+                    )
+                else:
+                    mapping_res, final_layout = cpp_na_routing(
+                        gates_list=value[1],
+                        qpu_cfg=qpu_cfg,
+                        qbit_num=value[0],
+                        na_mapping_type=routing_algorithm,
+                    )
                 final_layout_dict[key] = final_layout
                 return (
                     mapping_res,
@@ -231,7 +321,8 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
                     mapper.prepare_data(value[0], value[1], qpu_cfg)
                 log_perf(
                     logger,
-                    f"mapping(prepare_data):{mapping_pre_timer.elapsed:.4f}s\n",
+                    "mapping(prepare_data):"
+                    f"{mapping_pre_timer.elapsed:.4f}s\n",
                 )
                 with Timer() as mapping_exec_timer:
                     mapping_res, final_layout = mapper.execute_with_order()
@@ -323,6 +414,9 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
         opt_level = self.transpiler_options.get(
             "optimization_level", Constant.DEFAULT_OPTIMIZATION_LEVEL
         )
+        na_mapping_type = self.transpiler_options.get(
+            "na_mapping_type", "default"
+        )
 
         # neutral_atom + enable_na_move -> NA mapping path
         if tech_type == Constant.TECH_TYPE_NEUTRAL_ATOM and enable_na_move:
@@ -344,6 +438,7 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
                     supp_basis_gates,
                     qpu_cfg,
                     opt_level=opt_level,
+                    na_mapping_type=na_mapping_type,
                 )
             except RuntimeError as e:
                 raise TranspilerException(
@@ -421,7 +516,37 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
             basis gate list(list): basis gate list by cmss transpiler
             mapping_dict(dict): mapping dict by cmss mapping.
             only for neutral atom now
+            final_layout_dict(dict): final layout dict keyed by job_id;
+            each value maps the logical qubit index to its final physical
+            qubit id after routing (entries with negative physical ids
+            are filtered out).
         """
+        # when the transpiler is disabled, skip the core transpile
+        # pipeline (optimize/mapping/decompose) and pass through the
+        # parse result as the basis gate list directly.
+        enable_transpiler = self.transpiler_options.get(
+            "enable_transpiler", True
+        )
+        if not enable_transpiler:
+            basis_gate_list = [
+                operation
+                for _, (_, ir_ops) in parse_result.items()
+                for operation in ir_ops
+            ]
+            logger.debug(f"final basis_gate_list: {basis_gate_list}")
+
+            # target_bits is only used for mapping, so we can skip it
+            # when the transpiler is disabled
+            target_bits = self.transpiler_options.get("target_bits", [])
+            if target_bits:
+                key = next(iter(parse_result))
+                final_layout = {}
+                for i in range(len(target_bits)):
+                    final_layout[i] = target_bits[i]
+                final_layout_dict = {key: final_layout}
+                return basis_gate_list, None, final_layout_dict
+            return basis_gate_list, None, None
+
         enable_na_move = self.transpiler_options.get("enable_na_move", False)
         # support cz gate for NARoute
         if enable_na_move:
@@ -490,6 +615,9 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
                         supp_basis_gates=supp_basis_gates,
                         qpu_cfg=qpu_cfg,
                         opt_level=opt_level,
+                        na_mapping_type=self.transpiler_options.get(
+                            "na_mapping_type", "default"
+                        ),
                     )
                 else:
                     # superconducting route: SABRE routing

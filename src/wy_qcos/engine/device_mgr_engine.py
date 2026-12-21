@@ -64,7 +64,9 @@ def device_manager_flow(device_mgr_info):
     debug = global_configs.get("DEBUG", False)
     if "debug" in device_configs:
         debug = device_configs["debug"]
-    log_file = f"/var/log/qcos/device_mgr_{device_name}.log"
+    # Default per-device log layout:
+    # /var/log/qcos/devices/<name>/mgr-<name>.log
+    log_file = f"/var/log/qcos/devices/{device_name}/mgr-{device_name}.log"
     if "mgr_log_file" in device_configs:
         log_file = device_configs["mgr_log_file"]
 

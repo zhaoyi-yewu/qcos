@@ -20,11 +20,15 @@
 from wy_qcos.common.config import Config
 from wy_qcos.common.library import Library
 
-org_path = Library.set_driver_venv_path("DriverQuafu", Config.DEFAULT.VENV_DIR)
+org_path = Library.set_driver_venv_path(
+    "DriverQuafuDongling", Config.DEFAULT.VENV_DIR
+)
 
 import logging
 from aiohttp import web
 import socketio
+
+from wy_qcos.log import init_console_logger
 
 
 logger = logging.getLogger(__name__)
@@ -38,9 +42,9 @@ task_id = str(Library.create_uuid(prefix=[0xF0]))
 
 def init_logging():
     """Init logging."""
-    logging.basicConfig(
+    init_console_logger(
         level=logging.INFO,
-        format="%(asctime)s - %(levelname)s - %(module)s - %(message)s",
+        log_format="%(asctime)s - %(levelname)s - %(module)s - %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 

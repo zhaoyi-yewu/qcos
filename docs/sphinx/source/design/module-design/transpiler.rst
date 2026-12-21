@@ -193,6 +193,55 @@ SABRE（Stochastic Allocation of Blocks for Routing and Execution）算法是一
        --transpiler cmss \
        --transpiler-options '{"sc_mapping_options": {"routing_algorithm": "sabre", "sabre_extention_size": 20, "sabre_weight": 0.5, "sabre_decay": 0.001}}'
 
+转译开关
+********************
+系统通过 ``enable_transpiler`` 参数控制是否执行转译核心流程。该参数同时适用于
+cmss 转译器（Python 主路径）与 high_performance_cmss 转译器（C++ 高性能路径），
+默认值为 ``true``：
+
+- ``true``: 执行完整转译流程（量子门优化、比特映射与路由、复杂门分解）。
+- ``false``: 跳过转译核心逻辑，``transpile`` 只负责把 ``parse`` 返回的解析结果
+  直接赋值给 ``basis_gate_list``，不做任何优化、映射与门分解；此时
+  ``mapping_dict`` 与 ``final_layout_dict`` 均置为 ``None``。适用于线路已完成
+  转译、仅需透传给后端执行的场景。
+
+.. list-table:: 转译开关参数说明
+   :widths: 20 30 50
+   :header-rows: 1
+   :align: left
+
+   * - 参数名
+     - 类型
+     - 说明
+   * - **enable_transpiler**
+     - bool
+     - 是否执行转译核心流程。默认值: ``true``。设为 ``false`` 时跳过优化、映射
+       与门分解，直接透传 ``parse`` 返回结果，``mapping_dict`` 与
+       ``final_layout_dict`` 置为 ``None``
+
+使用示例:
+
+.. code-block:: python
+
+   # 提交作业时关闭转译核心流程
+   transpiler_options = {
+       "enable_transpiler": False
+   }
+
+   # 或构造转译器实例时指定
+   transpiler = TranspilerCmss(enable_transpiler=False)
+
+命令行示例:
+
+.. code-block:: shell
+
+   # 提交作业时跳过转译核心逻辑
+   qcos-cli submit-job \
+       -f ./samples/qasm/2.0/simple-qasm.qasm \
+       --backend spinq_rpc \
+       --transpiler cmss \
+       --transpiler-options '{"enable_transpiler": false}'
+
 **转译管理器初始化**
 
 .. code-block:: python

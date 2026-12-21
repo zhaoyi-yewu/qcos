@@ -62,6 +62,12 @@ class DriverWuyueBase(DriverGateBase):
         "accept-language": "zh-CN",
     }
 
+    # HTTP call settings for backend API requests. Use a longer timeout
+    # and retries to tolerate slow environments (e.g. CI virtual machines)
+    # where a single short-timeout request may fail spuriously.
+    http_timeout = 30
+    http_retries = 3
+
     def __init__(self):
         super().__init__()
         self.transpiler = Constant.TRANSPILER_DUMMY
@@ -446,6 +452,8 @@ class DriverWuyueBase(DriverGateBase):
             data=task_data,
             headers=headers,
             func_name="submit_tasks",
+            timeout=self.http_timeout,
+            retries=self.http_retries,
         )
         logger.info(f"status_code :{status_code}")
         if status_code == HttpCode.SUCCESS_OK:
@@ -473,15 +481,16 @@ class DriverWuyueBase(DriverGateBase):
         success, err_msg, realtime_result = self.get_task_realtime_result(
             task_id
         )
-        task_status = realtime_result.get(
+        task_status = (realtime_result or {}).get(
             "task_status", self.task_status_computing
         )
         if success and task_status in expect_task_status:
             return True, err_msg, task_status
+        detail = f", detail: {err_msg}" if err_msg else ""
         err_msg = (
             "Task status is not in "
             f"{', '.join(map(str, expect_task_status))}, "
-            f"and current status: {task_status}"
+            f"and current status: {task_status}{detail}"
         )
         return False, err_msg, task_status
 
@@ -528,6 +537,8 @@ class DriverWuyueBase(DriverGateBase):
             data=query_data,
             headers=headers,
             func_name="get_task_realtime_result",
+            timeout=self.http_timeout,
+            retries=self.http_retries,
         )
         realtime_status = None
         if status_code == HttpCode.SUCCESS_OK:
@@ -556,15 +567,18 @@ class DriverWuyueBase(DriverGateBase):
                 exec_start_time = data[0].get("execStartTime", None)
                 exec_end_time = data[0].get("execEndTime", None)
                 machine_profiling = {
-                    "machine_started_at": exec_start_time / 1000
-                    if exec_start_time
-                    else None,
+                    "machine_started_at": (
+                        exec_start_time / 1000 if exec_start_time else None
+                    ),
                     "machine_ended_at": exec_end_time / 1000
                     if exec_end_time
                     else None,
-                    "machine_duration": float(time_consume)
-                    if time_consume
-                    else None,
+                    # timeConsume is reported by the device in
+                    # microseconds; convert to seconds to match the
+                    # machine_started_at / machine_ended_at fields.
+                    "machine_duration": (
+                        float(time_consume) / 1000000 if time_consume else None
+                    ),
                 }
 
                 if task_status == self.task_status_failed:
@@ -590,10 +604,14 @@ class DriverWuyueBase(DriverGateBase):
                         f"Task failed, task status : {task_status}"
                     )
             else:
+                # Query failed (e.g. TIMEOUT_ERROR): the task status is
+                # unknown. success stays False so the caller keeps
+                # polling instead of finishing the job; the reported
+                # status is for logging only.
+                success = False
                 realtime_status = {
                     "task_status": self.task_status_failed,
                 }
-                success = True
                 err_msgs.append(err_msg)
         else:
             success = False
@@ -617,14 +635,14 @@ class DriverWuyueBase(DriverGateBase):
             raise ValueError(
                 f"Failed to get task results [{task_id}]: {err_msg}"
             )
-        raw_results = final_results.get("result", None)
+        raw_results = final_results.get("result", None) or {}
         format_results = {
             "lineResult": raw_results.get("lineResult", {}),
             "optimization": raw_results.get("optimization", ""),
             "grid": raw_results.get("grid", ""),
         }
         machine_profiling = final_results.get("machine_profiling", None)
-        return success, "\n".join(err_msg), format_results, machine_profiling
+        return success, err_msg, format_results, machine_profiling
 
     def update_device_info_schema(self) -> dict:
         """Update device info schema.
@@ -685,13 +703,13 @@ class DriverWuyueBase(DriverGateBase):
             data=encrypted_data,
             headers=headers,
             func_name="get_device_info",
+            timeout=self.http_timeout,
+            retries=self.http_retries,
         )
-        logger.info(f"status_code: {status_code}")
         if status_code == HttpCode.SUCCESS_OK:
             response = self.decrypt_by_private_key(text)
             err_code = response["code"]
             err_msg = response["msg"]
-            logger.info(f"err_code: {err_code}, msg: {err_msg}")
             if err_code == 1:
                 raw_data = response["data"]
                 if raw_data is None:
@@ -721,18 +739,41 @@ class DriverWuyueBase(DriverGateBase):
         Returns:
             remote device running info
         """
-        device_running_info = {"status": Device.DEVICE_STATUS_ONLINE}
         success, err_msg, device_info = self.get_device_info()
         if not success:
-            logger.debug(f"Failed to get device info: {err_msg}")
-            device_running_info["details"] = {}
-            return device_running_info
+            logger.error(f"Failed to get device info: {err_msg}")
+            return {
+                "status": Device.DEVICE_STATUS_OFFLINE,
+                "details": {},
+            }
 
-        logger.info(f"Device info: {device_info}")
+        device_running_info = {"status": Device.DEVICE_STATUS_ONLINE}
+        logger.debug(f"Device info: {device_info}")
         device_status = device_info.get("status", None)
         if device_status is not None:
             device_running_info["status"] = device_status
             device_info.pop("status", None)
-        device_running_info["details"] = device_info
+
+        dt = datetime.strptime(device_info["time"], "%Y-%m-%d %H-%M-%S")
+        times = dt.strftime("%Y-%m-%dT%H:%M:%S")
+        trans_device_info = {
+            "calibration": {
+                "last_updated_at": times,
+                "timing": {
+                    "t1_avg": device_info["verticalRelaxationTime"],
+                    "t2_avg": device_info["horizontalRelaxationTime"],
+                },
+                "single_qubit_fidelity": {
+                    "fidelity_avg": device_info["singleFidelity"],
+                },
+                "double_qubit_fidelity": {
+                    "fidelity_avg": device_info["doubleFidelity"],
+                },
+                "spam_error": {
+                    "avg": device_info["SPAMError"],
+                },
+            }
+        }
+        device_running_info["details"] = trans_device_info
 
         return device_running_info

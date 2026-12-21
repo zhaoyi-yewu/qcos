@@ -31,6 +31,7 @@ add_library(${LIB_TRANSPILER} STATIC
                             decomposer/rule_applier.cpp
                             decomposer/decomposer.cpp
                             mapping/greedy_routing.cpp
+                            mapping/component_routing.cpp
                             mapping/sabre_routing.cpp
                             mapping/mapping_utils.cpp
                             mapping/chip_data.cpp
@@ -38,6 +39,7 @@ add_library(${LIB_TRANSPILER} STATIC
                             mapping/sabre_mapping.cpp
                             mapping/dense_layout.cpp
                             mapping/vf2_layout.cpp
+                            mapping/ion_trap_layout.cpp
                             mapping/na_mapping.cpp
                             utils/load_files.cpp
                             compiler/operations/classic_controlled_operation.cpp

@@ -78,6 +78,8 @@ class DriverTiangong100(DriverQuboBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "玻色量子"
+        self.deprecated = True
         self.version = "0.0.1"
         self.alias_name = "玻色量子-天工100 光量子伊辛机驱动"
         self.description = "玻色量子-天工100 光量子伊辛机驱动"

@@ -15,6 +15,8 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+"""System tests for metrics APIs."""
+
 import json
 import pytest
 
@@ -24,16 +26,21 @@ from wy_qcos.tests.system_tests.conftest import GLOBAL_CONFIGS
 
 @pytest.mark.usefixtures("global_configs")
 class TestMetricsAPI:
+    """Test metrics API endpoints."""
+
     @classmethod
     def setup_class(cls):
+        """Set up the test class."""
         cls.admin_client = GLOBAL_CONFIGS["admin_client"]
 
     @classmethod
     def teardown_class(cls):
+        """Tear down the test class."""
         pass
 
     @pytest.mark.smoke
     def test_get_system_health(self):
+        """Test retrieving system health."""
         status_code, reason, text, response = (
             self.admin_client.get_system_health()
         )
@@ -63,6 +70,7 @@ class TestMetricsAPI:
 
     @pytest.mark.smoke
     def test_get_api_stats(self):
+        """Test retrieving API request statistics."""
         status_code, reason, text, response = self.admin_client.get_api_stats()
         assert status_code == HttpCode.SUCCESS_OK
 
@@ -91,6 +99,7 @@ class TestMetricsAPI:
 
     @pytest.mark.smoke
     def test_get_job_stats(self):
+        """Test retrieving job statistics."""
         status_code, reason, text, response = self.admin_client.get_job_stats()
         assert status_code == HttpCode.SUCCESS_OK
 
@@ -121,3 +130,50 @@ class TestMetricsAPI:
 
         status_counts = sum(results[field] for field in expected_fields[1:])
         assert results["total"] == status_counts
+        assert isinstance(results["consecutive_failed"], int)
+        assert results["consecutive_failed"] >= 0
+
+    @pytest.mark.smoke
+    def test_list_proxies(self):
+        """Test listing reverse-proxy targets and their health status."""
+        status_code, reason, text, response = self.admin_client.list_proxies()
+        assert status_code == HttpCode.SUCCESS_OK
+
+        result = json.loads(text)
+        assert result.get("error", {}).get("code", 0) == 0
+        targets = result["result"]["targets"]
+        assert isinstance(targets, list)
+        names = {target["name"] for target in targets}
+        assert {"prometheus", "alertmanager", "victorialogs"} <= names
+        for target in targets:
+            assert target["path"].endswith(target["name"])
+            assert target["status"] in ("online", "offline", "disabled")
+            assert isinstance(target["enabled"], bool)
+            assert isinstance(target["healthy"], bool)
+
+    @pytest.mark.smoke
+    def test_get_proxy(self):
+        """Test retrieving one reverse-proxy target by name."""
+        status_code, reason, text, response = self.admin_client.get_proxy(
+            "prometheus"
+        )
+        assert status_code == HttpCode.SUCCESS_OK
+
+        result = json.loads(text)
+        assert result.get("error", {}).get("code", 0) == 0
+        target = result["result"]
+        assert target["name"] == "prometheus"
+        assert target["path"] == "/v1/proxy/prometheus"
+        assert target["status"] in ("online", "offline", "disabled")
+
+    def test_get_proxy_not_found(self):
+        """Test retrieving an unknown reverse-proxy target."""
+        status_code, reason, text, response = self.admin_client.get_proxy(
+            "definitely-not-exist"
+        )
+        assert status_code == HttpCode.SUCCESS_OK
+
+        result = json.loads(text)
+        assert result["error"]["code"] == -HttpCode.NOT_FOUND_ERROR
+        details = result["error"]["data"]["details"]
+        assert "Proxy: 'definitely-not-exist' is not found" in details

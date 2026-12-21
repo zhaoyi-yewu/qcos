@@ -78,6 +78,9 @@ class CutWire:
             self.parser.nqubits / self.max_subcircuit_width
         )
         subcircuit = None
+        qubit_allocation_map = None
+        self.subcircuits = None
+        self.cut = None
         start_time = time.time()
         for nsubcircuit in range(min_nsubcircuit, self.max_cuts + 2):
             tmp_start_time = time.time()
@@ -99,15 +102,39 @@ class CutWire:
                     max_subcircuit_width=self.max_subcircuit_width,
                     max_cuts=self.max_cuts,
                 )
-            _, cut_edges, subcircuit = self.mip_model.solve()
+            _, cut_edges, candidate_partition = self.mip_model.solve()
             tmp_end_time = time.time()
             logger.debug(
                 f"Try to cut the circuit into {nsubcircuit} subcircuits, "
                 f"time: {(tmp_end_time - tmp_start_time)} s."
             )
-            if subcircuit is not None:
-                self.num_cuts = len(cut_edges)
-                break
+            if candidate_partition is None:
+                continue
+
+            result = self.dag.parse_subgraphs(candidate_partition)
+            candidate_cut = Cut(self.parser.quantum_circuit, result)
+            candidate_subcircuits, candidate_allocation_map = (
+                candidate_cut.cut_circuit()
+            )
+            actual_widths = [
+                circuit.num_qubits for circuit in candidate_subcircuits
+            ]
+            if any(
+                width > self.max_subcircuit_width for width in actual_widths
+            ):
+                logger.warning(
+                    f"Reject circuit-cutting solution with actual widths "
+                    f"{actual_widths}; max width is "
+                    f"{self.max_subcircuit_width}."
+                )
+                continue
+
+            subcircuit = candidate_partition
+            self.cut = candidate_cut
+            self.subcircuits = candidate_subcircuits
+            qubit_allocation_map = candidate_allocation_map
+            self.num_cuts = len(cut_edges)
+            break
         end_time = time.time()
         logger.debug(f"Circuit cutting time: {end_time - start_time} s.")
         if subcircuit is None:
@@ -115,10 +142,6 @@ class CutWire:
                 "This circuit cannot be cut and reconfigured "
                 "according to the given parameters."
             )
-        result = self.dag.parse_subgraphs(subcircuit)
-        self.cut = Cut(self.parser.quantum_circuit, result)
-        self.subcircuits, qubit_allocation_map = self.cut.cut_circuit()
-
         start_time = time.time()
         self.prepare_data = Prepare_data(
             self.parser.quantum_circuit,

@@ -1,10 +1,10 @@
 [build-system]
 build-backend = "setuptools.build_meta"
-requires = ["setuptools>=61.0", "nanobind>=2.13.0", "wheel>=0.37.1"]
+requires = ["setuptools>=84.1.0", "nanobind>=2.13.0", "wheel>=0.46.2"]
 
 [project]
 name = "wy-qcos"
-version = "1.8.0"
+version = "2.0.0"
 description = """WuYue QCOS (Quantum Computing Operating System), \
 is an open-source, general-purpose Quantum Computing Operating System \
 designed to provide unified software support for quantum computers of \
@@ -14,7 +14,8 @@ NMR, etc.) and drive the ecological development of quantum computing. \
 """
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
-license = { file = "LICENSE" }
+license = "MulanPSL-2.0"
+license-files = ["LICENSE"]
 authors = [
     {name = "Zhao Yi", email = "zhaoyi_yewu@cmss.chinamobile.com"},
     {name = "Ji Dalong", email = "jidalong_yewu@cmss.chinamobile.com"},
@@ -51,59 +52,63 @@ classifiers = [
 # Format for dependency strings: https://peps.python.org/pep-0508/
 dependencies = [
     # requirements of qcos
-    "aiohttp==3.14.1",
+    "aiohttp==3.14.4",
     "aiomysql==0.3.2",
     "alembic==1.18.5",
     "annotated-types==0.7.0",
     "anyio==4.14.2",
     "apscheduler==3.11.3",
     "argcomplete==3.7.0",
+    "asyncpg==0.32.0",
     "bcrypt==5.0.0",
     "click==8.4.2",
-    "cliff==4.15.0",
-    "cryptography==49.0.0",
+    "cliff==4.17.0",
+    "cryptography==50.0.0",
     "fastapi==0.139.2",
     "fastapi-jsonrpc==3.5.0",
     "h11==0.16.0",
     "httpcore==1.0.9",
     "httpx==0.28.1",
-    "idna==3.18",
+    "idna==3.20",
     "jsonrpcclient==4.0.3",
-    "loguru==0.7.3",
+    "lark==1.3.1",
+    "loguru==0.8.0",
     "matplotlib==3.11.0",
+    "mcp==2.3.0",
     "mqt.qcec==3.7.0",
     "networkx==3.6.1",
     "numexpr==2.14.1",
     "numpy==2.4.6",
     "openpulse==1.0.1",
     "openqasm3==1.0.1",
-    "opentelemetry-api==1.44.0",
+    "opentelemetry-api==1.45.2",
     "oqpy==0.3.10",
     "pg8000==1.31.5",
-    "ply==3.11",
     "poetry==2.4.1",
-    "prefect==3.7.8; sys_platform == 'linux'",
+    "prefect==3.8.3; sys_platform == 'linux'",
     "prometheus-client==0.25.0",
     "psutil==7.2.2",
     "psycopg==3.3.3",
+    "ptyprocess==0.7.0",
     "pulp==3.3.2",
     "pwdlib==0.3.0",
     "py-spy==0.4.2",
     "nanobind==2.13.0",
     "nanobind-stubgen==0.1.5",
     "pycasbin==2.8.0",
-    "pydantic==2.13.4",
-    "pydantic_core==2.46.4",
+    "pydantic==2.14.4",
+    "pydantic-core==2.50.5",
     "pydocket==0.23.0",
-    "PyJWT==2.13.0",
+    "PyJWT==2.15.0",
     "PyMySQL==1.2.0",
     "pytest==9.1.1",
     "pytest-asyncio==1.4.0",
     "pytest-cov==7.1.0",
     "python-box==7.4.1",
-    "python-jose==3.5.0",
-    "python-socketio==5.16.3",
+    "python-socketio==5.18.1",
     "PyYAML==6.0.3",
+    # for performance testing
+    "qiskit==2.6.2",
     "redis==8.0.1",
     "requests==2.34.2",
     "rustworkx==0.18.0",
@@ -119,12 +124,21 @@ dependencies = [
     "stim==1.16.0",
     "sympy==1.14.0",
     "tomlkit==0.15.1",
-    "typing-inspection==0.4.2",
+    "typing-inspection==0.4.5",
     "typing_extensions==4.16.0",
     "uvicorn[standard]==0.51.0",
-    "uv==0.9.13",
+    "uv==0.13.4",
     "uvloop==0.22.1",
     "wheel==0.47.0",
+    # AI agent (pydantic-ai + LLM providers + RAG + vision)
+    "anthropic==2.3.0",
+    "docutils==0.21.2",
+    "markdown-it-py==4.2.0",
+    "openai==3.50.0",
+    "pillow==13.0.0",
+    "pgvector==0.5.1",
+    "pydantic-ai==2.80.0",
+    "pydantic-ai-harness==0.80.0",
     # driver: hanyuan1 only
     "zerorpc==0.6.3",
 ]
@@ -132,18 +146,20 @@ dependencies = [
 [project.optional-dependencies]
 # requirements of cli and base
 base = [
-    "argcomplete==3.7.0",
-    "cliff==4.15.0",
-    "jsonrpcclient==4.0.3",
-    "memray==1.19.3",
-    "poetry==2.4.1",
-    "requests==2.34.2",
-    "rpdb==0.2.0",
-    "schema==0.7.8",
-    "uv==0.9.13",
+    # compatible with oe21.10
+    "argcomplete",
+    "cliff==4.17.0",
+    "jsonrpcclient",
+    "memray",
+    "patchelf",
+    "poetry",
+    "requests",
+    "rpdb",
+    "schema",
+    "uv",
     # other requirements
-    "PyYAML==6.0.3",
-    "tomlkit==0.15.1",
+    "PyYAML",
+    "tomlkit",
 ]
 
 # requirements of tests
@@ -164,44 +180,57 @@ test = [
 docs = [
     "alabaster==1.0.0",
     "autodoc-pydantic==2.2.0",
-    "doc8==2.0.0",
     "docutils==0.21.2",
     "docxbuilder==1.2.0",
+    "idna==3.20",
     "linkify-it-py==2.1.0",
+    "markupsafe==3.0.3",
     "mdformat==1.0.0",
     "myst-parser==5.1.0",
     "pallets-sphinx-themes==2.5.0",
-    "pydantic==2.13.4",
+    "pydantic==2.14.4",
+    "PyYAML==6.0.3",
+    "requests==2.34.2",
+    "rich==15.0.0",
+    "schema==0.7.8",
     "sphinx==8.1.3",
     "sphinx_rtd_theme==3.1.0",
     "sphinxcontrib-jquery==4.1",
     "sphinxcontrib-mermaid==2.0.3",
     "sphinxcontrib-plantuml==0.31",
     "sphinxcontrib-svg2pdfconverter==2.1.0",
+    "sqlalchemy==2.0.51",
+    "toml==0.10.2",
+    "typing_extensions==4.16.0",
     # auto api docs
     "fastapi==0.139.2",
     "fastapi-jsonrpc==3.5.0",
+    # auto mcp api docs (reflection via mcp.list_tools())
+    "mcp==2.3.0",
 ]
 
 # requirements of sandbox
 sandbox = [
+    "auditwheel==6.8.2",
+    "cmake==4.4.4",
     "bump-my-version==1.4.1",
+    "patchelf==0.19.1.0",
     "poetry==2.4.1",
     "poetry-plugin-export==1.10.0",
     "semver==3.0.4",
     "twine==6.2.0",
-    "uv==0.9.13",
+    "uv==0.13.4",
 ]
 
 # requirements of transpiler-cmss
 transpiler-cmss = [
-    "loguru==0.7.3",
+    "lark==1.3.1",
+    "loguru==0.8.0",
     "matplotlib==3.11.0",
     "mqt.qcec==3.7.0",
     "networkx==3.6.1",
     "numexpr==2.14.1",
     "numpy==2.4.6",
-    "ply==3.11",
     "pulp==3.3.2",
     "rustworkx==0.18.0",
     "schema==0.7.8",
@@ -209,7 +238,7 @@ transpiler-cmss = [
 
 # requirements of driver qiskit aer
 driver-qiskit = [
-    "qiskit==2.5.0",
+    "qiskit==2.6.2",
     "qiskit_aer==0.17.2",
 ]
 
@@ -217,8 +246,9 @@ driver-qiskit = [
 driver-quafu = [
     "certifi==2026.6.17",
     "chardet==5.2.0",
-    "idna==3.18",
+    "idna==3.20",
     "quarkstudio==7.1.8",
+    "quafu-sdk==0.2.7",
     "requests==2.34.2",
     "urllib3==2.7.0",
 ]
@@ -229,13 +259,46 @@ driver-qutip = [
     "qutip-qip==0.4.2",
 ]
 
-# requirements of driver spinq-rpc
-driver-spinq-rpc = [
+# requirements of driver spinq
+driver-spinq = [
+    "antlr4-python3-runtime==4.9.2",
+    "autograd==1.5.0",
+    "autoray==0.6.1",
+    "certifi==2026.7.22",
+    "charset_normalizer==3.5.2",
+    "contourpy==1.3.3",
+    "cycler==0.12.1",
+    "fonttools==4.66.1",
     "future==1.0.0",
     "gevent==26.5.0",
     "greenlet==3.5.3",
+    "idna==3.20",
+    "igraph==1.0.0",
+    "kiwisolver==1.5.1",
+    "matplotlib==3.11.2",
+    "mpmath==1.3.0",
+    "msgpack==1.2.3",
+    "numpy==1.26.4",
+    "packaging==26.3",
+    "pillow==12.3.0",
+    "psutil==7.2.2",
+    "pycryptodome==3.24.0",
+    "pyparsing==3.3.3",
+    "python-constraint==1.4.0",
+    "python-dateutil==2.9.0.post0",
     "pyzmq==27.1.0",
+    "requests==2.34.2",
+    "retworkx==0.17.1",
+    "rustworkx==0.18.1",
+    "scipy==1.17.1",
+    "six==1.17.0",
+    "spinqit==0.3.0",
+    "sympy==1.14.0",
+    "texttable==1.7.0",
+    "urllib3==2.8.0",
     "zerorpc==0.6.3",
+    "zope.event==6.2",
+    "zope.interface==8.6",
 ]
 
 # requirements of driver uqc
@@ -244,9 +307,9 @@ driver-uqc = [
     "uqc_client==0.1.0",
 ]
 
-# requirements of driver uqc
+# requirements of driver logical qubit
 driver-logical-qubit = [
-    "lqcloud==0.4.2",
+    "lqcloud==0.5.0",
 ]
 
 [project.scripts]
@@ -266,11 +329,16 @@ qiskit-transpiler = "wy_qcos.transpiler.qiskit.transpiler_qiskit_cmd:main"
 
 [tool.setuptools]
 include-package-data = true
+# Standalone maintenance tools shipped in the wheel scripts directory
+script-files = ["bin/qcos-backup.py", "bin/qcos-diagnose.py"]
+
+[tool.setuptools.package-data]
+wy_qcos = ["**/*.lark"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["wy_qcos*"]
-exclude = ["wy_qcos_client*"]
+exclude = ["wy_qcos_client*", "*__pycache__*"]
 
 [tool.isort]
 profile = "black"
@@ -344,6 +412,15 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "src/wy_qcos/tests/**/*.py" = ["S101"]
+# LLM system-prompt templates: long single-line English sentences are
+# intentional - line wrapping them would break the prompt's token
+# rhythm and is risky for tool-calling accuracy. The file contains
+# only string literals, never logic, so E501 is harmless here.
+"src/wy_qcos/ai/llm/prompts.py" = ["E501"]
+# Tests below must mock prefect.flow before importing the engine module,
+# so the engine import intentionally appears after executable statements.
+"src/wy_qcos/tests/unit_tests/engine/test_device_mgr_engine.py" = ["E402"]
+"src/wy_qcos/tests/unit_tests/engine/test_device_monitor_engine.py" = ["E402"]
 "src/wy_qcos_client/tests/**/*.py" = ["S101"]
 "src/**/__init__.py" = ["F401"]
 "src/wy_qcos/transpiler/cmss/compiler/parser.py" = ["ALL"]
@@ -382,4 +459,5 @@ ignore-path = [
     "docs/sphinx/source/user-guide/compatibility.rst",
     "docs/sphinx/source/other-docs/code-of-conduct.rst",
     "docs/sphinx/source/other-docs/changelog.rst",
+    "docs/sphinx/source/_static",
 ]

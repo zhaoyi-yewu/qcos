@@ -26,6 +26,7 @@ from loguru import logger
 from wy_qcos.transpiler.cmss.compiler.qtypes import Node, RegType
 from wy_qcos.common.cmss.gate_operation import create_gate
 from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit
+from wy_qcos.common.library import _s
 from wy_qcos.transpiler.cmss.compiler.linked_list import (
     LinkedList,
     LinkedNode,
@@ -73,8 +74,6 @@ def _safe_eval(expr, locals_dict):
             return _eval(node.body)
         if isinstance(node, ast.Constant):
             return node.value
-        if isinstance(node, ast.Num):  # pragma: no cover  # py<3.8 compat
-            return node.n
         if isinstance(node, ast.Name):
             if node.id in locals_dict:
                 return locals_dict[node.id]
@@ -1304,7 +1303,7 @@ class Visitor:
         Returns:
 
         """
-        pattern = r"^[+-]?(\d+(\.\d*)?|\.\d+)?$"
+        pattern = _s(r"^[+-]?(\d+(\.\d*)?|\.\d+)?$")
         return bool(re.match(pattern, s))
 
     def is_id(self, s):

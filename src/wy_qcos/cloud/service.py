@@ -33,14 +33,18 @@ import re
 from wy_qcos.cloud.schemas import (
     COMPILER_CMSS,
     COMPILER_QUARKCIRCUIT,
+    QASM_TYPE_QASM2,
     CompileData,
     CompileRequest,
     CompileResponse,
 )
+from wy_qcos.common.library import _s
 from wy_qcos.transpiler.high_performance import (
     CMSSVerifier,
     QuafuVerifier,
     VerifyParams,
+    to_qasm2,
+    transpile_from_qasm,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,6 +72,8 @@ MSG_QASM_SYNTAX_ERROR = "qasm语法错误"
 MSG_COMPILE_FAILED = "服务内部错误"
 MSG_TOPOLOGY_INVALID = "真机拓扑结构无效"
 MSG_VERIFY_FAILED = "电路校验未通过"
+MSG_COMPILED_TOO_LONG = "编译后电路长度超过5120限制"
+COMPILED_MAX_LEN = 5120
 
 # Service-layer target_bits validation messages (compiler=quarkcircuit).
 # A target bit is accepted when it is either <= bits_num OR appears among
@@ -130,7 +136,10 @@ _VERIFIER_MSG_TRANSLATIONS: list[tuple[re.Pattern[str], str]] = [
     ),
     (
         re.compile(
-            r"^Topology error: target_bit (-?\d+) out of range \[0, (-?\d+)\)$"
+            _s(
+                r"^Topology error: target_bit (-?\d+) out of range "
+                r"\[0, (-?\d+)\)$"
+            )
         ),
         "拓扑校验错误：目标比特{}超出拓扑物理比特范围[0,{})",
     ),
@@ -146,15 +155,19 @@ _VERIFIER_MSG_TRANSLATIONS: list[tuple[re.Pattern[str], str]] = [
     ),
     (
         re.compile(
-            r"^Topology error: circuit requires (-?\d+) qubits, but chip "
-            r"only has (-?\d+)$"
+            _s(
+                r"^Topology error: circuit requires (-?\d+) qubits, but chip "
+                r"only has (-?\d+)$"
+            )
         ),
         "拓扑校验错误：线路需要{}个量子比特，超出芯片可用比特数{}",
     ),
     (
         re.compile(
-            r"^Topology error: circuit requires (-?\d+) qubits, but largest "
-            r"connected component only has (-?\d+)$"
+            _s(
+                r"^Topology error: circuit requires (-?\d+) qubits, but "
+                r"largest connected component only has (-?\d+)$"
+            )
         ),
         "拓扑校验错误：线路需要{}个量子比特，超出最大连通分量{}",
     ),
@@ -174,15 +187,19 @@ _VERIFIER_MSG_TRANSLATIONS: list[tuple[re.Pattern[str], str]] = [
     # --- gate count / depth errors ---
     (
         re.compile(
-            r"^Gate count error: (-?\d+) multi-qubit gates "
-            r"exceed limit (-?\d+)$"
+            _s(
+                r"^Gate count error: (-?\d+) multi-qubit gates "
+                r"exceed limit (-?\d+)$"
+            )
         ),
         "门数量校验错误：线路使用了{}个量子门，超过上限{}",
     ),
     (
         re.compile(
-            r"^Gate count error: (-?\d+) two-qubit gates after decomposition "
-            r"exceed limit (-?\d+)$"
+            _s(
+                r"^Gate count error: (-?\d+) two-qubit gates after "
+                r"decomposition exceed limit (-?\d+)$"
+            )
         ),
         "门数量校验错误：分解后使用了{}个双比特门，超过上限{}",
     ),
@@ -195,8 +212,10 @@ _VERIFIER_MSG_TRANSLATIONS: list[tuple[re.Pattern[str], str]] = [
     ),
     (
         re.compile(
-            r"^Depth error: circuit depth (-?\d+) "
-            r"exceeds limit (-?\d+)$"
+            _s(
+                r"^Depth error: circuit depth (-?\d+) "
+                r"exceeds limit (-?\d+)$"
+            )
         ),
         "深度校验错误：线路深度为{}，超过上限{}",
     ),
@@ -217,6 +236,99 @@ def _translate_verifier_message(message: str) -> str:
         if match:
             return template.format(*match.groups())
     return message
+
+
+_PYDANTIC_ERROR_TYPE_MAP: dict[str, str] = {
+    "string_type": "类型错误，应为字符串",
+    "int_type": "类型错误，应为整数",
+    "int_parsing": "无法解析为整数",
+    "int_from_str": "无法解析为整数",
+    "list_type": "类型错误，应为列表",
+    "list_len": "列表长度超过上限",
+    "float_type": "类型错误，应为浮点数",
+    "float_parsing": "无法解析为浮点数",
+    "model_type": "类型错误，应为对象",
+    "model_attributes_type": "类型错误，应为对象",
+    "json_invalid": "JSON格式错误",
+    "json_type": "JSON类型错误",
+    "value_error": "值错误",
+    "bool_type": "类型错误，应为布尔值",
+    "bool_parsing": "无法解析为布尔值",
+}
+
+# Maps raw JSON field names (as they appear in Pydantic error "loc") to
+# Chinese display names, so the translated validation message is fully
+# Chinese. Nested paths (e.g. "topology.bits") are translated segment by
+# segment; a segment not in this map is kept verbatim.
+_FIELD_NAME_MAP: dict[str, str] = {
+    "insLabel": "技术路线",
+    "compiler": "编译器",
+    "qasmType": "任务输入类型",
+    "qasm": "OpenQASM源代码",
+    "extend": "可选参数",
+    "topology": "真机拓扑结构",
+    "targetBits": "目标比特",
+    "bits": "可用量子比特数",
+    "basisGates": "基础门集",
+    "singleParam": "单比特信息",
+    "doubleParam": "双比特信息",
+    "qubit": "量子比特名称",
+    "singleQubitGateFidelity": "单比特门保真度",
+    "linkQubit": "耦合量子比特对",
+    "cz": "CZ门保真度",
+    "compiled": "编译后电路",
+    "code": "状态码",
+    "msg": "响应消息",
+    "data": "响应数据",
+}
+
+
+def _loc_to_raw_field_name(loc: tuple) -> str:
+    parts = [
+        str(p)
+        for p in loc
+        if not isinstance(p, int) and p not in ("body", "query", "path")
+    ]
+    return ".".join(parts)
+
+
+def _translate_pydantic_error(error: dict) -> str:
+    raw_field_name = _loc_to_raw_field_name(error.get("loc", ()))
+    field_name = ".".join(
+        _FIELD_NAME_MAP.get(part, part) for part in raw_field_name.split(".")
+    )
+    error_type = error.get("type", "")
+    ctx = error.get("ctx") or {}
+
+    if error_type == "missing":
+        return f"{field_name}为必填参数"
+    if error_type == "string_too_long":
+        max_length = ctx.get("max_length")
+        if max_length is not None:
+            return f"{field_name}字符串长度超过{max_length}限制"
+        return f"{field_name}字符串长度超过限制"
+    if error_type == "less_than_equal":
+        le = ctx.get("le")
+        if le is not None:
+            return f"{field_name}值超过上限{le}"
+        return f"{field_name}值超过上限"
+    if error_type == "greater_than_equal":
+        ge = ctx.get("ge")
+        if ge is not None:
+            return f"{field_name}值低于下限{ge}"
+        return f"{field_name}值低于下限"
+
+    template = _PYDANTIC_ERROR_TYPE_MAP.get(error_type)
+    if template:
+        return f"{field_name}{template}"
+    return f"{field_name}校验失败"
+
+
+def translate_validation_errors(errors: list[dict]) -> str:
+    if not errors:
+        return MSG_INVALID_PARAM
+    parts = [_translate_pydantic_error(e) for e in errors]
+    return "; ".join(parts)
 
 
 def _encode_msg(message: str) -> str:
@@ -259,11 +371,15 @@ def _truncate_msg(msg: str) -> str:
     encoded = msg.encode("utf-8")
     if len(encoded) <= MSG_MAX_BYTES:
         return msg
+    # Reserve 3 bytes for the "…" suffix so the truncated text + ellipsis
+    # stays within MSG_MAX_BYTES; base64 of that is <= MSG_MAX_LEN chars.
+    ellipsis = "…"
+    max_bytes = MSG_MAX_BYTES - len(ellipsis.encode("utf-8"))
+    truncated = encoded[:max_bytes]
     # walk back to a UTF-8 boundary so no multi-byte char is split
-    truncated = encoded[: MSG_MAX_BYTES - 1]
     while truncated and (truncated[-1] & 0xC0) == 0x80:
         truncated = truncated[:-1]
-    return truncated.decode("utf-8", errors="ignore") + "…"
+    return truncated.decode("utf-8", errors="ignore") + ellipsis
 
 
 def _parse_link_qubit(link_qubit: str) -> tuple[int, int]:
@@ -514,8 +630,9 @@ def _run_verifier(
     """Run circuit verification with the given verifier class.
 
     Builds verify params, validates target bits, runs the verifier,
-    and returns a CompileResponse with the result. Used by both
-    quarkcircuit (QuafuVerifier) and cmss (CMSSVerifier) compilers.
+    and returns a CompileResponse with the result. This is the
+    validation-only path used by vendor compilers such as
+    quarkcircuit.
     """
     compiler = params["compiler"]
     verify_params = _build_verify_params(params)
@@ -556,18 +673,96 @@ def _run_verifier(
         )
 
 
+def _compile_cmss(params: dict, verify_params: VerifyParams) -> str:
+    """Compile a verified circuit with the C++ CMSS compiler.
+
+    The topology values built for verification are passed unchanged to the
+    C++ transpiler, including directed coupling edges and their matching
+    fidelities, so verification and compilation always see the same machine.
+
+    Raises:
+        CompileError: when the compiled circuit exceeds the response limit.
+    """
+    result = transpile_from_qasm(
+        qasm_string=params["qasm"],
+        supp_basis_gates=verify_params.basis_gates,
+        opt_level=1,
+        coupling_list=verify_params.coupling_list,
+        edge_fidelities=verify_params.edge_fidelities,
+        single_qubit_fidelities=verify_params.single_qubit_fidelities,
+        layout_method="vf2_layout",
+        target_bits=verify_params.target_bits,
+    )
+    compiled = to_qasm2(result.basis_gate_list)
+    if len(compiled) > COMPILED_MAX_LEN:
+        logger.warning(
+            "compile failed: compiler=%s "
+            "reason=compiled circuit is too long: %d chars",
+            params["compiler"],
+            len(compiled),
+        )
+        raise CompileError(MSG_COMPILED_TOO_LONG)
+    return compiled
+
+
+def _run_cmss(params: dict) -> CompileResponse:
+    """Run the CMSS verify-then-compile workflow."""
+    verify_params = _build_verify_params(params)
+    target_bit_error = _validate_target_bits(params)
+    if target_bit_error is not None:
+        logger.warning(
+            "compile failed: compiler=%s reason=target_bits "
+            "validation failed: %s",
+            params["compiler"],
+            target_bit_error,
+        )
+        return CompileResponse(
+            code=CODE_FAIL,
+            msg=_encode_msg(_truncate_msg(target_bit_error)),
+        )
+
+    verify_result = CMSSVerifier(verify_params).verify(params["qasm"])
+    if not verify_result.passed:
+        logger.warning(
+            "compile failed: compiler=%s "
+            "reason=circuit verification failed: %s",
+            params["compiler"],
+            verify_result.message,
+        )
+        translated = _translate_verifier_message(verify_result.message)
+        return CompileResponse(
+            code=CODE_FAIL,
+            msg=_encode_msg(_truncate_msg(translated)),
+        )
+
+    compiled = _compile_cmss(params, verify_params)
+    logger.info(
+        "compile succeeded: compiler=%s qasm_type=%s compiled_len=%d",
+        params["compiler"],
+        params["qasm_type"],
+        len(compiled),
+    )
+    return CompileResponse(
+        code=CODE_SUCCESS,
+        msg=MSG_SUCCESS,
+        data=CompileData(compiled=compiled),
+    )
+
+
 def compile_qasm(request: CompileRequest) -> CompileResponse:
     """Run the cloud compiler workflow for a single request.
 
     The request is first flattened into a dict (see
     :func:`request_to_dict`). Then the compiler name selects the path:
 
+    - qasmType=3 is rejected before parsing because the current service
+      only supports QASM2.0.
     - quarkcircuit: validate the circuit with :class:`QuafuVerifier`
       and return the result (code=1 if it passes, code=0 with the
       verifier's failure message otherwise).
     - cmss: validate the circuit with :class:`CMSSVerifier`
-      and return the result (code=1 if it passes, code=0 with the
-      verifier failure message otherwise).
+      and compile it with the C++ transpiler. A successful response
+      carries the compiled QASM in data.compiled.
     - any other compiler name: returns code=0 with an
       "invalid request parameter" message.
 
@@ -582,10 +777,22 @@ def compile_qasm(request: CompileRequest) -> CompileResponse:
         _log_request_params(params)
         compiler = params["compiler"]
 
+        if params["qasm_type"] != QASM_TYPE_QASM2:
+            logger.warning(
+                "compile failed: compiler=%s qasm_type=%s "
+                "reason=unsupported qasm type",
+                compiler,
+                params["qasm_type"],
+            )
+            return CompileResponse(
+                code=CODE_FAIL,
+                msg=MSG_QASM3_NOT_SUPPORTED,
+            )
+
         if compiler == COMPILER_QUARKCIRCUIT:
             return _run_verifier(QuafuVerifier, params)
         elif compiler == COMPILER_CMSS:
-            return _run_verifier(CMSSVerifier, params)
+            return _run_cmss(params)
         else:
             logger.warning(
                 "compile failed: compiler=%s reason=unsupported compiler",

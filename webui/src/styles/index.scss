@@ -1,0 +1,225 @@
+@use './variables.scss' as *;
+@use './mixin.scss' as *;
+@use './transition.scss' as *;
+@use './element-ui.scss' as *;
+@use './sidebar.scss' as *;
+
+body {
+  height: 100%;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-family: Helvetica Neue, Helvetica, PingFang SC, Hiragino Sans GB, Microsoft YaHei, Arial, sans-serif;
+}
+
+label {
+  font-weight: 700;
+}
+
+html {
+  height: 100%;
+  box-sizing: border-box;
+}
+
+#app {
+  height: 100%;
+}
+
+*,
+*:before,
+*:after {
+  box-sizing: inherit;
+}
+
+a:focus,
+a:active {
+  outline: none;
+}
+
+a,
+a:focus,
+a:hover {
+  cursor: pointer;
+  color: inherit;
+  text-decoration: none;
+}
+
+div:focus {
+  outline: none;
+}
+
+.clearfix {
+  &:after {
+    visibility: hidden;
+    display: block;
+    font-size: 0;
+    content: " ";
+    clear: both;
+    height: 0;
+  }
+}
+
+// main-container global css
+.app-container {
+  padding: 20px;
+}
+
+// ---------------------------------------------------------------------------
+// Page-level container fill
+//
+// Every routed view wraps its content in a `*-container` div that paints its
+// own background (fill/page color) and 20px padding. When the content is
+// shorter than one viewport the container used to stop early and expose the
+// plain white .main-container below — visually a broken "white strip" at the
+// bottom. Make all known page containers fill the scrollable area (viewport
+// minus the 50px fixed navbar) so the painted background always reaches the
+// fold. Longer content simply grows the container as before.
+//
+// The .page-table-container entry covers PageTable-based list pages whose
+// root element is the component itself (no outer *-container div).
+// ---------------------------------------------------------------------------
+
+%page-fill {
+  min-height: calc(100vh - 50px);
+}
+
+.monitor-center-container,
+.system-info-container,
+.api-stats-container,
+.component-status-container,
+.job-stats-container,
+.device-list-container,
+.device-group-list-container,
+.driver-list-container,
+.worker-list-container,
+.transpiler-list-container,
+.project-list-container,
+.role-list-container,
+.user-list-container,
+.login-log-list-container,
+.flavor-list-container,
+.job-submit-container,
+.task-submit-container,
+.flavor-create-container,
+.device-detail-container,
+.device-group-detail-container,
+.driver-detail-container,
+.worker-detail-container,
+.transpiler-detail-container,
+.job-detail-container,
+.project-detail-container,
+.role-detail-container,
+.user-detail-container,
+.flavor-detail-container,
+.config-container {
+  @extend %page-fill;
+
+  // keep list pages aligned with .app-main's painted background so no seam
+  // is visible between a container and the exposed app-main area
+  background: var(--el-bg-color-page);
+}
+
+.page-table-container {
+  @extend %page-fill;
+}
+
+// job-submit / qasm / qubo can be embedded inside dialogs (embedded prop)
+// where a viewport-based min-height would blow up the dialog body; reset
+// it there — the dialog dictates the height.
+.job-submit-container.is-embedded,
+.task-submit-container.is-embedded {
+  min-height: 0;
+}
+
+// page-level h2 headers -- slightly smaller than the browser default and
+// with a touch of vertical padding so the header block breathes a little
+.header h2 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+  padding: 6px 0;
+}
+
+// ---------------------------------------------------------------------------
+// dark-mode adaptations
+//
+// element-plus's dark/css-vars.css remaps all `--el-*` variables under
+// `html.dark`, but project-specific containers (page background, table
+// wrapper, sidebar, navbar) use hard-coded light colors. The rules below
+// re-skin them using element-plus dark variables so the entire app looks
+// consistent in dark mode.
+// ---------------------------------------------------------------------------
+
+html.dark {
+  // base page background / foreground
+  body {
+    background-color: var(--el-bg-color-page);
+    color: var(--el-text-color-primary);
+  }
+
+  #app {
+    background-color: var(--el-bg-color-page);
+    color: var(--el-text-color-primary);
+  }
+// sidebar background is driven by --qcos-menu-bg (set by theme.js based
+// on the active primary color); element-plus dark mode does not touch
+// these variables, so we leave them alone here. The default fallback in
+// sidebar.scss still uses the legacy dark blue.
+
+
+  // navbar / fixed header
+  .navbar {
+    background-color: var(--el-bg-color);
+    border-bottom-color: var(--el-border-color);
+  }
+
+  // PageTable container
+  .page-table-container {
+    background-color: var(--el-bg-color-page);
+
+    .table-container {
+      background-color: var(--el-bg-color);
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+    }
+  }
+
+  // table header background
+  .el-table th.el-table__cell {
+    background-color: var(--el-fill-color-light) !important;
+    color: var(--el-text-color-primary);
+  }
+
+  // cards / dialogs / panels default to el-bg-color which dark mode already
+  // handles; nothing extra needed here unless a page hard-codes white.
+
+  // login page (full-screen gradient)
+  .login-container {
+    background-color: var(--el-bg-color-page);
+  }
+
+  // dashboard
+  .dashboard-container,
+  .dashboard-editor-container {
+    background-color: var(--el-bg-color-page);
+  }
+
+  // h2 page headers
+  .header h2,
+  h2 {
+    color: var(--el-text-color-primary);
+  }
+}
+
+/*
+ * Backend device select popper used on the job-submit page (qasm.vue / qubo.vue).
+ * The popper is teleported to <body> by Element Plus, so its styles must live
+ * in a global stylesheet instead of scoped component CSS.
+ *
+ * Make the dropdown show more rows: allow it to grow up to 60% of the viewport
+ * height (instead of the default ~274px which only fits ~8 items) so users see
+ * many more devices before having to scroll. The popper still respects small
+ * viewports because of the vh-based cap, giving an "auto / adaptive" behavior.
+ */
+.backend-device-select-popper .el-select-dropdown__wrap {
+  max-height: min(60vh, 560px);
+}

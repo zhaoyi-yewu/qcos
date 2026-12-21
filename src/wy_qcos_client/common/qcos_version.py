@@ -15,8 +15,10 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+"""Define the QCOS version."""
+
 
 class QcosVersion:
     """QCOS Version."""
 
-    VERSION = "1.8.0"
+    VERSION = "2.0.0"

@@ -31,6 +31,8 @@
 #include <vector>
 
 #include "circuit/base_operation.h"
+#include "circuit/qasm_converter.h"
+#include "compiler/qasm_to_ir.hpp"
 #include "optimizer/gate_optimizer.h"
 
 namespace nb = nanobind;
@@ -108,5 +110,54 @@ void bind_optimizer(nb::module_& m) {
         Returns:
             tuple[list[BaseOperation], OptimizeMetrics]:
                 (optimized_ops, metrics)
+     )");
+
+  m.def(
+      "optimize_qasm",
+      [](const std::string& qasm_str, int opt_level,
+         const std::optional<std::set<std::string>>& basis_gates) {
+        nb::gil_scoped_release release;
+        return qcos::optimize_qasm(qasm_str, opt_level, basis_gates);
+      },
+      nb::arg("qasm_str"), nb::arg("opt_level") = 1,
+      nb::arg("basis_gates") = std::nullopt,
+      R"(
+        Optimize a QASM circuit string and return the optimized QASM string.
+
+        Parses the input QASM, runs optimization passes, and converts back
+        to the same QASM version as the input — without routing or gate
+        decomposition.
+
+        Args:
+            qasm_str: OpenQASM 2.0/3.0 circuit string.
+            opt_level: Optimization level 0-3, default 1.
+            basis_gates: Gate filter set. None = preserve original gate set.
+
+        Returns:
+            str: Optimized OpenQASM string (2.0 or 3.0).
+      )");
+
+  m.def(
+      "qasm_stats",
+      [](const std::string& qasm_str) {
+        int depth, size;
+        {
+          nb::gil_scoped_release release;
+          auto result = qcos::qasm_stats(qasm_str);
+          depth = result.first;
+          size = result.second;
+        }
+        return nb::make_tuple(depth, size);
+      },
+      nb::arg("qasm_str"),
+      R"(
+        Compute circuit depth and gate count from a QASM string.
+
+        Args:
+            qasm_str: OpenQASM 2.0/3.0 circuit string.
+
+        Returns:
+            (depth, size) tuple. depth = circuit depth,
+            size = number of quantum gates.
       )");
 }

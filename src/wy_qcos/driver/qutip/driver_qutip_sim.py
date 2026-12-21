@@ -33,6 +33,8 @@ class DriverQutipSim(DriverGateBase):
 
     def __init__(self):
         super().__init__()
+        self.vendor_name = "QuTiP"
+        self.deprecated = False
         self.version = "0.0.1"
         self.alias_name = "QUTIP-模拟器驱动"
         self.description = "QUTIP-模拟器驱动"
@@ -44,11 +46,24 @@ class DriverQutipSim(DriverGateBase):
             Constant.SINGLE_QUBIT_GATE_RZ,
             Constant.TWO_QUBIT_GATE_CX,
         ]
-        self.supported_transpilers = [Constant.TRANSPILER_CMSS]
+        self.supported_transpilers = [
+            Constant.TRANSPILER_DUMMY,
+            Constant.TRANSPILER_CMSS,
+            Constant.TRANSPILER_HIGH_PERFORMANCE_CMSS,
+        ]
         self.enable_circuit_aggregation = True
         self.max_qubits = 10
         self.driver_options_schema.update({
             Optional("max_qubits"): int,
+        })
+        self.driver_options_metadata.update({
+            "max_qubits": {
+                "alias_name": "最大比特数",
+                "description": (
+                    "声明 QuTiP 模拟器可接受的最大线路比特数，"
+                    "实际运行还受计算资源限制。"
+                ),
+            }
         })
 
     def convert_result(self, results, shots):

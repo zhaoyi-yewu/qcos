@@ -14,6 +14,8 @@
 # MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
+"""Unit tests for neutral-atom transpiler mapping."""
+
 import pytest
 
 from wy_qcos.common.constant import Constant
@@ -28,15 +30,18 @@ from wy_qcos.tests.unit_tests.conftest import GLOBAL_CONFIGS
 from wy_qcos.transpiler.cmss.mapping.na.na_mapping import NARoute
 from wy_qcos.transpiler.cmss.optimizer.gate_optimizer import optimize_gate
 from wy_qcos.transpiler.high_performance import (
-    cpp_na_default_routing,
+    cpp_na_routing,
     qasm_to_ir,
 )
 
 
 @pytest.mark.usefixtures("global_configs")
 class TestTranspilerNaMapping:
+    """Tests for neutral-atom mapping in the transpiler."""
+
     @classmethod
     def setup_class(cls):
+        """Set up neutral-atom mapping test fixtures."""
         cls.samples_dir = GLOBAL_CONFIGS["samples_dir"]
         cls.simple_data = """
         OPENQASM 2.0;
@@ -188,6 +193,7 @@ class TestTranspilerNaMapping:
         ]
 
     def test_na_mapping_prepare_data(self):
+        """Test preparing data for neutral-atom mapping."""
         src_code_info = {"000": self.simple_data}
         parse_result = self.transpiler.parse(src_code_info)
         opt_result_dict = {}
@@ -211,6 +217,7 @@ class TestTranspilerNaMapping:
         assert na.logical_to_storage is None
 
     def test_execute_with_order(self):
+        """Test executing neutral-atom mapping in circuit order."""
         src_code_info = {"000": self.simple_data}
         parse_result = self.transpiler.parse(src_code_info)
         opt_result_dict = {}
@@ -233,6 +240,7 @@ class TestTranspilerNaMapping:
         assert mapping_res[-1].name == "measure"
 
     def test_execute_with_opt(self):
+        """Test executing optimized neutral-atom mapping."""
         src_code_info = {"000": self.simple_data}
         parse_result = self.transpiler.parse(src_code_info)
         opt_result_dict = {}
@@ -247,36 +255,15 @@ class TestTranspilerNaMapping:
         key, value = list(opt_result_dict.items())[0]
         mapping_dict[key] = value[0]
         na.prepare_data(value[0], value[1], qpu_cfg)
-        mapping_res = na.execute_with_opt()
+        mapping_res, _ = na.execute_with_opt()
 
         assert len(na.logical_to_storage) == na.qbit_num
         assert mapping_res is not None
         assert mapping_res[0].name == "x"
         assert mapping_res[-1].name == "measure"
 
-    def test_2_qubit_gate_na_mapping(self):
-        src_code_info = {"000": self.task2_data}
-        parse_result = self.transpiler.parse(src_code_info)
-        opt_result_dict = {}
-
-        for key, value in parse_result.items():
-            opt_result = optimize_gate(value[1], 1)
-            opt_result_dict[key] = (value[0], opt_result)
-
-        mapping_dict = {}
-        na = NARoute()
-        qpu_cfg = trans_cfg_inst.get_qpu_cfg()
-        key, value = list(opt_result_dict.items())[0]
-        mapping_dict[key] = value[0]
-        na.prepare_data(value[0], value[1], qpu_cfg)
-        order_mapping_res, _ = na.execute_with_order()
-
-        assert len(na.logical_to_storage) == na.qbit_num
-        assert order_mapping_res is not None
-        assert order_mapping_res[0].name == "x"
-        assert order_mapping_res[-1].name == "measure"
-
     def test_2_qubit_gate_na_mapping_opt(self):
+        """Test optimized mapping with two-qubit gates."""
         src_code_info = {"000": self.task2_data}
         parse_result = self.transpiler.parse(src_code_info)
         opt_result_dict = {}
@@ -292,13 +279,14 @@ class TestTranspilerNaMapping:
         mapping_dict[key] = value[0]
         na.prepare_data(value[0], value[1], qpu_cfg)
 
-        opt_mapping_res = na.execute_with_opt()
+        opt_mapping_res, _ = na.execute_with_opt()
         assert len(na.logical_to_storage) == na.qbit_num
         assert opt_mapping_res is not None
         assert opt_mapping_res[0].name == "x"
         assert opt_mapping_res[-1].name == "measure"
 
     def test_add_put(self):
+        """Test adding a put move to an occupied operation area."""
         src_code_info = {"000": self.task2_data}
         parse_result = self.transpiler.parse(src_code_info)
         opt_result_dict = {}
@@ -323,6 +311,7 @@ class TestTranspilerNaMapping:
         assert len(result) == 0
 
     def test_execute_overlap(self):
+        """Test mapping a circuit with overlapping gate operations."""
         src_code_info = {"000": self.task3_data}
         parse_result = self.transpiler.parse(src_code_info)
         opt_result_dict = {}
@@ -344,7 +333,8 @@ class TestTranspilerNaMapping:
         assert mapping_res[0].name == "h"
         assert mapping_res[-1].name == "measure"
 
-    def test_cpp_na_default_routing_bell(self):
+    def test_cpp_na_routing_bell(self):
+        """Test C++ neutral-atom routing for a Bell circuit."""
         bell_qasm = (
             "OPENQASM 3.0;\n"
             'include "stdgates.inc";\n'
@@ -356,16 +346,15 @@ class TestTranspilerNaMapping:
             "c[1] = measure q[1];\n"
         )
         ops, num_qubits = qasm_to_ir(bell_qasm)
-        mapped_ir, layout = cpp_na_default_routing(
-            ops, self.qpu_config, num_qubits
-        )
+        mapped_ir, layout = cpp_na_routing(ops, self.qpu_config, num_qubits)
         assert mapped_ir
         assert mapped_ir[0].name == "h"
         assert mapped_ir[-1].name == "measure"
         assert layout == {}
         assert "move" in [op.name for op in mapped_ir]
 
-    def test_cpp_na_default_routing_optimize(self):
+    def test_cpp_na_routing_optimize(self):
+        """Test optimized C++ neutral-atom routing."""
         bell_qasm = (
             "OPENQASM 3.0;\n"
             'include "stdgates.inc";\n'
@@ -377,14 +366,15 @@ class TestTranspilerNaMapping:
             "c[1] = measure q[1];\n"
         )
         ops, num_qubits = qasm_to_ir(bell_qasm)
-        mapped_ir, layout = cpp_na_default_routing(
+        mapped_ir, layout = cpp_na_routing(
             ops, self.qpu_config, num_qubits, optimize=True
         )
         assert mapped_ir
         assert mapped_ir[0].name == "h"
         assert mapped_ir[-1].name == "measure"
 
-    def test_mapping_cpp_na_default_routing(self):
+    def test_mapping_cpp_na_routing(self):
+        """Test transpiler mapping through C++ neutral-atom routing."""
         transpiler = TranspilerHighPerformanceCmss(
             enable_na_move=True, na_mapping_type="default"
         )
@@ -404,7 +394,8 @@ class TestTranspilerNaMapping:
         assert mapping_res
         assert "move" in [op.name for op in mapping_res]
 
-    def test_cpp_na_default_routing_single_qubit(self):
+    def test_cpp_na_routing_single_qubit(self):
+        """Test C++ routing for a single-qubit circuit."""
         single_qasm = (
             "OPENQASM 3.0;\n"
             'include "stdgates.inc";\n'
@@ -415,13 +406,54 @@ class TestTranspilerNaMapping:
             "c[0] = measure q[0];\n"
         )
         ops, num_qubits = qasm_to_ir(single_qasm)
-        mapped_ir, _ = cpp_na_default_routing(ops, self.qpu_config, num_qubits)
+        mapped_ir, _ = cpp_na_routing(ops, self.qpu_config, num_qubits)
         assert mapped_ir
         assert mapped_ir[0].name == "h"
         assert mapped_ir[-1].name == "measure"
         assert "move" not in [op.name for op in mapped_ir]
 
+    def test_cpp_na_routing_zap(self):
+        """Test C++ neutral-atom routing with ZAP mapping."""
+        bell_qasm = (
+            "OPENQASM 3.0;\n"
+            'include "stdgates.inc";\n'
+            "qubit[2] q;\n"
+            "bit[2] c;\n"
+            "h q[0];\n"
+            "cx q[0], q[1];\n"
+            "c[0] = measure q[0];\n"
+            "c[1] = measure q[1];\n"
+        )
+        ops, num_qubits = qasm_to_ir(bell_qasm)
+        mapped_ir, layout = cpp_na_routing(
+            ops, self.qpu_config, num_qubits, na_mapping_type="ZAP"
+        )
+        assert mapped_ir
+        assert mapped_ir[-1].name == "measure"
+        assert layout == {}
+
+    def test_mapping_cpp_na_routing_zap(self):
+        """Test transpiler mapping through C++ ZAP routing."""
+        transpiler = TranspilerHighPerformanceCmss(
+            enable_na_move=True, na_mapping_type="ZAP"
+        )
+        bell_qasm = (
+            "OPENQASM 3.0;\n"
+            'include "stdgates.inc";\n'
+            "qubit[2] q;\n"
+            "bit[2] c;\n"
+            "h q[0];\n"
+            "cx q[0], q[1];\n"
+            "c[0] = measure q[0];\n"
+            "c[1] = measure q[1];\n"
+        )
+        parse_result = transpiler.parse({"000": bell_qasm})
+        qpu_cfg = trans_cfg_inst.get_qpu_cfg()
+        mapping_res, _, _, _ = transpiler.mapping(qpu_cfg, parse_result)
+        assert mapping_res
+
     def test_cpp_vs_python_na_default_consistency(self):
+        """Test consistency between C++ and Python NA routing."""
         parse_result = self.transpiler.parse({"000": self.task2_data})
         key, value = list(parse_result.items())[0]
         na = NARoute()
@@ -445,7 +477,7 @@ class TestTranspilerNaMapping:
             "c[4] = measure q[4];\n"
         )
         ops, num_qubits = qasm_to_ir(task2_qasm3)
-        cpp_res, _ = cpp_na_default_routing(ops, self.qpu_config, num_qubits)
+        cpp_res, _ = cpp_na_routing(ops, self.qpu_config, num_qubits)
         cpp_names = [op.name for op in cpp_res]
 
         assert py_names == cpp_names

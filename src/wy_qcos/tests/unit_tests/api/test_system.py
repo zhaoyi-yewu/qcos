@@ -24,7 +24,9 @@ from wy_qcos.api.posiq.routes_jsonrpc.system import (
     show_mem,
     system_info,
 )
-from wy_qcos.api.schemas import PingRequest
+from wy_qcos.api.schemas import (
+    PingRequest,
+)
 from wy_qcos.tests.unit_tests.task_manager.constant_for_test import (
     ConstantForTest,
 )

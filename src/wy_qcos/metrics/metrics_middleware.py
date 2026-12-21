@@ -28,13 +28,14 @@ from fastapi import (
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from wy_qcos.common.constant import HttpCode
-from wy_qcos.metrics import metrics_collector
+from wy_qcos.common.library import _s
+from wy_qcos.metrics import get_metrics_collector
 
 logger = logging.getLogger(__name__)
 
 ID_PATTERN = re.compile(r"/\d+")
 UUID_PATTERN = re.compile(
-    r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    _s(r"/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 )
 HEX_ID_PATTERN = re.compile(r"/[0-9a-f]{24}")
 
@@ -43,10 +44,39 @@ class MetricsMiddleware(BaseHTTPMiddleware):
     """FastAPI middleware for collecting API access metrics."""
 
     # Excluded paths for which metrics are not collected
-    EXCLUDED_PATHS = {"/metrics", "/v1/metrics", "/health", "/favicon.ico"}
+    # /v1/ai/chat and /v1/ai/chat/agui are excluded because SSE streaming
+    # responses are incompatible with BaseHTTPMiddleware (raises
+    # RuntimeError on unexpected http.request message).
+    EXCLUDED_PATHS = {
+        "/metrics",
+        "/v1/metrics",
+        "/health",
+        "/favicon.ico",
+        "/v1/ai/chat",
+        "/v1/ai/chat/agui",
+    }
 
     # Modules for which metrics are collected
     MODULES = {"device", "driver", "job", "system", "transpiler"}
+
+    async def __call__(self, scope, receive, send):
+        """Pass non-HTTP scopes (e.g. WebSocket, lifespan) straight through.
+
+        BaseHTTPMiddleware's default `__call__` constructs a Request
+        object from the scope and invokes `dispatch()`. For WebSocket
+        scopes that means `await request.body()` is called on a scope
+        that has no body, which can fail or behave unexpectedly — and
+        in some Starlette versions the dispatch result is dropped
+        entirely, leaving the client hanging or receiving a 403.
+
+        This override short-circuits the middleware entirely for
+        non-HTTP scopes so WebSocket upgrades (e.g. /v1/terminal/ws)
+        reach the router untouched.
+        """
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
 
     async def dispatch(
         self, request: Request, call_next: Callable
@@ -61,11 +91,14 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             Response object
         """
         # Skip metrics collection for /metrics endpoint itself
-        if request.url.path in self.EXCLUDED_PATHS:
+        # Use endswith to match paths with project prefix, e.g.
+        # /api/A03-22-1/v1/ai/chat -> /v1/ai/chat
+        if any(request.url.path.endswith(p) for p in self.EXCLUDED_PATHS):
             return await call_next(request)
 
         # Increment in-progress counter
-        metrics_collector.record_api_requests_in_progress(is_increment=True)
+        collector = get_metrics_collector()
+        collector.record_api_requests_in_progress(is_increment=True)
         normalized_path = self._normalize_endpoint(request.url.path)
 
         # Read body to parse JSON-RPC method
@@ -92,19 +125,17 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             duration = time.time() - start_time
 
             #  Record metrics
-            data = metrics_collector.api_metrics.APIMetricsData(
+            data = collector.api_metrics.APIMetricsData(
                 module=module,
                 method=rpc_method,
                 endpoint=self._normalize_endpoint(request.url.path),
                 status_code=status_code,
                 duration=duration,
             )
-            metrics_collector.record_api_request(data=data)
+            collector.record_api_request(data=data)
 
             # Decrement in-progress counter
-            metrics_collector.record_api_requests_in_progress(
-                is_increment=False
-            )
+            collector.record_api_requests_in_progress(is_increment=False)
 
     def _normalize_endpoint(self, path: str) -> str:
         """Normalize endpoint path by removing dynamic parameters.

@@ -20,6 +20,32 @@
 
 - 无
 
+## [2.0.0] - 2026-12-19
+
+### 新增功能
+
+- 新增北京量子院夸父驱动: DriverQuafuDongling, DriverQuafuShenglian, DriverQuafuBaihua,
+  DriverQuafuHongluo, DriverQuafuLing, 国基量子超导驱动: DriverCetcBaihua，
+  量旋科技超导驱动: DriverSpinqSqc25, 启科量子离子阱驱动: DriverQudoorAbaQu100,
+  逻辑比特超导脉冲驱动: DriverLqMQ02Pulse
+- 新增列表API统一分页(pagination)、排序(sort)、过滤(filters)和模糊搜索(search)功能
+- 新增WEBUI管理界面
+- 新增MCP服务能力，可通过内部或外部AI-agent对话使用MCP工具
+- 新增内置AI智能体
+- 新增告警规则、目标配置能力
+
+### 变更功能
+
+- get_login_logs 移除 limit/offset 参数，统一使用 pagination.page/page_size
+
+### 修复问题
+
+- 无
+
+### 移除内容
+
+- get_login_logs 的 limit/offset 参数（不向后兼容）
+
 ## [1.8.0] - 2026-09-16
 
 ### 新增功能

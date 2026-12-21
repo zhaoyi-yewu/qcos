@@ -15,6 +15,8 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+"""Define the base driver for QUBO workloads."""
+
 import random
 
 from schema import Optional
@@ -30,6 +32,7 @@ class DriverQuboBase(DriverBase):
     """
 
     def __init__(self):
+        """Initialize the QUBO base driver."""
         super().__init__()
         self.tech_type = Constant.TECH_TYPE_PHOTON
         self.default_data_type = DriverBase.DATA_TYPE_QUBO
@@ -41,6 +44,21 @@ class DriverQuboBase(DriverBase):
         self.driver_options_schema.update({
             Optional("enable_subqubo"): bool,
             Optional("enable_prec_reduce"): bool,
+        })
+        self.driver_options_metadata.update({
+            "enable_subqubo": {
+                "alias_name": "启用 QUBO 拆分",
+                "description": (
+                    "是否按设备组能力自动拆分 QUBO 问题，"
+                    "与作业通用选项同名时以驱动字段为准。"
+                ),
+            },
+            "enable_prec_reduce": {
+                "alias_name": "启用精度约减",
+                "description": (
+                    "是否在 QUBO 提交前按驱动实现降低矩阵数值精度。"
+                ),
+            },
         })
         self.transpiler = Constant.TRANSPILER_CMSS_QUBO
         self.supported_transpilers = [Constant.TRANSPILER_CMSS_QUBO]

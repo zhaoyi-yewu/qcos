@@ -16,15 +16,14 @@ QCOS 提供 Python 客户端库: QCOS-Client（``wy_qcos_client.client.Client``�
     # 通过脚本编译出wheel包，再通过wheel包安装
     $ cd build-scripts/cli
     $ ./build-wheel.sh
-    $ pip install ./
-    $ pip install output/dist/wy_qcos_client-1.5.0-py3-none-any.whl
+    $ pip3 install --prefix=/usr ./output/dist/wy_qcos_client-1.8.0-py3-none-any.whl
 
     # 或者，从本地源码直接安装
     $ cd build-scripts/cli
-    $ pip install .
+    $ pip3 install .
 
     # 或者，从PyPI上安装特定版本
-    $ pip install wy-qcos-client
+    $ pip3 install wy-qcos-client
 
 
 初始化客户端
@@ -46,15 +45,15 @@ QCOS 提供 Python 客户端库: QCOS-Client（``wy_qcos_client.client.Client``�
         api_server_ip="remote.example.com",
         api_server_port=443,
         use_ssl=True,
-        ssl_cafile="/path/to/ca.pem",
+        ssl_cafile="/etc/qcos/ssl/cacert.pem",
         timeout=120,
     )
 
-用户登录
---------
+用户登录 (可选)
+-----------------
 
-所有操作前需要先登录获取 JWT Token（如果开启了用户认证，
-默认关闭时不需要）：
+所有操作前需要先登录获取 JWT Token（该登录认证操作为可选，只有QCOS服务端开启了用户认证功能，
+才需要在客户端配置）：
 
 .. code-block:: python
 
