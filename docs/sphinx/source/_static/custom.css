@@ -23,3 +23,21 @@
 .table-code-small-font .highlight {
     font-size: 1em; /* 保持相对大小，让上面的 80% 生效 */
 }
+
+/* 居中显示 figure 图片及其图注（caption） */
+.rst-content figure,
+.document figure {
+    text-align: center;
+}
+
+.rst-content figure img,
+.document figure img {
+    display: block;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+.rst-content figure figcaption,
+.document figure figcaption {
+    text-align: center;
+}
