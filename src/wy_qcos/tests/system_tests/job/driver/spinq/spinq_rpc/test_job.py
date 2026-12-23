@@ -54,16 +54,8 @@ class TestJob:
             daemon=True,
             args=(cmd_args,),
         )
-        cls.rpc_process.start()
-
-        # Wait until the mock zerorpc server is ready to accept connections
-        connected = Library.wait_network_connection(
-            cls.api_host,
-            port=cls.api_port,
-        )
-        assert connected, (
-            f"Failed to connect to spinq rpc mock server at "
-            f"{cls.api_host}:{cls.api_port}"
+        StLibrary.start_mock_server(
+            cls.rpc_process, cls.api_host, cls.api_port
         )
 
         # Initialize and clean up test resources
@@ -75,7 +67,7 @@ class TestJob:
         StLibrary.cleanup_test_jobs(cls.admin_client, cls.test_job_names)
 
         print("Stop SpinQ server")
-        cls.rpc_process.terminate()
+        StLibrary.stop_mock_server(cls.rpc_process)
 
     @pytest.mark.smoke
     def test_submit_job(self):

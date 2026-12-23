@@ -52,16 +52,8 @@ class TestJob:
             daemon=True,
             kwargs={"port": cls.api_port},
         )
-        cls.ion_1_process.start()
-
-        # Wait until the mock API server is ready to accept connections
-        connected = Library.wait_network_connection(
-            cls.api_host,
-            port=cls.api_port,
-        )
-        assert connected, (
-            f"Failed to connect to ciqtek ion_1 mock server at "
-            f"{cls.api_host}:{cls.api_port}"
+        StLibrary.start_mock_server(
+            cls.ion_1_process, cls.api_host, cls.api_port
         )
 
         # Initialize and clean up test resources
@@ -72,7 +64,7 @@ class TestJob:
         """Clean up test environment."""
         StLibrary.cleanup_test_jobs(cls.admin_client, cls.test_job_names)
         print("Stop ION TRAP server")
-        cls.ion_1_process.terminate()
+        StLibrary.stop_mock_server(cls.ion_1_process)
 
     @pytest.mark.smoke
     def test_submit_job(self):

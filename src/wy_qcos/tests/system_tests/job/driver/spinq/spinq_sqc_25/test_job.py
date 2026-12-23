@@ -75,16 +75,8 @@ class TestJob:
             daemon=True,
             kwargs={"port": cls.api_port},
         )
-        cls.spinq_process.start()
-
-        # Wait until the mock API server is ready to accept connections
-        connected = Library.wait_network_connection(
-            cls.api_host,
-            port=cls.api_port,
-        )
-        assert connected, (
-            f"Failed to connect to spinq_sqc_25 mock server at "
-            f"{cls.api_host}:{cls.api_port}"
+        StLibrary.start_mock_server(
+            cls.spinq_process, cls.api_host, cls.api_port
         )
 
         # Generate a test RSA keyfile for SpinQ Cloud auth if absent.
@@ -111,7 +103,7 @@ class TestJob:
         """Clean up test environment."""
         StLibrary.cleanup_test_jobs(cls.admin_client, cls.test_job_names)
         print("Stop spinq_sqc_25 mock server")
-        cls.spinq_process.terminate()
+        StLibrary.stop_mock_server(cls.spinq_process)
 
     @staticmethod
     def assert_spinq_sqc_25_results(job_results):
@@ -167,7 +159,11 @@ class TestJob:
         StLibrary.submit_job(self.admin_client, job_info)
         self.admin_client.set_device(job_info["backend"], state="auto")
         success, err_msg, job_results = StLibrary.wait_and_get_job_result(
-            self.admin_client, job_info, self.timeout, self.interval
+            self.admin_client,
+            job_info,
+            self.timeout,
+            self.interval,
+            cleanup_wait=StLibrary.SLOW_JOB_CLEANUP_WAIT_SECONDS,
         )
         if success:
             self.assert_spinq_sqc_25_results(job_results)
@@ -192,7 +188,11 @@ class TestJob:
         StLibrary.submit_job(self.admin_client, job_info)
         self.admin_client.set_device(job_info["backend"], state="auto")
         success, err_msg, job_results = StLibrary.wait_and_get_job_result(
-            self.admin_client, job_info, self.timeout, self.interval
+            self.admin_client,
+            job_info,
+            self.timeout,
+            self.interval,
+            cleanup_wait=StLibrary.SLOW_JOB_CLEANUP_WAIT_SECONDS,
         )
         if success:
             assert (
@@ -222,7 +222,11 @@ class TestJob:
         StLibrary.submit_job(self.admin_client, job_info)
         self.admin_client.set_device(job_info["backend"], state="auto")
         success, err_msg, job_results = StLibrary.wait_and_get_job_result(
-            self.admin_client, job_info, self.timeout, self.interval
+            self.admin_client,
+            job_info,
+            self.timeout,
+            self.interval,
+            cleanup_wait=StLibrary.SLOW_JOB_CLEANUP_WAIT_SECONDS,
         )
         if success:
             assert (
@@ -270,7 +274,11 @@ class TestJob:
         StLibrary.submit_job(self.admin_client, job_info)
         self.admin_client.set_device(job_info["backend"], state="auto")
         success, err_msg, job_results = StLibrary.wait_and_get_job_result(
-            self.admin_client, job_info, self.timeout, self.interval
+            self.admin_client,
+            job_info,
+            self.timeout,
+            self.interval,
+            cleanup_wait=StLibrary.SLOW_JOB_CLEANUP_WAIT_SECONDS,
         )
         if success:
             assert (
