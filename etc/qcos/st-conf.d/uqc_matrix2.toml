@@ -42,7 +42,7 @@ description = "幺正量子 Matrix2"
 # [Required] backend credentials
 uqc_host = "127.0.0.1"
 uqc_port = 8003
-password_token = ""
+password_token = "++gAAAAABrKefv9kCZG4NxORjdZFwNYD7E4sHKIw_6AV3jJ4GFfmzbZQbifX-5sIsA3Ev67N7Z0wQVRdmevqKtgmeRB2prvHmw0w=="
 # backend_device_name: "Matrix2" or "qiskit-sim"
 backend_device_name = "Matrix2"
 
