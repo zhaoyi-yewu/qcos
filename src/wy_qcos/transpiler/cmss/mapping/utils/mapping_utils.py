@@ -365,6 +365,31 @@ def restore_logical_mapping(
     return restored
 
 
+def densify_logical_mapping(
+    remap: IdRemap,
+    orig_mapping: list[int],
+) -> list[int]:
+    """Re-index an original-ID mapping into dense logical IDs.
+
+    Inverse of :func:`restore_logical_mapping`: the value stored at the
+    original logical ID ``remap.dense_to_orig[dense_id]`` moves to index
+    ``dense_id``.  Original IDs beyond the end of *orig_mapping* are
+    treated as unassigned and map to ``-1``.
+
+    Args:
+        remap (IdRemap): The dense remapping applied before routing.
+        orig_mapping (list[int]): Physical-qubit mapping indexed by
+            original logical ID.
+
+    Returns:
+        list[int]: Physical-qubit mapping indexed by dense logical ID.
+    """
+    return [
+        orig_mapping[orig_id] if orig_id < len(orig_mapping) else -1
+        for orig_id in remap.dense_to_orig
+    ]
+
+
 def restore_physical_ids(mapping: list[int], remap: IdRemap) -> None:
     """Convert dense physical IDs back to original in-place.
 

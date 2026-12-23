@@ -89,6 +89,7 @@ def fidelity_aware_initial_mapping(
     single_qubit_fidelities: list[float],
     num_logical: int,
     fidelity_weight: float = 0.5,
+    layout_method: str = "vf2_layout",
 ) -> list[int]:
     """Compute initial mapping with fidelity-aware strategy.
 
@@ -111,6 +112,8 @@ def fidelity_aware_initial_mapping(
         num_logical: Number of logical qubits in the circuit.
         fidelity_weight: Weight for density vs fidelity scoring
             in DenseLayout, range [0, 1].
+        layout_method: Initial layout method, "vf2_layout" or
+            "dense_layout".
 
     Returns:
         Logical-to-physical mapping list.  Empty when both strategies fail.
@@ -120,16 +123,17 @@ def fidelity_aware_initial_mapping(
 
     validate_mapping_inputs(coupling_list, edge_fidelities, num_logical)
 
-    # Stage 1: VF2 perfect embedding
-    mapping = vf2_layout_mapping(
-        gates_list,
-        coupling_list,
-        edge_fidelities,
-        single_qubit_fidelities,
-        num_logical,
-    )
-    if mapping:
-        return mapping
+    if layout_method == "vf2_layout":
+        # Stage 1: VF2 perfect embedding
+        mapping = vf2_layout_mapping(
+            gates_list,
+            coupling_list,
+            edge_fidelities,
+            single_qubit_fidelities,
+            num_logical,
+        )
+        if mapping:
+            return mapping
 
     # Stage 2: DenseLayout + SABRE refinement
     from wy_qcos.transpiler.cmss.mapping.init_mapping.dense_layout import (

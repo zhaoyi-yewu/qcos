@@ -15,6 +15,7 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 import copy
+import operator
 from collections import deque
 
 import networkx as nx
@@ -27,15 +28,18 @@ from wy_qcos.transpiler.cmss.mapping.utils.mapping_utils import (
     build_single_qubit_mapping,
     build_logical_remap,
     compute_adaptive_fidelity_threshold,
+    densify_logical_mapping,
     filter_low_fidelity,
-    find_connected_components,
     get_qubit_num_from_ir,
     induce_target_subgraph,
     restore_logical_mapping,
-    select_largest_component,
 )
 from wy_qcos.transpiler.cmss.mapping.init_mapping.sc_initial_mapping import (
     fidelity_aware_initial_mapping,
+)
+from wy_qcos.transpiler.cmss.mapping.utils.component_routing import (
+    build_component_initial_mapping,
+    split_phy_components,
 )
 
 
@@ -86,9 +90,10 @@ class Node:
 class SABRE:
     """SABRE mapping algorithm.
 
-    SABRE routing implementation with fidelity-aware routing,
-    stuck detection with Dijkstra fallback, target_bits subgraph support,
-    logical qubit densification, and all-single-qubit shortcut.
+    SABRE routing implementation with fidelity-aware routing, component
+    initial mapping, stuck detection with Dijkstra fallback, target_bits
+    subgraph support, logical qubit densification, and the all-single-qubit
+    shortcut.
     """
 
     def __init__(
@@ -96,6 +101,7 @@ class SABRE:
         coupling_list: list | nx.Graph,
         edge_fidelities: list | None = None,
         single_qubit_fidelities: list | None = None,
+        layout_method: str = "vf2_layout",
         target_bits: list | None = None,
         fidelity_threshold: float = -1.0,
         fidelity_weight: float = 0.5,
@@ -111,8 +117,11 @@ class SABRE:
                 (same order as coupling_list).
                 Empty/None to disable fidelity filtering.
             single_qubit_fidelities: per-physical-qubit 1q fidelity.
+            layout_method: initial layout method, "vf2_layout" or
+                "dense_layout".
             target_bits: restrict routing to these physical qubits (induced
-                subgraph).  Empty/None for full chip.
+                subgraph).  The induced subgraph may contain multiple
+                components when every logical component fits a physical one.
             fidelity_threshold: edge fidelity cutoff.  <0 = adaptive
                 (mean - std, clamped [0.3, 0.9]).
             fidelity_weight: weight for DenseLayout fidelity scoring [0, 1].
@@ -128,6 +137,7 @@ class SABRE:
         self.single_qubit_fidelities = (
             list(single_qubit_fidelities) if single_qubit_fidelities else []
         )
+        self.layout_method = layout_method
         self.fidelity_weight = fidelity_weight
         self.target_bits = list(target_bits) if target_bits else []
         self.extension_size = extension_size
@@ -146,18 +156,44 @@ class SABRE:
         # work on copies so the caller's lists are untouched
         self.coupling_list = [tuple(edge) for edge in coupling_list]
 
+        for qubit_a, qubit_b in self.coupling_list:
+            if qubit_a < 0 or qubit_b < 0:
+                raise ValueError(
+                    "Physical coupling edge contains a negative qubit ID"
+                )
+
+        if self.edge_fidelities and len(self.edge_fidelities) != len(
+            self.coupling_list
+        ):
+            raise ValueError(
+                f"edge_fidelities size ({len(self.edge_fidelities)})"
+                f" does not match coupling_list size "
+                f"({len(self.coupling_list)})"
+            )
+
         # save original max chip qubit ID (before filtering)
         self._max_chip_qubit = 0
         for u, v in self.coupling_list:
             self._max_chip_qubit = max(self._max_chip_qubit, u, v)
+        if self.single_qubit_fidelities:
+            self._max_chip_qubit = max(
+                self._max_chip_qubit,
+                len(self.single_qubit_fidelities) - 1,
+            )
 
         if self.target_bits:
-            # induced subgraph: skip filter + largest_component
+            for target_bit in self.target_bits:
+                if target_bit < 0 or target_bit > self._max_chip_qubit:
+                    raise ValueError(
+                        f"target_bit {target_bit} out of range "
+                        f"[0, {self._max_chip_qubit}]"
+                    )
+            # target_bits: induced subgraph, skipping fidelity filtering
             self.coupling_list, self.edge_fidelities = induce_target_subgraph(
                 self.coupling_list, self.edge_fidelities, self.target_bits
             )
         else:
-            # fidelity filter + largest connected component
+            # full chip: filter low-fidelity edges, then keep all components
             if self.edge_fidelities and self.fidelity_threshold > 0.0:
                 self.coupling_list, self.edge_fidelities = filter_low_fidelity(
                     self.coupling_list,
@@ -165,14 +201,15 @@ class SABRE:
                     self.single_qubit_fidelities,
                     self.fidelity_threshold,
                 )
-            self.coupling_list, self.edge_fidelities = (
-                select_largest_component(
-                    self.coupling_list, self.edge_fidelities
-                )
-            )
+
+        phy_nodes = self._collect_phy_nodes()
+        self.phy_component_qubits = split_phy_components(
+            self.coupling_list,
+            phy_nodes,
+        )
 
         # --- build internal graph structures (indexed by physical ID) ---
-        self._build_coupling_graph()
+        self._build_coupling_graph(self.coupling_list, phy_nodes)
 
         # distance matrix (BFS, indexed by physical ID)
         self._init_distance_matrix()
@@ -192,26 +229,49 @@ class SABRE:
         self._temp_indegree: list[int] = []
         self._touched_indices: list[int] = []
 
-    def _build_coupling_graph(self):
+    def _collect_phy_nodes(self) -> list[int]:
+        """Collect physical qubits available after graph preprocessing."""
+        phy_node_set: set[int] = set()
+
+        if self.target_bits:
+            phy_node_set.update(self.target_bits)
+            return sorted(phy_node_set)
+
+        for qubit_a, qubit_b in self.coupling_list:
+            phy_node_set.add(qubit_a)
+            phy_node_set.add(qubit_b)
+        for qubit, fidelity in enumerate(self.single_qubit_fidelities):
+            if fidelity > 0.0:
+                phy_node_set.add(qubit)
+        return sorted(phy_node_set)
+
+    def _build_coupling_graph(
+        self,
+        coupling_list: list[tuple[int, int]],
+        phy_nodes: list[int] | None = None,
+    ) -> None:
         """Build adjacency list and adjacency matrix."""
+        phy_nodes = phy_nodes or []
         max_id = 0
         unique_qubits = set()
-        for u, v in self.coupling_list:
+        for u, v in coupling_list:
             max_id = max(max_id, u, v)
             unique_qubits.add(u)
             unique_qubits.add(v)
+        for phy in phy_nodes:
+            max_id = max(max_id, phy)
+            unique_qubits.add(phy)
 
         # _max_phy_id: used for indexing arrays
         # (dist/adj_list/adj_matrix/cur_l2p/cur_p2l)
         self._max_phy_id = max_id
         # phy_qubit_num: count of unique physical qubits
-        # (excluding isolated ones)
         self.phy_qubit_num = len(unique_qubits)
         array_size = max_id + 1
 
         self._adj_list = [[] for _ in range(array_size)]
         self._adj_matrix = [[False] * array_size for _ in range(array_size)]
-        for u, v in self.coupling_list:
+        for u, v in coupling_list:
             if not self._adj_matrix[u][v]:
                 self._adj_list[u].append(v)
                 self._adj_list[v].append(u)
@@ -242,15 +302,12 @@ class SABRE:
                         self._dist[start][neighbor] = nd
                         queue.append(neighbor)
 
-    def _extend_l2p_with_unused_qubits(self, old_size: int) -> None:
-        """Extend ``cur_l2p`` to cover all logical qubits.
+    def _fill_unassigned_l2p(self) -> None:
+        """Assign unused physical qubits to every ``-1`` entry of ``cur_l2p``.
 
         Prioritizes assigning physical qubits that are neighbors of already-
         mapped qubits, then falls back to any qubit with edges.  Isolated
         physical qubits are never assigned.
-
-        Args:
-            old_size (int): Number of entries in ``cur_l2p`` before extension.
 
         Raises:
             RuntimeError: If the chip has too few usable physical qubits.
@@ -259,44 +316,45 @@ class SABRE:
         array_size = self._max_phy_id + 1
 
         used_phy = [False] * array_size
-        for i in range(old_size):
-            phy = self.cur_l2p[i]
+        for phy in self.cur_l2p:
             if 0 <= phy < array_size:
                 used_phy[phy] = True
 
         # collect unused neighbors of already-assigned qubits
         neighbors: list[int] = []
         seen_neighbors: set[int] = set()
-        for i in range(old_size):
-            for neighbor in self._adj_list[self.cur_l2p[i]]:
+        for phy in self.cur_l2p:
+            if phy < 0:
+                continue
+            for neighbor in self._adj_list[phy]:
                 if not used_phy[neighbor] and neighbor not in seen_neighbors:
                     neighbors.append(neighbor)
                     seen_neighbors.add(neighbor)
         neighbors.sort()
 
-        # assign neighbors first
-        assigned = old_size
-        for phy in neighbors:
-            if assigned >= logic_qubit_num:
-                break
-            if not used_phy[phy]:
-                self.cur_l2p[assigned] = phy
-                used_phy[phy] = True
-                assigned += 1
-
-        # fall back to any qubit with edges
+        # free candidates: neighbors of assigned qubits first, then any
+        # qubit that has at least one coupling edge
+        free_phy = list(neighbors)
+        free_set = set(free_phy)
         for phy in range(array_size):
-            if assigned >= logic_qubit_num:
-                break
-            if not used_phy[phy] and self._adj_list[phy]:
-                self.cur_l2p[assigned] = phy
-                used_phy[phy] = True
-                assigned += 1
+            if (
+                not used_phy[phy]
+                and self._adj_list[phy]
+                and phy not in free_set
+            ):
+                free_phy.append(phy)
+                free_set.add(phy)
 
-        if assigned < logic_qubit_num:
+        free_iter = iter(free_phy)
+        for logical, phy in enumerate(self.cur_l2p):
+            if phy != -1:
+                continue
+            self.cur_l2p[logical] = next(free_iter, -1)
+
+        if -1 in self.cur_l2p:
             raise RuntimeError(
-                f"Not enough physical qubits: need {logic_qubit_num} "
-                f"but chip has {array_size}"
+                "Not enough physical qubits: need "
+                f"{logic_qubit_num} but chip has {array_size}"
             )
 
     def _build_dag(self, gates_list: list, logic_qubit_num: int):
@@ -451,7 +509,7 @@ class SABRE:
         2. Densify logical qubit IDs if sparse.
         3. Compute ``logic_qubit_num``.
         4. Auto-supplement measure if absent.
-        5. Detect ``has_2q``; validate ``target_bits`` connectivity.
+        5. Detect ``has_2q`` and build the component-aware initial layout.
         6. Dispatch to ``_all_single_qubit_mapping`` or ``_execute_routing``.
         7. Append measure with updated physical targets.
         8. Restore logical mapping if densified.
@@ -461,9 +519,11 @@ class SABRE:
 
         Args:
             gates_list (list): Input gate list (may include Measure/Sync).
-            initial_l2p (list[int] | None): Optional
-                logical-to-physical
-                mapping.  ``None`` uses identity mapping.
+            initial_l2p (list[int] | None): Optional logical-to-physical
+                mapping indexed by the logical qubit IDs used in
+                ``gates_list``.  ``-1`` leaves a logical qubit unassigned
+                and lets the router pick an unused physical qubit.
+                ``None`` uses identity mapping.
         """
         # 1. Separate measure/sync
         regular_gates = []
@@ -504,38 +564,45 @@ class SABRE:
             for gate in regular_gates
         )
 
-        # 5. target_bits connectivity validation
-        if has_2q and self.target_bits:
-            comp_map = find_connected_components(self.coupling_list)
-            root = -1
-            for target_bit in self.target_bits:
-                comp = comp_map.get(target_bit)
-                if comp is None:
-                    raise ValueError(
-                        f"target_bits do not form a connected graph: "
-                        f"target_bit {target_bit} is isolated in the "
-                        f"induced subgraph"
-                    )
-                if root == -1:
-                    root = comp
-                elif comp != root:
-                    raise ValueError(
-                        "target_bits do not form a connected graph"
-                    )
-
-        # 6. Compute fidelity-aware initial layout for 2-qubit circuits
-        if has_2q and not initial_l2p:
-            initial_l2p = fidelity_aware_initial_mapping(
-                regular_gates,
-                self.coupling_list,
-                self.edge_fidelities,
-                self.single_qubit_fidelities,
-                logic_qubit_num,
-                self.fidelity_weight,
+        # A caller layout is expressed in the circuit's own logical IDs;
+        # re-index it to dense IDs so it lines up with the rewritten gates.
+        if initial_l2p is not None:
+            initial_l2p = self._normalize_initial_l2p(
+                list(initial_l2p),
+                remap,
             )
+            if not initial_l2p:
+                initial_l2p = None
 
-        # 7. Dispatch
-        if not has_2q:
+        # 5. Compute the component-aware initial layout for 2-qubit circuits
+        if has_2q and initial_l2p is None:
+            if len(self.phy_component_qubits) == 1:
+                initial_l2p = fidelity_aware_initial_mapping(
+                    regular_gates,
+                    self.coupling_list,
+                    self.edge_fidelities,
+                    self.single_qubit_fidelities,
+                    logic_qubit_num,
+                    self.fidelity_weight,
+                    self.layout_method,
+                )
+            else:
+                initial_l2p = build_component_initial_mapping(
+                    regular_gates,
+                    self.coupling_list,
+                    self.edge_fidelities,
+                    self.single_qubit_fidelities,
+                    self.phy_component_qubits,
+                    self.layout_method,
+                    self.fidelity_weight,
+                    logic_qubit_num,
+                )
+
+        # 6. Dispatch
+        # A caller-provided initial mapping must be honored even when the
+        # circuit has no two-qubit gates; the all-single-qubit shortcut
+        # builds its own mapping and would silently discard it.
+        if not has_2q and initial_l2p is None:
             routed_gates = self._all_single_qubit_mapping(
                 regular_gates, measure_ops
             )
@@ -544,7 +611,7 @@ class SABRE:
 
         final_mapping = self.logic2phy
 
-        # 8. Append measure with updated physical targets
+        # 7. Append measure with updated physical targets
         phy_exe_gates: list = list(routed_gates)
         for measure in measure_ops:
             logic_q = measure.targets[0]
@@ -558,13 +625,71 @@ class SABRE:
 
         self.phy_exe_gates = phy_exe_gates
 
-        # 9. Restore logical mapping if densified
+        # 8. Restore logical mapping if densified
         if did_preprocess:
             self.logic2phy = restore_logical_mapping(remap, self.logic2phy)
             if self.initial_l2p:
                 self.initial_l2p = restore_logical_mapping(
                     remap, self.initial_l2p
                 )
+
+    def _normalize_initial_l2p(
+        self,
+        initial_l2p: list,
+        remap,
+    ) -> list[int]:
+        """Validate a caller layout and re-index it to dense logical IDs.
+
+        ``initial_l2p`` is indexed by the logical qubit IDs of the input
+        circuit; after densification the router needs it indexed by dense
+        IDs instead.  ``-1`` is kept as "unassigned" and filled later by
+        :meth:`_fill_unassigned_l2p`.
+
+        Args:
+            initial_l2p (list): Caller-provided logical-to-physical mapping.
+            remap (IdRemap): Densification applied to the input circuit.
+
+        Returns:
+            list[int]: Mapping indexed by dense logical ID.
+
+        Raises:
+            ValueError: If an entry is not an integer, is out of the
+                physical qubit range, or maps two logical qubits to the
+                same physical qubit.
+        """
+        normalized: list[int] = []
+        for logical, phy in enumerate(initial_l2p):
+            if isinstance(phy, bool):
+                raise ValueError(
+                    f"initial_l2p[{logical}] must be an int, got {type(phy)}"
+                )
+            try:
+                phy = operator.index(phy)
+            except TypeError:
+                raise ValueError(
+                    f"initial_l2p[{logical}] must be an int, got {type(phy)}"
+                ) from None
+            if phy != -1 and not 0 <= phy <= self._max_phy_id:
+                raise ValueError(
+                    f"initial_l2p[{logical}] = {phy} is outside the physical "
+                    f"qubit range [0, {self._max_phy_id}]"
+                )
+            normalized.append(phy)
+
+        seen_phy: dict[int, int] = {}
+        for logical, phy in enumerate(normalized):
+            if phy == -1:
+                continue
+            if phy in seen_phy:
+                raise ValueError(
+                    f"initial_l2p maps logical qubits {seen_phy[phy]} and "
+                    f"{logical} to the same physical qubit {phy}"
+                )
+            seen_phy[phy] = logical
+
+        if remap.dense_count > 0:
+            normalized = densify_logical_mapping(remap, normalized)
+        return normalized
 
     def _execute_routing(
         self, gates_list: list, initial_l2p: list | None
@@ -595,6 +720,10 @@ class SABRE:
                 a DAG corruption.
         """
         logic_qubit_num = self._logic_qubit_num
+        if initial_l2p:
+            # The layout may include qubits used only by measure gates.
+            logic_qubit_num = max(logic_qubit_num, len(initial_l2p))
+            self._logic_qubit_num = logic_qubit_num
         array_size = self._max_phy_id + 1
 
         # --- initialize mapping ---
@@ -608,12 +737,14 @@ class SABRE:
             ]
         else:
             self.cur_l2p = list(initial_l2p)
-            old_size = len(self.cur_l2p)
-            if old_size > logic_qubit_num:
+            if len(self.cur_l2p) > logic_qubit_num:
                 self.cur_l2p = self.cur_l2p[:logic_qubit_num]
-            elif old_size < logic_qubit_num:
-                self.cur_l2p.extend([-1] * (logic_qubit_num - old_size))
-                self._extend_l2p_with_unused_qubits(old_size)
+            elif len(self.cur_l2p) < logic_qubit_num:
+                self.cur_l2p.extend(
+                    [-1] * (logic_qubit_num - len(self.cur_l2p))
+                )
+            if -1 in self.cur_l2p:
+                self._fill_unassigned_l2p()
         self.initial_l2p = list(self.cur_l2p)
 
         # build reverse mapping: physical -> logical
@@ -621,7 +752,7 @@ class SABRE:
         self.cur_p2l = [-1] * array_size
         for logical in range(logic_qubit_num):
             physical = self.cur_l2p[logical]
-            if physical < array_size:
+            if 0 <= physical < array_size:
                 self.cur_p2l[physical] = logical
 
         # --- build DAG: track dependencies between gates ---

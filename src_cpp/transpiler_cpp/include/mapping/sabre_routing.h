@@ -138,8 +138,11 @@ class SABRE {
    * 结果通过 get_physical_gates() 获取。
    *
    * @param gates_list 待映射的逻辑门序列(可含 measure)
+   * @param initial_l2p 指定初始逻辑->物理映射, 按输入电路的逻辑位编号索引;
+   *        -1 表示该逻辑位未分配, 由路由补位; 为空时保持原有自动布局逻辑
    */
-  void execute(const std::vector<std::shared_ptr<BaseOperation>>& gates_list);
+  void execute(const std::vector<std::shared_ptr<BaseOperation>>& gates_list,
+               const std::vector<int>& initial_l2p = {});
 
   /**
    * @brief 将逻辑量子门转换为物理量子门
@@ -308,9 +311,10 @@ class SABRE {
   /**
    * @brief 为 cur_l2p_ 中未分配的逻辑位分配物理位
    *
-   * 优先分配已分配位的邻居，其次分配耦合图中任意未使用位。
+   * 填充 cur_l2p_ 中所有为 -1 的表项, 优先分配已分配位的邻居，
+   * 其次分配耦合图中任意未使用位。
    */
-  void extend_l2p_with_unused_qubits(int old_size);
+  void fill_unassigned_l2p();
 
   /**
    * @brief 回溯 + Dijkstra 最短路径插入 SWAP

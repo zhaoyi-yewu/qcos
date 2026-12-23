@@ -365,6 +365,19 @@ std::vector<int> restore_logical_mapping(
   return restored;
 }
 
+std::vector<int> densify_logical_mapping(
+    const IdRemap& remap, const std::vector<int>& orig_mapping) {
+  std::vector<int> dense;
+  dense.reserve(remap.dense_count);
+  for (int dense_id = 0; dense_id < remap.dense_count; ++dense_id) {
+    int orig_id = remap.dense_to_orig[dense_id];
+    dense.push_back(
+        orig_id < static_cast<int>(orig_mapping.size()) ? orig_mapping[orig_id]
+                                                        : -1);
+  }
+  return dense;
+}
+
 void validate_mapping_inputs(
     const std::vector<std::pair<int, int>>& coupling_list,
     const std::vector<double>& edge_fidelities, int num_logical) {

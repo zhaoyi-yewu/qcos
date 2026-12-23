@@ -377,17 +377,25 @@ Returns:
                 decay (float, optional): SWAP decay coefficient. Defaults to 0.001.
             )")
 
-      .def("execute",
-           static_cast<void (SABRE::*)(
-               const std::vector<std::shared_ptr<BaseOperation>>&)>(
-               &SABRE::execute),
-           nb::arg("gates_list"),
+      .def(
+          "execute",
+          [](SABRE& self,
+             const std::vector<std::shared_ptr<BaseOperation>>& gates_list,
+             const std::vector<int>& initial_l2p) {
+            self.execute(gates_list, initial_l2p);
+          },
+          nb::arg("gates_list"),
+          nb::arg("initial_l2p") = std::vector<int>{},
            R"(
             Execute SABRE routing.
 
             Args:
                 gates_list (list[BaseOperation]): Logical operation sequence
                     (may contain measure gates).
+                initial_l2p (list[int], optional): Initial logical-to-physical
+                    mapping indexed by the logical qubit IDs of gates_list.
+                    -1 leaves a qubit unassigned for the router to fill.
+                    Empty uses the router's automatic layout selection.
 
             Returns:
                 None

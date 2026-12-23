@@ -178,6 +178,19 @@ std::vector<int> restore_logical_mapping(
     const IdRemap& remap, const std::vector<int>& dense_mapping);
 
 /**
+ * @brief 将映射向量从原始逻辑位索引转换为稠密逻辑位索引
+ *
+ * restore_logical_mapping 的逆操作: orig_mapping[dense_to_orig[dense_id]]
+ * 搬到 dense[dense_id] 位置, 超出 orig_mapping 范围的原始 ID 记为 -1。
+ *
+ * @param remap densify_logical_qubits 返回的映射表
+ * @param orig_mapping 原始逻辑位索引的映射向量
+ * @return 稠密逻辑位索引的映射向量
+ */
+std::vector<int> densify_logical_mapping(
+    const IdRemap& remap, const std::vector<int>& orig_mapping);
+
+/**
  * @brief 校验映射函数的公共输入参数
  *
  * 检查 coupling_list 非空、edge_fidelities 与 coupling_list 长度一致、

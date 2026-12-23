@@ -19,11 +19,18 @@ import copy
 import random
 from pathlib import Path
 
+import pytest
 from networkx import Graph
 
 from wy_qcos.transpiler.cmss.mapping.routing.sabre_routing import SABRE
 from wy_qcos.transpiler.cmss.mapping.init_mapping.sabre_mapping import (
     sabre_initial_mapping,
+)
+from wy_qcos.transpiler.cmss.mapping.init_mapping.sc_initial_mapping import (
+    fidelity_aware_initial_mapping,
+)
+from wy_qcos.transpiler.cmss.mapping.init_mapping.subgraph_isomorphism import (
+    vf2_layout_mapping,
 )
 from wy_qcos.common.cmss.gate_operation import X, H, CX, SWAP
 from wy_qcos.common.cmss.measure import Measure
@@ -299,8 +306,8 @@ class TestSabreTargetBits:
             for t in gate.targets:
                 assert t in target or t < len(target)
 
-    def test_target_bits_disconnected_raises(self):
-        """Disconnected target_bits should raise ValueError."""
+    def test_target_bits_without_capacity_raises(self):
+        """Target bits too small for a logical component should raise."""
         graph = self._linear_graph(8)
         sabre = SABRE(graph, target_bits=[0, 5])
         gates = [CX([0, 1])]
@@ -382,6 +389,35 @@ class TestSabreFidelity:
         )
         assert 0.3 <= sabre.fidelity_threshold <= 0.9
 
+    def test_fidelity_weight_affects_dense_layout(self):
+        """DenseLayout should honor density and fidelity weights."""
+        graph = Graph()
+        edges = [(0, 1), (1, 2), (2, 3), (3, 1)]
+        graph.add_edges_from(edges)
+        fidelities = [0.99, 0.80, 0.80, 0.80]
+        gates = [CX([0, 1]), CX([1, 2])]
+
+        density_sabre = SABRE(
+            graph,
+            edge_fidelities=fidelities,
+            layout_method="dense_layout",
+            fidelity_threshold=0.0,
+            fidelity_weight=0.0,
+        )
+        density_sabre.execute(copy.deepcopy(gates))
+
+        fidelity_sabre = SABRE(
+            graph,
+            edge_fidelities=fidelities,
+            layout_method="dense_layout",
+            fidelity_threshold=0.0,
+            fidelity_weight=1.0,
+        )
+        fidelity_sabre.execute(copy.deepcopy(gates))
+
+        assert set(density_sabre.initial_l2p) == {1, 2, 3}
+        assert set(fidelity_sabre.initial_l2p) == {0, 1, 2}
+
     def test_all_edges_below_threshold_raises(self):
         """All edges filtered out should raise (no usable graph)."""
         edges, graph = self._grid_graph()
@@ -429,6 +465,40 @@ class TestSabreDensification:
         gates = [CX([0, 1]), CX([1, 2]), CX([0, 2])]
         sabre.execute(gates)
         assert len(sabre.logic2phy) == 3
+
+    def test_vf2_layout_supports_sparse_logical_ids(self):
+        """VF2 must index its result by the sparse IDs of the circuit."""
+        mapping = vf2_layout_mapping(
+            [CX([0, 3])],
+            [(0, 1), (1, 2), (2, 3)],
+            [],
+            [],
+            2,
+        )
+
+        assert len(mapping) == 4
+        assert mapping[0] >= 0
+        assert mapping[3] >= 0
+        # q1/q2 are absent from the circuit and must stay unassigned
+        assert mapping[1] == -1
+        assert mapping[2] == -1
+
+    def test_dense_layout_fallback_supports_sparse_logical_ids(self):
+        """DenseLayout fallback keeps sparse IDs after VF2 fails."""
+        # triangle interaction cannot embed into a path, so VF2 fails
+        gates = [CX([0, 2]), CX([2, 4]), CX([0, 4])]
+        mapping = fidelity_aware_initial_mapping(
+            gates,
+            [(0, 1), (1, 2), (2, 3)],
+            [],
+            [],
+            3,
+        )
+
+        assert len(mapping) == 5
+        assert {mapping[0], mapping[2], mapping[4]} == {0, 1, 2}
+        assert mapping[1] == -1
+        assert mapping[3] == -1
 
 
 class TestSabreAllSingleQubit:
@@ -482,6 +552,57 @@ class TestSabreInitialMapping:
         initial = [0, 1]
         sabre.execute(gates, initial_l2p=initial)
         assert len(sabre.logic2phy) >= 3
+
+    def test_initial_l2p_uses_circuit_logical_ids(self):
+        """A layout must be indexed by the circuit's own (sparse) IDs."""
+        graph = Graph()
+        graph.add_edges_from([(0, 1), (1, 2), (2, 3)])
+        sabre = SABRE(graph)
+        gates = [CX([0, 3])]
+        # q0 -> 3 and q3 -> 0, expressed in the circuit's logical IDs
+        sabre.execute(copy.deepcopy(gates), initial_l2p=[3, 2, 1, 0])
+
+        assert sabre.initial_l2p == [3, -1, -1, 0]
+        assert len(set(sabre.logic2phy[i] for i in (0, 3))) == 2
+
+    def test_initial_l2p_unassigned_entries_are_filled(self):
+        """``-1`` entries are completed with unused physical qubits."""
+        graph = Graph()
+        graph.add_edges_from([(0, 1), (1, 2)])
+        sabre = SABRE(graph)
+        sabre.execute([CX([0, 1])], initial_l2p=[-1, 1])
+
+        assert -1 not in sabre.initial_l2p
+        assert len(set(sabre.initial_l2p)) == 2
+        assert set(sabre.initial_l2p) == {0, 1}
+
+    @pytest.mark.parametrize(
+        "initial",
+        [
+            [5, 0],  # outside the chip
+            [-2, 0],  # only -1 means unassigned
+            [0, 0],  # duplicate physical qubit
+            [1.5, 0],  # not an integer
+        ],
+    )
+    def test_initial_l2p_rejects_invalid_entries(self, initial):
+        graph = Graph()
+        graph.add_edges_from([(0, 1)])
+        with pytest.raises(ValueError):
+            SABRE(graph).execute([CX([0, 1])], initial_l2p=initial)
+
+    def test_all_single_qubit_circuit_honors_initial_l2p(self):
+        """The all-single-qubit shortcut must not discard a given layout."""
+        graph = Graph()
+        graph.add_edges_from([(0, 1), (1, 2)])
+        sabre = SABRE(graph)
+        sabre.execute([H([0]), H([1])], initial_l2p=[2, 0])
+
+        assert sabre.logic2phy == [2, 0]
+        assert [gate.targets[0] for gate in sabre.phy_exe_gates[:2]] == [
+            2,
+            0,
+        ]
 
 
 class TestSabreRoutingVerification:

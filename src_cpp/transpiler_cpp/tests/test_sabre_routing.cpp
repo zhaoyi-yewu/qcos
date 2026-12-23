@@ -289,10 +289,11 @@ TEST(ComponentRouting, BacktracksAcrossPhysicalCapacities) {
                                        OperationType::DOUBLE_QUBIT_OPERATION));
     }
   };
-  append_chain(0, 5);
-  append_chain(6, 10);
-  append_chain(11, 14);
-  append_chain(15, 17);
+  // 逻辑分量大小 5, 5, 4, 2 (共 16 个比特)
+  append_chain(0, 4);
+  append_chain(5, 9);
+  append_chain(10, 13);
+  append_chain(14, 15);
 
   std::vector<std::pair<int, int>> coupling_list;
   auto append_component = [&coupling_list](int first, int last) {
@@ -300,20 +301,38 @@ TEST(ComponentRouting, BacktracksAcrossPhysicalCapacities) {
       coupling_list.emplace_back(qubit, qubit + 1);
     }
   };
-  append_component(0, 6);
+  // 物理分量大小 6, 5, 5 (共 16 个比特): 贪心把第一个 5 比特逻辑分量放入
+  // 6 比特物理分量后, 2 比特分量无处可放, 必须回溯才能得到解
+  append_component(0, 5);
   append_component(10, 15);
   append_component(20, 24);
 
   const std::vector<std::vector<int>> phy_sets = {
-      {0, 1, 2, 3, 4, 5, 6}, {10, 11, 12, 13, 14, 15}, {20, 21, 22, 23, 24}};
+      {0, 1, 2, 3, 4, 5}, {10, 11, 12, 13, 14}, {20, 21, 22, 23, 24}};
 
   const std::vector<int> mapping =
       component_routing::build_component_initial_mapping(
-          gate_ops, coupling_list, {}, {}, phy_sets, "vf2_layout", 0.5, 18);
+          gate_ops, coupling_list, {}, {}, phy_sets, "vf2_layout", 0.5, 16);
 
-  ASSERT_EQ(mapping.size(), 18u);
+  ASSERT_EQ(mapping.size(), 16u);
   const std::set<int> mapped_qubits(mapping.begin(), mapping.end());
-  EXPECT_EQ(mapped_qubits.size(), 18u);
+  EXPECT_EQ(mapped_qubits.size(), 16u);
+  // 第一个 5 比特逻辑分量 (q0..q4) 必须和第二个 (q5..q9) 一样落在
+  // 5 比特物理分量里, 而不是 6 比特分量
+  std::set<int> first(mapping.begin(), mapping.begin() + 5);
+  std::set<int> second(mapping.begin() + 5, mapping.begin() + 10);
+  std::set<int> five_qubit_components[2] = {{10, 11, 12, 13, 14},
+                                            {20, 21, 22, 23, 24}};
+  EXPECT_TRUE(first == five_qubit_components[0] ||
+              first == five_qubit_components[1]);
+  EXPECT_TRUE(second == five_qubit_components[0] ||
+              second == five_qubit_components[1]);
+  EXPECT_NE(first, second);
+  // 4 比特和 2 比特分量共用 6 比特物理分量
+  for (int qubit = 10; qubit < 16; ++qubit) {
+    EXPECT_GE(mapping[qubit], 0);
+    EXPECT_LE(mapping[qubit], 5);
+  }
 }
 
 TEST(SabreRouting, SparsePhysicalQubitIds) {
@@ -337,6 +356,71 @@ TEST(SabreRouting, SparsePhysicalQubitIds) {
     }
   }
   EXPECT_EQ(swap_count, 0);
+}
+
+TEST(SabreRouting, InitialLayoutUsesCircuitLogicalIds) {
+  // 稀疏逻辑位: 电路只用 q0/q3, 传入的布局按电路逻辑位编号解释
+  std::vector<std::pair<int, int>> coupling_list = {
+      {0, 1}, {1, 2}, {2, 3}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 3)};
+
+  SABRE sabre(coupling_list);
+  sabre.execute(circuit, {3, 2, 1, 0});
+
+  const auto& initial_mapping = sabre.get_initial_mapping();
+  ASSERT_EQ(initial_mapping.size(), 4u);
+  EXPECT_EQ(initial_mapping[0], 3);
+  EXPECT_EQ(initial_mapping[1], -1);
+  EXPECT_EQ(initial_mapping[2], -1);
+  EXPECT_EQ(initial_mapping[3], 0);
+}
+
+TEST(SabreRouting, InitialLayoutFillsUnassignedEntries) {
+  std::vector<std::pair<int, int>> coupling_list = {{0, 1}, {1, 2}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1)};
+
+  SABRE sabre(coupling_list);
+  sabre.execute(circuit, {-1, 1});
+
+  const auto& initial_mapping = sabre.get_initial_mapping();
+  ASSERT_EQ(initial_mapping.size(), 2u);
+  EXPECT_EQ(initial_mapping[1], 1);
+  std::set<int> mapped_qubits(initial_mapping.begin(), initial_mapping.end());
+  EXPECT_EQ(mapped_qubits.count(-1), 0u);
+  EXPECT_EQ(mapped_qubits.size(), 2u);
+}
+
+TEST(SabreRouting, InitialLayoutRejectsInvalidEntries) {
+  std::vector<std::pair<int, int>> coupling_list = {{0, 1}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_2q_gate("cx", 0, 1)};
+
+  SABRE out_of_range(coupling_list);
+  EXPECT_THROW(out_of_range.execute(circuit, {5, 0}),
+               std::invalid_argument);
+
+  SABRE duplicate(coupling_list);
+  EXPECT_THROW(duplicate.execute(circuit, {0, 0}), std::invalid_argument);
+}
+
+TEST(SabreRouting, AllSingleQubitHonorsInitialLayout) {
+  std::vector<std::pair<int, int>> coupling_list = {{0, 1}, {1, 2}};
+  std::vector<std::shared_ptr<BaseOperation>> circuit = {
+      make_1q_gate("h", 0), make_1q_gate("h", 1)};
+
+  SABRE sabre(coupling_list);
+  sabre.execute(circuit, {2, 0});
+
+  const auto& final_mapping = sabre.get_final_mapping();
+  ASSERT_EQ(final_mapping.size(), 2u);
+  EXPECT_EQ(final_mapping[0], 2);
+  EXPECT_EQ(final_mapping[1], 0);
+  const auto& phys = sabre.get_physical_gates();
+  ASSERT_GE(phys.size(), 2u);
+  EXPECT_EQ(phys[0]->targets[0], 2);
+  EXPECT_EQ(phys[1]->targets[0], 0);
 }
 
 TEST(SabreRouting, MultipleComponentsWithMeasureOnlyQubit) {
