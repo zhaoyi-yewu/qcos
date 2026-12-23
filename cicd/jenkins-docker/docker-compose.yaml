@@ -19,9 +19,14 @@ services:
     restart: always
     user: root
     network_mode: host
+    mem_limit: 4g
+    memswap_limit: 4g
     ports:
       - "8080:8080"
       - "50000:50000"
+    extra_hosts:
+      - "pypi.org:151.101.0.223"
+      - "gitee.com:180.76.198.225"
     volumes:
       - /var/jenkins_home:/var/jenkins_home
       - /var/run/docker.sock:/var/run/docker.sock
@@ -32,3 +37,12 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - JENKINS_OPTS=--httpPort=8080
+      - JAVA_OPTS=-Xms512m -Xmx2560m -XX:MaxMetaspaceSize=512m -XX:MaxDirectMemorySize=512m
+networks:
+  default:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.22.0.0/16
+          gateway: 172.22.0.1
+
