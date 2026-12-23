@@ -43,6 +43,20 @@ WUYUEQbit量子计算操作系统：QCOS（Quantum Computing Operating System）
 
 **ReadTheDocs在线文档:** [https://qcos.readthedocs.io](https://qcos.readthedocs.io)
 
+QCOS管理界面预览（点击图片可放大）：
+
+<p align="center">
+  <a href="./docs/sphinx/source/_static/user-guide/webui/login.png"><img src="./docs/sphinx/source/_static/user-guide/webui/login.png" alt="登录界面" width="240"></a>
+  <a href="./docs/sphinx/source/_static/user-guide/webui/quantum-device-overview.png"><img src="./docs/sphinx/source/_static/user-guide/webui/quantum-device-overview.png" alt="首页 · 量子算力资源" width="240"></a>
+  <a href="./docs/sphinx/source/_static/user-guide/webui/job-list.png"><img src="./docs/sphinx/source/_static/user-guide/webui/job-list.png" alt="作业列表" width="240"></a>
+  <br>
+  <a href="./docs/sphinx/source/_static/user-guide/webui/job-submit.png"><img src="./docs/sphinx/source/_static/user-guide/webui/job-submit.png" alt="作业提交" width="240"></a>
+  <a href="./docs/sphinx/source/_static/user-guide/webui/monitor-center.png"><img src="./docs/sphinx/source/_static/user-guide/webui/monitor-center.png" alt="监控中心" width="240"></a>
+  <a href="./docs/sphinx/source/_static/user-guide/webui/ai-agent.png"><img src="./docs/sphinx/source/_static/user-guide/webui/ai-agent.png" alt="量子 AI 智能体" width="240"></a>
+  <br>
+  <sub>登录界面 · 首页（量子算力资源） · 作业列表 · 作业提交 · 监控中心 · 量子 AI 智能体</sub>
+</p>
+
 ## 3.1 快速开始
 
 [快速开始（DockerHub预置镜像快速部署QCOS与WebUI）](https://qcos.readthedocs.io/zh-cn/latest/user-guide/quick-start.html)

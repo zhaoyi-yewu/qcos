@@ -46,9 +46,9 @@ vim .env
 
 ```shell
 # .env
-REGISTRY=qcos/
-# 镜像标签，默认为 1.0.0；也可设置为 DockerHub 上可用的其他标签（如 latest）
-QCOS_IMAGE_VERSION=1.0.0
+QCOS_REGISTRY=
+# 镜像标签，默认为 2.0.0；也可设置为 DockerHub 上可用的其他标签（如 latest）
+QCOS_IMAGE_VERSION=2.0.0
 ```
 
 ## 3. 拉取容器镜像
@@ -58,8 +58,19 @@ QCOS 镜像发布于 DockerHub（[qcos/qcos](https://hub.docker.com/r/qcos/qcos)
 可提前手动拉取：
 
 ```shell
-docker pull qcos/qcos:latest
-docker pull qcos/qcos-webui:latest
+docker pull qcos/qcos:2.0.0
+docker pull qcos/qcos-webui:2.0.0
+
+docker tag qcos/qcos:2.0.0 qcos:2.0.0
+docker tag qcos/qcos-webui:2.0.0 qcos-webui:2.0.0
+
+如果无法拉取, 可以尝试:
+
+docker pull crpi-2hkdvi0zstg2levp.cn-hangzhou.personal.cr.aliyuncs.com/qcos/qcos:2.0.0
+docker pull crpi-2hkdvi0zstg2levp.cn-hangzhou.personal.cr.aliyuncs.com/qcos/qcos-webui:2.0.0
+
+docker tag crpi-2hkdvi0zstg2levp.cn-hangzhou.personal.cr.aliyuncs.com/qcos/qcos:2.0.0 qcos:2.0.0
+docker tag crpi-2hkdvi0zstg2levp.cn-hangzhou.personal.cr.aliyuncs.com/qcos/qcos-webui:2.0.0 qcos-webui:2.0.0
 ```
 
 也可以跳过手动拉取：后文 `docker-compose up` 时会自动拉取 `.env`
