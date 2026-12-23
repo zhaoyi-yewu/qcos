@@ -51,16 +51,8 @@ class TestJob:
             daemon=True,
             kwargs={"port": cls.api_port},
         )
-        cls.uqc_process.start()
-
-        # Wait until the mock API server is ready to accept connections
-        connected = Library.wait_network_connection(
-            cls.api_host,
-            port=cls.api_port,
-        )
-        assert connected, (
-            f"Failed to connect to uqc mock server at "
-            f"{cls.api_host}:{cls.api_port}"
+        StLibrary.start_mock_server(
+            cls.uqc_process, cls.api_host, cls.api_port
         )
 
         # Initialize and clean up test resources
@@ -72,7 +64,7 @@ class TestJob:
         StLibrary.cleanup_test_jobs(cls.admin_client, cls.test_job_names)
 
         print("Stop UQC server")
-        cls.uqc_process.terminate()
+        StLibrary.stop_mock_server(cls.uqc_process)
 
     @pytest.mark.smoke
     def test_submit_job(self):
@@ -100,10 +92,7 @@ class TestJob:
         )
         if success:
             StLibrary.delete_job(self.admin_client, job_info["job_id"])
-            assert (
-                job_results["result"]["job_status"]
-                == Constant.JOB_STATUS_COMPLETED
-            )
+            StLibrary.assert_job_completed(job_results)
         else:
             logger.warning(
                 f"Job failed. err_msg: {err_msg}, job_results: {job_results}"

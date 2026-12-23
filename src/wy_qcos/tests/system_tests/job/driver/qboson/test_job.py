@@ -32,11 +32,11 @@ logger = logging.getLogger(__name__)
 # Test device group and flavor names (cleaned up in teardown)
 _TEST_GROUP_NAME = "st_qubo_group"
 _TEST_FLAVOR_NAME = "st_qubo_flavor"
-# Devices in the group — all qboson tiangong devices
+# Devices in the group — qboson tiangong devices that are actually
+# loaded by the ST config (etc/qcos/qcos-st.toml DEVICE_LIST)
 _TEST_DEVICES = [
     "tiangong100",
     "tiangong550_v2",
-    "tiangong1000_v2",
 ]
 
 
@@ -64,16 +64,8 @@ class TestJob:
             daemon=True,
             kwargs={"port": cls.api_port},
         )
-        cls.rpc_process.start()
-
-        # Wait until the mock API server is ready
-        connected = Library.wait_network_connection(
-            cls.api_host,
-            port=cls.api_port,
-        )
-        assert connected, (
-            f"Failed to connect to qboson mock server at "
-            f"{cls.api_host}:{cls.api_port}"
+        StLibrary.start_mock_server(
+            cls.rpc_process, cls.api_host, cls.api_port
         )
 
         # Clean up stale test jobs
@@ -116,7 +108,7 @@ class TestJob:
         )
 
         print("Stop tiangong server")
-        cls.rpc_process.terminate()
+        StLibrary.stop_mock_server(cls.rpc_process)
 
     @pytest.mark.smoke
     def test_submit_job(self):
@@ -146,10 +138,7 @@ class TestJob:
             )
             if success:
                 StLibrary.delete_job(self.admin_client, job_info["job_id"])
-                assert (
-                    job_results["result"]["job_status"]
-                    == Constant.JOB_STATUS_COMPLETED
-                )
+                StLibrary.assert_job_completed(job_results)
             else:
                 logger.warning(
                     f"Job failed. err_msg: {err_msg}, "
@@ -162,16 +151,14 @@ class TestJob:
 
     @pytest.mark.slow
     def test_qboson_submit_job_enable_subqubo(self):
-        """Test QUBO decomposition with enable_subqubo via flavor.
+        """Test QUBO job with enable_subqubo via flavor.
 
         Submits a large QUBO matrix (102x102) with
         enable_subqubo=True and a flavor that maps to multiple
-        tiangong devices (tiangong100, tiangong550_v2,
-        tiangong1000_v2). This triggers:
+        tiangong devices (tiangong100, tiangong550_v2). This triggers:
         - flavor-based auto scheduling across the device group
-        - enable_subqubo routing to wirecut_flow
-        - subqubo_schedule multi-device parallel decomposition
-        - sub-QUBO tasks dispatched to multiple devices
+        - enable_subqubo resolved from driver_options
+        - sub-QUBO decomposition when the device qubit limit is exceeded
         """
         job_info = {
             "job_id": str(Library.create_uuid(prefix=[0xF0])),
@@ -186,7 +173,7 @@ class TestJob:
             "shots": 100,
             "circuit_aggregation": None,
             "driver_options": {"enable_subqubo": True},
-            "transpiler": Constant.TRANSPILER_DUMMY,
+            "transpiler": Constant.TRANSPILER_CMSS_QUBO,
             "transpiler_options": None,
             "profiling": None,
             "callbacks": None,
@@ -204,10 +191,7 @@ class TestJob:
             )
             if success:
                 StLibrary.delete_job(self.admin_client, job_info["job_id"])
-                assert (
-                    job_results["result"]["job_status"]
-                    == Constant.JOB_STATUS_COMPLETED
-                )
+                StLibrary.assert_job_completed(job_results)
             else:
                 logger.warning(
                     f"Job failed. err_msg: {err_msg}, "

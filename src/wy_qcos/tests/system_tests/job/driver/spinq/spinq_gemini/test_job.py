@@ -63,15 +63,8 @@ class TestJob:
             daemon=True,
             kwargs={"port": cls.api_port},
         )
-        cls.spinq_process.start()
-
-        connected = Library.wait_network_connection(
-            cls.api_host,
-            port=cls.api_port,
-        )
-        assert connected, (
-            f"Failed to connect to spinq_gemini mock server at "
-            f"{cls.api_host}:{cls.api_port}"
+        StLibrary.start_mock_server(
+            cls.spinq_process, cls.api_host, cls.api_port
         )
 
         # Generate a test RSA keyfile for SpinQ Cloud auth if absent.
@@ -94,7 +87,7 @@ class TestJob:
     def teardown_class(cls):
         StLibrary.cleanup_test_jobs(cls.admin_client, cls.test_job_names)
         print("Stop spinq_gemini mock server")
-        cls.spinq_process.terminate()
+        StLibrary.stop_mock_server(cls.spinq_process)
 
     @staticmethod
     def assert_spinq_gemini_results(job_results):
