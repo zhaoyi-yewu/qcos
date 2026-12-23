@@ -35,11 +35,14 @@ class StLibrary:
 
     # Extra wait (seconds) after a job reaches a terminal status so
     # that the worker subprocess can exit and the work queue slot can
-    # be released before the next job is submitted. On slow machines
-    # (e.g. CI virtual machines) this cleanup takes noticeably longer,
-    # and submitting the next job too early may leave it stuck in
-    # QUEUED until the test times out.
-    JOB_CLEANUP_WAIT_SECONDS = 20
+    # be released before the next job is submitted. This wait runs
+    # after every job, so a large default would add tens of minutes
+    # to the whole system test run; the job status polling itself
+    # already tolerates a slow cleanup. Tests submitting jobs back to
+    # back on a congested work queue (e.g. spinq_sqc_25) may request
+    # SLOW_JOB_CLEANUP_WAIT_SECONDS explicitly instead.
+    JOB_CLEANUP_WAIT_SECONDS = 5
+    SLOW_JOB_CLEANUP_WAIT_SECONDS = 20
 
     @staticmethod
     def ensure_spinq_test_keyfile(keyfile=SPINQ_TEST_KEYFILE):
@@ -200,7 +203,9 @@ class StLibrary:
         return result
 
     @staticmethod
-    def wait_and_get_job_result(client, job_info, timeout=30, interval=5):
+    def wait_and_get_job_result(
+        client, job_info, timeout=30, interval=5, cleanup_wait=None
+    ):
         # wait for job status to COMPLETED
         success, err_msg, _ = Library.loop_with_timeout(
             StLibrary.get_job_status,
@@ -210,7 +215,9 @@ class StLibrary:
             job_info["job_id"],
         )
         # wait for additional time for job to finish resource cleanup
-        time.sleep(StLibrary.JOB_CLEANUP_WAIT_SECONDS)
+        if cleanup_wait is None:
+            cleanup_wait = StLibrary.JOB_CLEANUP_WAIT_SECONDS
+        time.sleep(cleanup_wait)
 
         # check results
         job_result = StLibrary.get_job_results(client, job_info["job_id"])
@@ -245,6 +252,156 @@ class StLibrary:
             f"and current status: {job_status}"
         )
         return False, err_msg, None
+
+    @staticmethod
+    def assert_job_completed(job_results):
+        """Assert a job reached COMPLETED, reporting the job error otherwise.
+
+        Args:
+            job_results: job results returned by get_job_results
+        """
+        result = job_results.get("result", {})
+        job_status = result.get("job_status")
+        if job_status == Constant.JOB_STATUS_COMPLETED:
+            return
+        job_errors = [
+            item.get("error")
+            for item in (result.get("results") or [])
+            if isinstance(item, dict) and item.get("error")
+        ]
+        raise AssertionError(
+            f"Job status is {job_status}, expected "
+            f"{Constant.JOB_STATUS_COMPLETED}. "
+            f"Job errors: {job_errors}"
+        )
+
+    @staticmethod
+    def get_port_listeners(port):
+        """Return processes listening on a TCP port (Linux, best effort).
+
+        Args:
+            port: TCP port number
+
+        Returns:
+            Dict mapping PID to process name, empty on other platforms
+        """
+        listeners = {}
+        if not os.path.isdir("/proc"):
+            return listeners
+        hex_port = f"{port:04X}"
+        inodes = set()
+        for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    lines = f.read().splitlines()[1:]
+            except OSError:
+                continue
+            for line in lines:
+                fields = line.split()
+                # fields[3] holds the socket state: 0A means LISTEN
+                if len(fields) < 10 or fields[3] != "0A":
+                    continue
+                if fields[1].endswith(f":{hex_port}"):
+                    inodes.add(fields[9])
+        if not inodes:
+            return listeners
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            proc_dir = os.path.join("/proc", pid)
+            try:
+                fd_names = os.listdir(os.path.join(proc_dir, "fd"))
+            except OSError:
+                continue
+            for fd_name in fd_names:
+                try:
+                    target = os.readlink(os.path.join(proc_dir, "fd", fd_name))
+                except OSError:
+                    continue
+                if not target.startswith("socket:["):
+                    continue
+                if target[8:-1] not in inodes:
+                    continue
+                try:
+                    with open(
+                        os.path.join(proc_dir, "comm"), encoding="utf-8"
+                    ) as f:
+                        comm = f.read().strip()
+                except OSError:
+                    comm = "unknown"
+                listeners[int(pid)] = comm
+                break
+        return listeners
+
+    @staticmethod
+    def describe_port_usage(port):
+        """Describe processes listening on a TCP port, if any.
+
+        Args:
+            port: TCP port number
+
+        Returns:
+            Human readable description, empty string when unavailable
+        """
+        listeners = StLibrary.get_port_listeners(port)
+        if not listeners:
+            return ""
+        owners = [
+            f"pid={pid} ({comm})" for pid, comm in sorted(listeners.items())
+        ]
+        return f"Port {port} listeners: " + ", ".join(owners)
+
+    @staticmethod
+    def start_mock_server(process, host, port, retries=10, interval=5):
+        """Start a mock server and wait until it accepts connections.
+
+        A successful connection alone is not enough: the port may be
+        served by a leftover process, so the listener must also belong
+        to the started subprocess (checked on Linux).
+
+        Args:
+            process: multiprocessing.Process instance (not started yet)
+            host: mock server host
+            port: mock server port
+            retries: max retry count for the connection probe
+            interval: seconds between retries
+        """
+        process.start()
+        for _ in range(retries):
+            if not process.is_alive():
+                raise AssertionError(
+                    f"Mock server at {host}:{port} exited with code "
+                    f"{process.exitcode}. "
+                    f"{StLibrary.describe_port_usage(port)}"
+                )
+            connected = Library.wait_network_connection(
+                host, port=port, retries=1, interval=interval
+            )
+            if connected:
+                listeners = StLibrary.get_port_listeners(port)
+                if not listeners or process.pid in listeners:
+                    return
+            time.sleep(interval)
+        raise AssertionError(
+            f"Failed to connect to mock server at {host}:{port}. "
+            f"{StLibrary.describe_port_usage(port)}"
+        )
+
+    @staticmethod
+    def stop_mock_server(process):
+        """Stop a mock server subprocess, escalating to kill if needed.
+
+        Args:
+            process: multiprocessing.Process instance, or None
+        """
+        if process is None:
+            return
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=10)
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=10)
 
     @staticmethod
     def get_jobs(client, filters=None):
