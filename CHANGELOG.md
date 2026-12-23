@@ -29,6 +29,8 @@
   量旋科技超导驱动: DriverSpinqSqc25, 启科量子离子阱驱动: DriverQudoorAbaQu100,
   逻辑比特超导脉冲驱动: DriverLqMQ02Pulse
 - 新增列表API统一分页(pagination)、排序(sort)、过滤(filters)和模糊搜索(search)功能
+- 支持分布式量子计算 (拆分作业到多台后端设备并发运行)
+- 初步支持量子错误缓解(QEM)
 - 新增WEBUI管理界面
 - 新增MCP服务能力，可通过内部或外部AI-agent对话使用MCP工具
 - 新增内置AI智能体
