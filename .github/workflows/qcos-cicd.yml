@@ -596,6 +596,17 @@ jobs:
           tool-cache: false
           swap-storage: false
 
+      - name: Check ACR config
+        shell: bash
+        run: |
+          if [ -n "${{ vars.QCOS_ACR_REGISTRY }}" ] && [ -n "${{ vars.QCOS_ACR_NAMESPACE }}" ] && \
+             [ -n "${{ vars.QCOS_ACR_USERNAME }}" ] && [ -n "${{ secrets.QCOS_ACR_PASSWORD }}" ]; then
+            echo "ACR_ENABLED=true" >> $GITHUB_ENV
+          else
+            echo "::warning::QCOS_ACR_REGISTRY / QCOS_ACR_NAMESPACE / QCOS_ACR_USERNAME variables or QCOS_ACR_PASSWORD secret not configured. Skipping ACR push."
+            echo "ACR_ENABLED=false" >> $GITHUB_ENV
+          fi
+
       - name: Generate Docker Metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -628,6 +639,24 @@ jobs:
             echo "tags_empty=false" >> $GITHUB_OUTPUT
           fi
 
+      - name: Generate ACR Metadata
+        id: meta-acr
+        if: env.ACR_ENABLED == 'true'
+        uses: docker/metadata-action@v5
+        with:
+          images: |
+            ${{ vars.QCOS_ACR_REGISTRY }}/${{ vars.QCOS_ACR_NAMESPACE }}/qcos-base
+            ${{ vars.QCOS_ACR_REGISTRY }}/${{ vars.QCOS_ACR_NAMESPACE }}/qcos-sandbox
+            ${{ vars.QCOS_ACR_REGISTRY }}/${{ vars.QCOS_ACR_NAMESPACE }}/qcos
+            ${{ vars.QCOS_ACR_REGISTRY }}/${{ vars.QCOS_ACR_NAMESPACE }}/qcos-cli
+            ${{ vars.QCOS_ACR_REGISTRY }}/${{ vars.QCOS_ACR_NAMESPACE }}/qcos-webui
+          tags: |
+            type=raw,value=latest,enable=${{ github.event_name == 'schedule' }}
+            type=raw,value=nightly,enable=${{ github.event_name == 'schedule' }}
+            type=raw,value=nightly-{{date 'YYYYMMDD'}},enable=${{ github.event_name == 'schedule' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern=latest
+
       - name: Checkout Code
         if: env.TAGS_EMPTY == 'false'
         uses: actions/checkout@v4
@@ -642,6 +671,14 @@ jobs:
         with:
           username: ${{ vars.QCOS_DOCKERHUB_USERNAME }}
           password: ${{ secrets.QCOS_DOCKERHUB_TOKEN }}
+
+      - name: Log in to Aliyun ACR
+        if: env.TAGS_EMPTY == 'false' && env.ACR_ENABLED == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.QCOS_ACR_REGISTRY }}
+          username: ${{ vars.QCOS_ACR_USERNAME }}
+          password: ${{ secrets.QCOS_ACR_PASSWORD }}
 
       - name: Download and Load Docker Images
         if: env.TAGS_EMPTY == 'false'
@@ -721,18 +758,34 @@ jobs:
         shell: bash
         env:
           ALL_TAGS: ${{ steps.meta.outputs.tags }}
+          ACR_TAGS: ${{ steps.meta-acr.outputs.tags }}
         run: |
           TAG_LIST=$(echo "$ALL_TAGS" | xargs)
-          
+          ACR_TAG_LIST=$(echo "$ACR_TAGS" | xargs)
+
           cd ./build-scripts
+
+          # Tag the local <image>:dev build and push it under every given
+          # <registry>/<namespace>/<image>:<tag> reference.
+          push_tags() {
+            for full_tag in $1; do
+              echo "Processing tag: $full_tag"
+              image_name="${full_tag##*/}"
+              image_name="${image_name%:*}"
+              docker tag ${image_name}:dev $full_tag
+              docker push $full_tag
+            done
+          }
+
           echo "Tags to push: $TAG_LIST"
-          for full_tag in $TAG_LIST; do
-            echo "Processing tag: $full_tag"
-            tmp_image_name="${full_tag#*/}"
-            image_name=${tmp_image_name%:*}
-            docker tag ${image_name}:dev $full_tag
-            docker push $full_tag
-          done
+          push_tags "$TAG_LIST"
+
+          if [ "${ACR_ENABLED}" = "true" ]; then
+            echo "ACR tags to push: $ACR_TAG_LIST"
+            push_tags "$ACR_TAG_LIST"
+          else
+            echo "ACR not configured, skipping ACR push."
+          fi
 
   send-cicd-report:
     name: Send CI/CD Report via action-send-mail
