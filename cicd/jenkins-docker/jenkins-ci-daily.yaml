@@ -96,7 +96,7 @@ pipeline {
 
     options {
         timestamps()
-        timeout(time: 5, unit: 'HOURS')
+        timeout(time: 12, unit: 'HOURS')
         buildDiscarder(logRotator(numToKeepStr: '5', artifactNumToKeepStr: '5'))
         giteeConnection('my-gitee')
         // Prevent concurrent builds (shared Docker daemon, container name conflicts)
@@ -730,9 +730,12 @@ void dockerCleanup() {
 // ==========================================================================
 void qcosCleanup() {
     sh """
-    docker rm -f prefect-server redis postgres qcos-sandbox-temp qcos qcos-cli || true
+    docker rm -f prefect-server redis postgres qcos-sandbox-temp qcos qcos-cli qcos-webui || true
     rm -rf /var/log/qcos/*
     rm -rf /var/qcos/db/
     rm -rf /etc/qcos/*
+    sync; echo 1 > /proc/sys/vm/drop_caches || true
+    sync; echo 2 > /proc/sys/vm/drop_caches || true
+    sync; echo 3 > /proc/sys/vm/drop_caches || true
     """
 }
