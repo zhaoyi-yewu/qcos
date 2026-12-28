@@ -35,7 +35,7 @@ namespace qcos {
  * - 含多比特门（无 target_bits）：最大连通分量节点数 >= 电路比特数
  * - 含多比特门（有 target_bits）：target_bits 必须构成单一连通图，
  *   且数量与电路实际使用比特数一致
- * - 深度 <= 200，两比特门数量 <= 200，总门数量 <= 500（分解后）
+ * - 不限制电路深度与门数量
  */
 class CMSSVerifier : public QPUVerifier {
  public:
@@ -82,8 +82,8 @@ class CMSSVerifier : public QPUVerifier {
   /**
    * @brief 深度/门数量校验
    *
-   * 调用基类实现，限值深度 200、两比特门 200、总门数 500（分解后）。
-   * @return true 未超限
+   * CMSS 编译器不限制电路深度与门数量，始终直接通过
+   * @return 恒为 true
    */
   bool check_depth_and_gate_count() const override;
 };

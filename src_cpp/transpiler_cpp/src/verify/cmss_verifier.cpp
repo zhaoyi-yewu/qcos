@@ -98,7 +98,8 @@ bool CMSSVerifier::check_topology() const {
 }
 
 bool CMSSVerifier::check_depth_and_gate_count() const {
-  return QPUVerifier::check_depth_and_gate_count(200, 200, 500);
+  // CMSS compiler does not limit circuit depth or gate count.
+  return true;
 }
 
 }  // namespace qcos

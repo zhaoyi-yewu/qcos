@@ -177,7 +177,7 @@ TEST(CMSSVerifier, TargetBitsDuplicateMiddle_ReturnsFalse) {
   EXPECT_EQ(result.message, "Topology error: duplicate target_bits");
 }
 
-// ============ 深度/门数量校验（MQ02 拓扑，与拓扑结构无关） ============
+// ============ 深度/门数量不限制（MQ02 拓扑，与拓扑结构无关） ============
 
 TEST(CMSSVerifier, Depth_200SequentialGates_Passes) {
   CMSSVerifier verifier(make_mq02_params());
@@ -189,17 +189,14 @@ TEST(CMSSVerifier, Depth_200SequentialGates_Passes) {
   EXPECT_TRUE(verifier.verify(qasm).passed);
 }
 
-TEST(CMSSVerifier, Depth_201SequentialGates_Fails) {
+TEST(CMSSVerifier, Depth_201SequentialGates_Passes) {
   CMSSVerifier verifier(make_mq02_params());
   std::string qasm =
       "OPENQASM 2.0;\n"
       "include \"qelib1.inc\";\n"
       "qreg q[1];\n";
   for (int i = 0; i < 201; ++i) qasm += "h q[0];\n";
-  auto result = verifier.verify(qasm);
-  EXPECT_FALSE(result.passed);
-  EXPECT_EQ(result.message,
-            "Depth error: circuit depth 201 exceeds limit 200");
+  EXPECT_TRUE(verifier.verify(qasm).passed);
 }
 
 TEST(CMSSVerifier, TwoQubitGateCount_200Cz_ReturnsTrue) {
@@ -212,31 +209,24 @@ TEST(CMSSVerifier, TwoQubitGateCount_200Cz_ReturnsTrue) {
   EXPECT_TRUE(verifier.verify(qasm).passed);
 }
 
-TEST(CMSSVerifier, TwoQubitGateCount_201Cz_ReturnsFalse) {
+TEST(CMSSVerifier, TwoQubitGateCount_201Cz_ReturnsTrue) {
   CMSSVerifier verifier(make_mq02_params());
   std::string qasm =
       "OPENQASM 2.0;\n"
       "include \"qelib1.inc\";\n"
       "qreg q[2];\n";
   for (int i = 0; i < 201; ++i) qasm += "cz q[0],q[1];\n";
-  auto result = verifier.verify(qasm);
-  EXPECT_FALSE(result.passed);
-  EXPECT_EQ(result.message,
-            "Gate count error: 201 multi-qubit gates exceed limit 200");
+  EXPECT_TRUE(verifier.verify(qasm).passed);
 }
 
-TEST(CMSSVerifier, TwoQubitGateCount_CcxDecomposesOverLimit_ReturnsFalse) {
+TEST(CMSSVerifier, TwoQubitGateCount_CcxDecomposesOverLimit_ReturnsTrue) {
   CMSSVerifier verifier(make_mq02_params());
   std::string qasm =
       "OPENQASM 2.0;\n"
       "include \"qelib1.inc\";\n"
       "qreg q[3];\n";
   for (int i = 0; i < 40; ++i) qasm += "ccx q[0],q[1],q[2];\n";
-  auto result = verifier.verify(qasm);
-  EXPECT_FALSE(result.passed);
-  EXPECT_EQ(result.message,
-            "Gate count error: 240 two-qubit gates after decomposition exceed "
-            "limit 200");
+  EXPECT_TRUE(verifier.verify(qasm).passed);
 }
 
 TEST(CMSSVerifier, TotalGateCount_500_Passes) {
@@ -251,7 +241,7 @@ TEST(CMSSVerifier, TotalGateCount_500_Passes) {
   EXPECT_TRUE(verifier.verify(qasm).passed);
 }
 
-TEST(CMSSVerifier, TotalGateCount_501_Fails) {
+TEST(CMSSVerifier, TotalGateCount_501_Passes) {
   CMSSVerifier verifier(make_mq02_params());
   std::string qasm =
       "OPENQASM 2.0;\n"
@@ -260,10 +250,7 @@ TEST(CMSSVerifier, TotalGateCount_501_Fails) {
   for (int i = 0; i < 501; ++i) {
     qasm += "h q[" + std::to_string(i % 3) + "];\n";
   }
-  auto result = verifier.verify(qasm);
-  EXPECT_FALSE(result.passed);
-  EXPECT_EQ(result.message,
-            "Gate count error: total gate count exceeds limit 500");
+  EXPECT_TRUE(verifier.verify(qasm).passed);
 }
 
 // ============ MQ02 线性链拓扑（24 比特 Q0-Q23）全场景 ============
