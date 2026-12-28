@@ -356,7 +356,8 @@ SABRE::SABRE(const std::vector<std::pair<int, int>>& coupling_list,
 }
 
 void SABRE::execute(
-    const std::vector<std::shared_ptr<BaseOperation>>& gates_list) {
+    const std::vector<std::shared_ptr<BaseOperation>>& gates_list,
+    const std::vector<int>& initial_l2p) {
   // 1. 分离 measure 门和普通门
   std::vector<std::shared_ptr<BaseOperation>> regular_gates;
   std::vector<std::shared_ptr<Measure>> measure_ops;
@@ -417,31 +418,42 @@ void SABRE::execute(
         return g.operation_type >= OperationType::DOUBLE_QUBIT_OPERATION;
       });
   std::vector<GateOperation> routed_gate_ops;
-  if (!has_2q) {
+  // 调用方传入的 initial_l2p 按输入电路的逻辑位编号索引; 稠密化后需换成
+  // 稠密索引。-1 表示该逻辑位未分配, 由路由阶段补位。
+  std::vector<int> selected_initial_l2p;
+  if (!initial_l2p.empty()) {
+    selected_initial_l2p = did_preprocess_
+                               ? densify_logical_mapping(remap_, initial_l2p)
+                               : initial_l2p;
+  }
+
+  if (!has_2q && selected_initial_l2p.empty()) {
     // 全单比特门: 直接映射
     routed_gate_ops = all_single_qubit_mapping(gate_ops, measure_ops);
   } else {
-    std::vector<int> initial_l2p;
-    if (phy_component_qubits_.size() == 1) {
-      // 单个物理连通分量保持原有 VF2/DenseLayout 初始映射逻辑。
-      if (layout_method_ == "vf2_layout") {
-        initial_l2p =
-            vf2_layout_mapping(gate_ops, coupling_list_, edge_fidelities_,
-                               single_qubit_fidelities_, logic_qubit_num_);
+    if (selected_initial_l2p.empty()) {
+      if (phy_component_qubits_.size() == 1) {
+        // 单个物理连通分量保持原有 VF2/DenseLayout 初始映射逻辑。
+        if (layout_method_ == "vf2_layout") {
+          selected_initial_l2p =
+              vf2_layout_mapping(gate_ops, coupling_list_, edge_fidelities_,
+                                 single_qubit_fidelities_, logic_qubit_num_);
+        }
+        if (selected_initial_l2p.empty()) {
+          selected_initial_l2p = dense_layout_mapping(
+              gate_ops, coupling_list_, edge_fidelities_,
+              single_qubit_fidelities_, logic_qubit_num_, fidelity_weight_);
+        }
+      } else {
+        // 多个物理连通分量 -> 分量级初始映射 + 原有 SABRE 路由。
+        selected_initial_l2p =
+            component_routing::build_component_initial_mapping(
+                gate_ops, coupling_list_, edge_fidelities_,
+                single_qubit_fidelities_, phy_component_qubits_,
+                layout_method_, fidelity_weight_, logic_qubit_num_);
       }
-      if (initial_l2p.empty()) {
-        initial_l2p = dense_layout_mapping(
-            gate_ops, coupling_list_, edge_fidelities_,
-            single_qubit_fidelities_, logic_qubit_num_, fidelity_weight_);
-      }
-    } else {
-      // 多个物理连通分量 -> 分量级初始映射 + 原有 SABRE 路由。
-      initial_l2p = component_routing::build_component_initial_mapping(
-          gate_ops, coupling_list_, edge_fidelities_, single_qubit_fidelities_,
-          phy_component_qubits_, layout_method_, fidelity_weight_,
-          logic_qubit_num_);
     }
-    routed_gate_ops = execute_routing(gate_ops, initial_l2p);
+    routed_gate_ops = execute_routing(gate_ops, selected_initial_l2p);
   }
 
   const std::vector<int>& final_mapping = get_final_mapping();
@@ -543,18 +555,18 @@ int SABRE::get_qubit_num_from_ir(
   return max_logic_id + 1;
 }
 
-void SABRE::extend_l2p_with_unused_qubits(int old_size) {
+void SABRE::fill_unassigned_l2p() {
   int array_size = max_phy_qubit_id_ + 1;
   std::vector<bool> used_phy(array_size, false);
-  for (int i = 0; i < old_size; ++i) {
-    if (cur_l2p_[i] >= 0 && cur_l2p_[i] < array_size)
-      used_phy[cur_l2p_[i]] = true;
+  for (int phy : cur_l2p_) {
+    if (phy >= 0 && phy < array_size) used_phy[phy] = true;
   }
 
   // 收集已分配位的未使用邻居
   std::vector<int> neighbors;
-  for (int i = 0; i < old_size; ++i) {
-    for (int neighbor : adj_list_[cur_l2p_[i]]) {
+  for (int phy : cur_l2p_) {
+    if (phy < 0) continue;
+    for (int neighbor : adj_list_[phy]) {
       if (!used_phy[neighbor]) neighbors.push_back(neighbor);
     }
   }
@@ -562,24 +574,23 @@ void SABRE::extend_l2p_with_unused_qubits(int old_size) {
   neighbors.erase(std::unique(neighbors.begin(), neighbors.end()),
                   neighbors.end());
 
-  int assigned = old_size;
-  for (int phy : neighbors) {
-    if (assigned >= logic_qubit_num_) break;
-    if (!used_phy[phy]) {
-      cur_l2p_[assigned++] = phy;
-      used_phy[phy] = true;
+  // 邻居优先, 其次是耦合图中任意有边的位
+  std::vector<int> free_phy = neighbors;
+  for (int phy = 0; phy < array_size; ++phy) {
+    if (!used_phy[phy] && !adj_list_[phy].empty() &&
+        std::find(free_phy.begin(), free_phy.end(), phy) ==
+            free_phy.end()) {
+      free_phy.push_back(phy);
     }
   }
 
-  // 邻居不够, 从耦合图中找其余未使用位
-  for (int phy = 0; phy < array_size && assigned < logic_qubit_num_; ++phy) {
-    if (!used_phy[phy] && !adj_list_[phy].empty()) {
-      cur_l2p_[assigned++] = phy;
-      used_phy[phy] = true;
-    }
+  size_t next_free = 0;
+  for (int& phy : cur_l2p_) {
+    if (phy != -1) continue;
+    phy = next_free < free_phy.size() ? free_phy[next_free++] : -1;
   }
 
-  if (assigned < logic_qubit_num_) {
+  if (std::find(cur_l2p_.begin(), cur_l2p_.end(), -1) != cur_l2p_.end()) {
     throw std::runtime_error("Not enough physical qubits: need " +
                              std::to_string(logic_qubit_num_) +
                              " but chip has " + std::to_string(array_size));
@@ -677,11 +688,31 @@ std::vector<GateOperation> SABRE::execute_routing(
           (i < static_cast<int>(graph_qubits.size())) ? graph_qubits[i] : i;
     }
   } else {
+    // -1 表示未分配; 其余物理位必须在范围内且互不重复
+    std::vector<bool> used_phy(array_size, false);
+    for (int logical = 0;
+         logical < static_cast<int>(initial_l2p.size()); ++logical) {
+      int phy = initial_l2p[logical];
+      if (phy == -1) continue;
+      if (phy < 0 || phy >= array_size) {
+        throw std::invalid_argument(
+            "initial_l2p[" + std::to_string(logical) + "] = " +
+            std::to_string(phy) + " is outside the physical qubit range [0, " +
+            std::to_string(max_phy_qubit_id_) + "]");
+      }
+      if (used_phy[phy]) {
+        throw std::invalid_argument(
+            "initial_l2p maps two logical qubits to the same physical qubit " +
+            std::to_string(phy));
+      }
+      used_phy[phy] = true;
+    }
+
     cur_l2p_ = initial_l2p;
-    int old_size = static_cast<int>(cur_l2p_.size());
-    cur_l2p_.resize(logic_qubit_num_);
-    if (old_size < logic_qubit_num_) {
-      extend_l2p_with_unused_qubits(old_size);
+    cur_l2p_.resize(logic_qubit_num_, -1);
+    if (std::find(cur_l2p_.begin(), cur_l2p_.end(), -1) !=
+        cur_l2p_.end()) {
+      fill_unassigned_l2p();
     }
   }
   initial_l2p_ = cur_l2p_;
@@ -689,7 +720,9 @@ std::vector<GateOperation> SABRE::execute_routing(
   // physical to logical mapping (-1 = physical qubit holds no logical qubit)
   cur_p2l_.assign(array_size, -1);
   for (int logical = 0; logical < logic_qubit_num_; ++logical) {
-    cur_p2l_[cur_l2p_[logical]] = logical;
+    if (cur_l2p_[logical] >= 0) {
+      cur_p2l_[cur_l2p_[logical]] = logical;
+    }
   }
 
   // list storing the latest node acting on each logical qubit

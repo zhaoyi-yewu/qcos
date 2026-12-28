@@ -355,7 +355,7 @@ def _build_coupling_graph(
 def _run_vf2_search(
     interaction: _InteractionData,
     coupling: _CouplingData,
-    num_logical: int,
+    mapping_size: int,
 ) -> list[int]:
     """Run VF2 subgraph monomorphism search with scoring.
 
@@ -369,8 +369,8 @@ def _run_vf2_search(
     Args:
         interaction: Logical interaction graph and edge counts.
         coupling: Physical coupling graph with error rates.
-        num_logical: Total number of logical qubits (including
-            those not in two-qubit gates).
+        mapping_size: Length of the returned mapping.  Must cover the
+            largest logical qubit ID so sparse IDs can be indexed directly.
 
     Returns:
         Best-scoring logical-to-physical mapping, or empty
@@ -402,7 +402,7 @@ def _run_vf2_search(
 
         if score < best_score:
             best_score = score
-            best_mapping = [-1] * num_logical
+            best_mapping = [-1] * mapping_size
             for int_node in range(interaction.remap.dense_count):
                 orig_logical = interaction.remap.dense_to_orig[int_node]
                 physical = int_to_coupling[int_node]
@@ -414,7 +414,7 @@ def _run_vf2_search(
 def _assign_remaining_qubits(
     mapping: list[int],
     coupling: _CouplingData,
-    num_logical: int,
+    logical_ids: set[int],
     single_qubit_fidelities: list[float],
 ) -> None:
     """Assign unmapped logical qubits to free physical qubits.
@@ -427,7 +427,8 @@ def _assign_remaining_qubits(
         mapping: Mutable logical-to-physical mapping (modified
             in place). Unmapped entries are -1.
         coupling: Physical coupling data with remap.
-        num_logical: Total number of logical qubits.
+        logical_ids: Logical qubit IDs that exist in the circuit.  Only
+            these entries are filled; IDs absent from the circuit keep -1.
         single_qubit_fidelities: Per-physical-qubit 1q fidelity,
             indexed by physical qubit ID.
     """
@@ -449,7 +450,9 @@ def _assign_remaining_qubits(
         )
 
     candidate_idx = 0
-    for logical_idx in range(num_logical):
+    for logical_idx in sorted(logical_ids):
+        if logical_idx >= len(mapping):
+            continue
         if mapping[logical_idx] >= 0:
             continue
         if candidate_idx >= len(candidates):
@@ -521,14 +524,18 @@ def vf2_layout_mapping(
     if num_logical > num_physical:
         return []
 
-    mapping = _run_vf2_search(interaction, coupling, num_logical)
+    # Index by original (possibly sparse) logical IDs; the mapping must be
+    # long enough for the largest ID, not just for the number of qubits.
+    logical_ids = {target for gate in gates_list for target in gate.targets}
+    mapping_size = max([num_logical, *(qubit + 1 for qubit in logical_ids)])
+    mapping = _run_vf2_search(interaction, coupling, mapping_size)
     if not mapping:
         return []
 
     _assign_remaining_qubits(
         mapping,
         coupling,
-        num_logical,
+        logical_ids,
         single_qubit_fidelities,
     )
     restore_physical_ids(mapping, coupling.remap)

@@ -15,10 +15,18 @@
 # See the Mulan PSL v2 for more details.
 # ----------------------------------------------------------------------
 
+import copy
+
 from networkx import Graph
 
 from wy_qcos.common.cmss.base_operation import OperationType
 from wy_qcos.common.cmss.gate_operation import GateOperation
+from wy_qcos.transpiler.cmss.mapping.utils.mapping_utils import (
+    apply_logical_remap,
+    build_logical_remap,
+    densify_logical_mapping,
+    restore_logical_mapping,
+)
 from wy_qcos.transpiler.cmss.mapping.routing.sabre_routing import SABRE
 
 
@@ -79,6 +87,16 @@ def sabre_initial_mapping(
     Returns:
         list[int]: the initial mapping.
     """
+    # SABRE.execute re-indexes a layout by the logical IDs of the gates it
+    # receives.  Densify up front so both passes below and the returned
+    # mapping share one ID space even for sparse logical IDs.
+    remap = build_logical_remap(gates_list, [])
+    if remap.dense_count > 0:
+        gates_list = copy.deepcopy(list(gates_list))
+        apply_logical_remap(gates_list, [], remap)
+        if initial_l2p:
+            initial_l2p = densify_logical_mapping(remap, initial_l2p)
+
     sabre = SABRE(coupling_graph)
     prefix_gates = _extract_two_qubit_layer_prefix(
         gates_list, _INITIAL_MAPPING_PREFIX_LAYERS
@@ -90,4 +108,6 @@ def sabre_initial_mapping(
     # get the initial mapping for original ir
     sabre.execute(reverse_gates, initial_l2p=reverse_mapping)
     mapping = sabre.logic2phy.copy()
+    if remap.dense_count > 0:
+        mapping = restore_logical_mapping(remap, mapping)
     return mapping
