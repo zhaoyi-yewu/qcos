@@ -134,6 +134,10 @@ DEVICE_INFO_SCHEMA = {
                     Optional("t2_star"): Or(int, float),
                     Optional("readout_fidelity_0"): Or(int, float),
                     Optional("readout_fidelity_1"): Or(int, float),
+                    Optional("qubit_name"): str,
+                    Optional("pos_x"): Or(int, float),
+                    Optional("pos_y"): Or(int, float),
+                    Optional("pos_z"): int,
                 }
             ],
             Optional("coupler_metrics"): [
