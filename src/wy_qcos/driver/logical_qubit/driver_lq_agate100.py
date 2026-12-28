@@ -34,4 +34,4 @@ class DriverLqAGate100(DriverLogicalQubitBase):
         self.version = "0.0.1"
         self.alias_name = "逻辑比特 AGate-100 超导驱动"
         self.description = "逻辑比特 AGate-100 超导驱动"
-        self.max_qubits = 101
+        self.max_qubits = 100

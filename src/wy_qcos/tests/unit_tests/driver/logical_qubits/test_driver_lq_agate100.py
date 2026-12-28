@@ -55,4 +55,4 @@ class TestDriverLqAGate100:
         assert driver.version == "0.0.1"
         assert driver.alias_name == "逻辑比特 AGate-100 超导驱动"
         assert driver.description == "逻辑比特 AGate-100 超导驱动"
-        assert driver.max_qubits == 101
+        assert driver.max_qubits == 100

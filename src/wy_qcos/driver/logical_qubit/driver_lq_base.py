@@ -28,7 +28,6 @@ from wy_qcos.common.constant import Constant, HttpMethod
 from wy_qcos.common.errors import BaseException
 from wy_qcos.common.library import _s, Library
 from wy_qcos.device.device import Device
-from wy_qcos.transpiler.cmss.compiler.parser import compile
 from wy_qcos.driver.driver_gate_base import DriverGateBase
 from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit as QCircuit
 from wy_qcos.transpiler.high_performance import OperationType, BaseOperation
@@ -386,6 +385,9 @@ class DriverLogicalQubitBase(DriverGateBase):
             fidelity_2q_values_list.append(qubits_data)
 
         fidelity_1q_values_list = []
+        qubit_coordinates = (cfg.get("topology") or {}).get(
+            "qubit_coordinates", {}
+        )
         for qubit in cfg["properties"]["qubit_metrics"]:
             idx = qubit.get("id")
             single_fidelity = qubit.get("xeb_fidelity", 0.0)
@@ -403,6 +405,17 @@ class DriverLogicalQubitBase(DriverGateBase):
                 "readout_fidelity_0": readout_fidelity_0,
                 "readout_fidelity_1": readout_fidelity_1,
             }
+            qubit_name = str(idx)
+            coordinate = qubit_coordinates.get(qubit_name) or []
+            if len(coordinate) >= 2:
+                qubit_data.update(
+                    {
+                        "qubit_name": qubit_name,
+                        "pos_x": coordinate[0],
+                        "pos_y": coordinate[1],
+                        "pos_z": 1,
+                    }
+                )
             fidelity_1q_values_list.append(qubit_data)
 
         device_running_info["details"] = {}
@@ -481,27 +494,12 @@ class DriverLogicalQubitBase(DriverGateBase):
         src_code = data["source_code"]
         final_layout = data["final_layout_dict"]
         transpile_results = data["transpile_results"]
-        if isinstance(transpile_results, dict):
-            num_qubits, parse_result = compile(src_code)
-            transpile_results = parse_result
-            default_layout = {}
-            if final_layout is None:
-                for i in range(num_qubits):
-                    default_layout[i] = i
-                default_layout_dict = {f"{job_id}": default_layout}
-                final_layout = default_layout_dict
-            else:
-                values = next(iter(final_layout.values()))
-                self.initial_layout = []
-                for key, value in values.items():
-                    self.initial_layout.append(value)
         if final_layout is None:
-            err = {
-                "error_message": "please enable mapping.",
-                "vendor_error_code": None,
-                "vendor_error_message": None,
-            }
-            raise ValueError(err)
+            default_layout = {}
+            for i in range(num_qubits):
+                default_layout[i] = i
+            default_layout_dict = {f"{job_id}": default_layout}
+            final_layout = default_layout_dict
         phys_to_logical = self._phys_to_logical(final_layout)
 
         self.set_progress_by_task(self.TASK_STAGE_START)
@@ -767,18 +765,40 @@ class DriverLogicalQubitBase(DriverGateBase):
             Converted errors
         """
         errors_mapping = {
+            # validation and calibration parameters
             "validation_error": "提交内容不合法，请修改线路参数。",
+            "params_forbidden": "使用了受限的标定参数，请检查参数授权范围。",
+            "params_stale": "参数缓存已过期，SDK 将自动重新提交，请稍后重试。",
             "config_error": "QPU配置数据缺失，请联系管理员。",
+            # hardware execution
             "hardware_error": "QPU运行发生错误，请稍后重试。",
             "readout_error": "读出信号后处理失败，请稍后重试。",
             "timeout_error": "单次任务在QPU侧执行超时，请稍后重试。",
             "internal_error": "未归类的异常。",
             "actor_unavailable": "测控进程暂时失联，请稍后重试。",
+            "cancelled": "任务已被运维手动终止。",
+            # task type and quota
+            "task_type_not_allowed": (
+                "该QPU不支持此任务类型，请换用支持的QPU。"
+            ),
+            "task_quota_exceeded": (
+                "活跃任务数已达配额上限，请等待部分任务完成后再提交。"
+            ),
+            "upstream_cancel_unsupported": (
+                "任务已下发到QPU，当前无法取消，请继续查询任务状态。"
+            ),
+            # idempotency and lock conflict
+            "idempotency_in_flight": (
+                "前一次相同Idempotency-Key的请求仍在处理，请稍后重试。"
+            ),
+            "lock_conflict": "瞬时提交冲突，请稍后重试。",
+            # dispatch stage
             "dispatch_busy": "QPU队列已满，下发被拒，请稍后重试。",
             "dispatch_network": "任务下发时网络错误，请稍后重试。",
             "dispatch_timeout": "下发任务超时，请稍后重试。",
             "dispatch_validation": "QPU拒绝了这个任务，请修改线路参数。",
             "dispatch_unknown": "下发阶段未归类异常。",
+            # poll stage
             "poll_network": "轮询任务状态时出错，请稍后重试。",
             "poll_timeout": "轮询任务状态时出错，请稍后重试。",
             "poll_http_error": "轮询任务状态时出错，请稍后重试。",
@@ -786,13 +806,21 @@ class DriverLogicalQubitBase(DriverGateBase):
             "job_lost": "任务在 QPU上已过期或丢失，请重新提交任务。",
             "qpu_unreachable": "QPU连续多次不可达，请稍后重试。",
             "qpu_unavailable": "QPU切到下线/维护，在途任务失败，请等待恢复。",
+            # billing
+            "insufficient_balance": "余额不足，请先充值后再提交任务。",
         }
         errors_code_mapping = {
-            400: "shots 参数超出允许范围或QPU不可用。",
-            402: "无法提交任务，请联系管理员。",
+            400: "请求参数不合法，或QPU已下线/维护/不支持此任务类型。",
+            401: "认证失败，请检查 API Key 或 Token，必要时重新登录。",
+            402: "余额不足，请先充值后再提交任务。",
+            403: "无权限访问，账号可能已被禁用，请联系管理员。",
+            404: "请求的资源不存在，请核对后端名称。",
             409: "前一次相同Idempotency-Key的请求仍在处理，请稍后重试。",
+            410: "同步任务提交端点已下线，请勿传 use_async=False。",
             413: "Command payload 过大，请拆分批次。",
+            422: "输入或任务配置不符合要求，请检查后重试。",
             429: "提交过于频繁或活跃任务数过多，请稍后重试。",
+            500: "认证服务暂时不可用，请稍后重试。",
             503: "任务队列暂时不可用，请稍后重试。",
         }
         message = str(err)
@@ -804,7 +832,7 @@ class DriverLogicalQubitBase(DriverGateBase):
             if http_code in errors_code_mapping:
                 message = errors_code_mapping[http_code]
             return http_code, message
-        if hasattr(err, "error_type"):
-            if err.error_type in errors_mapping:
-                message = errors_mapping[err.error_type]
+        error_type = getattr(err, "error_type", None)
+        if error_type in errors_mapping:
+            message = errors_mapping[error_type]
         return http_code, message

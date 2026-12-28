@@ -248,6 +248,34 @@ class TestDeviceInfoSchema:
         success, _ = Library.validate_schema(device_info, DEVICE_INFO_SCHEMA)
         assert success is False
 
+    def test_qubit_metrics_coordinates_are_valid(self):
+        """Test acceptance of qubit coordinates, name and level."""
+        device_info = {
+            "status": "online",
+            "details": {
+                "calibration": {
+                    "qubit_metrics": [
+                        {
+                            "qubit_id": 0,
+                            "qubit_name": "0",
+                            "pos_x": 2,
+                            "pos_y": 0,
+                            "pos_z": 1,
+                        },
+                        {
+                            "qubit_id": 1,
+                            "qubit_name": "1",
+                            "pos_x": 1.5,
+                            "pos_y": 2,
+                            "pos_z": 1,
+                        },
+                    ],
+                }
+            },
+        }
+        success, _ = Library.validate_schema(device_info, DEVICE_INFO_SCHEMA)
+        assert success is True
+
     def test_coupler_metrics_missing_qubits_is_invalid(self):
         """Test rejection of coupler metrics without qubits."""
         device_info = {

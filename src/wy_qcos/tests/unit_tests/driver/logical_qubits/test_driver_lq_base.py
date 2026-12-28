@@ -39,6 +39,7 @@ from wy_qcos.transpiler.high_performance import (
     CZ,
     OperationType,
 )
+from wy_qcos.common.args_schema import DEVICE_INFO_SCHEMA
 from wy_qcos.common.constant import Constant
 from wy_qcos.common.library import _s
 from wy_qcos.device.device import Device
@@ -540,6 +541,7 @@ class TestDriverLogicalQubit:
         cfg = {
             "qubits": 5,
             "status": "active",
+            "topology": {"qubit_coordinates": {"0": [2, 0]}},
             "properties": {
                 "last_update": "2026-08-14 06:00:00",
                 "qubit_metrics": [
@@ -581,12 +583,74 @@ class TestDriverLogicalQubit:
         assert "qubit_metrics" in info["details"]["calibration"]
         qubit_metrics = info["details"]["calibration"]["qubit_metrics"]
         assert qubit_metrics[0]["t2_star"] == 12.0
+        assert qubit_metrics[0]["qubit_name"] == "0"
+        assert qubit_metrics[0]["pos_x"] == 2
+        assert qubit_metrics[0]["pos_y"] == 0
+        assert qubit_metrics[0]["pos_z"] == 1
+        success, _ = Library.validate_schema(
+            info, DEVICE_INFO_SCHEMA, allow_none=True
+        )
+        assert success is True
         assert "coupler_metrics" in info["details"]["calibration"]
         assert info["details"]["vendor_job_count"] == {
             "queued": 2,
             "running": 1,
             "total": 3,
         }
+
+    @patch("wy_qcos.common.library.Library.call_http_api")
+    @patch.object(DriverLogicalQubitBase, "get_device_info")
+    def test_fetch_running_info_qubit_coordinates(
+        self, mock_get_device_info, mock_call_http
+    ):
+        """Test qubit coordinates and level in running device info."""
+        driver = DriverLogicalQubitBase()
+        driver.token = _s("tok")
+        driver.url = "http://test.example.com"
+        driver.qpu_name = "qz01"
+        cfg = {
+            "qubits": 3,
+            "status": "active",
+            "topology": {"qubit_coordinates": {"0": [2, 0], "1": [1, 2]}},
+            "properties": {
+                "qubit_metrics": [{"id": idx} for idx in range(3)],
+                "coupler_metrics": [],
+            },
+        }
+        mock_get_device_info.return_value = (True, None, cfg)
+        mock_response = Mock()
+        mock_response.json.return_value = {
+            "qz01": {"queued": 0, "running": 0, "total_pending": 0}
+        }
+        mock_call_http.return_value = (200, "ok", "", mock_response)
+
+        info = driver.fetch_running_info()
+
+        metrics = info["details"]["calibration"]["qubit_metrics"]
+        assert metrics[0] == {
+            "qubit_id": 0,
+            "qubit_name": "0",
+            "pos_x": 2,
+            "pos_y": 0,
+            "pos_z": 1,
+        }
+        assert metrics[1] == {
+            "qubit_id": 1,
+            "qubit_name": "1",
+            "pos_x": 1,
+            "pos_y": 2,
+            "pos_z": 1,
+        }
+        success, _ = Library.validate_schema(
+            info, DEVICE_INFO_SCHEMA, allow_none=True
+        )
+        assert success is True
+
+        del cfg["topology"]
+        info = driver.fetch_running_info()
+
+        metrics = info["details"]["calibration"]["qubit_metrics"]
+        assert all("qubit_name" not in item for item in metrics)
 
     @patch.object(DriverLogicalQubitBase, "get_device_info")
     def test_fetch_running_info_device_failure(self, mock_get_device_info):
