@@ -501,6 +501,11 @@ class DriverLogicalQubitBase(DriverGateBase):
                 default_layout[i] = i
             default_layout_dict = {f"{job_id}": default_layout}
             final_layout = default_layout_dict
+        else:
+            values = next(iter(final_layout.values()))
+            self.initial_layout = []
+            for key, value in values.items():
+                self.initial_layout.append(value)
         phys_to_logical = self._phys_to_logical(final_layout)
 
         self.set_progress_by_task(self.TASK_STAGE_START)
