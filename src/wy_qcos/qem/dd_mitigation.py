@@ -45,17 +45,29 @@ logger = logging.getLogger(__name__)
 XY4_PULSES = ["x", "y", "x", "y"]
 CPMG_PULSES = ["x", "x"]
 XX_PULSES = ["x", "x"]
+YY_PULSES = ["y", "y"]
 XY8_PULSES = ["x", "y", "x", "y", "y", "x", "y", "x"]
 XXYX_PULSES = ["x", "x", "y", "x"]
 
 # Supported named sequences (alias -> canonical pulse list).
 _DD_SEQUENCES: dict[str, list[str]] = {
     "XX": XX_PULSES,
+    "YY": YY_PULSES,
     "CPMG": CPMG_PULSES,
     "XY4": XY4_PULSES,
     "XY8": XY8_PULSES,
     "XXYX": XXYX_PULSES,
 }
+
+# Minimum delay duration (SECONDS) a device will accept. Superconducting
+# backends reject sub-grid delays — quafu parses the ``delay(duration)``
+# QASM argument in seconds and raises "delay duration has reached the
+# hardeare limit" for delays below its hardware grid. 1e-9 (1ns) is the
+# default grid; fieldqkit uses an even finer 0.1ns grid (GRID_NS=0.1 ->
+# 1e-10s). Every free-evolution delay emitted by generate_dd_sequence is
+# quantised up to the configured ``delay_grid`` (defaulting to this value);
+# windows too small to fit grid-sized delays are skipped.
+MIN_DELAY_DURATION = 1e-9
 
 
 def udd_pulses(n: int) -> list[str]:
@@ -111,7 +123,7 @@ def detect_idle_windows(
     Args:
         operations: List of gate operations in the circuit.
         num_qubits: Number of qubits.
-        gate_times: Mapping from gate name to duration in microseconds.
+        gate_times: Mapping from gate name to duration in seconds.
         include_trailing: Also emit the idle window from each qubit's
             last gate up to the circuit end (max clock).  mitiq only
             fills idle time *before* a measurement, so the default is
@@ -168,70 +180,151 @@ def detect_idle_windows(
     return idle_windows
 
 
+def _quantize_delay(duration: float, grid: float) -> float:
+    """Round a delay duration up to the next multiple of ``grid``.
+
+    Hardware rejects delays below its minimum time grid (quafu raises
+    ``delay duration has reached the hardeare limit`` for sub-grid
+    delays). Quantising to the grid guarantees every emitted delay is
+    representable on the device.
+    """
+    if grid <= 0:
+        return duration
+    n = max(1, int(round(duration / grid)))
+    return n * grid
+
+
 def generate_dd_sequence(
     idle_duration: float,
     sequence: str,
     gate_times: dict[str, float],
     qubit: int,
+    *,
+    max_blocks: int | None = 1,
 ) -> list[BaseOperation]:
     """Generate a DD pulse sequence filling an idle window.
 
     The window is bookended by free-evolution delays, with the pulse axes
-    determined by the chosen ``sequence``.  Named sequences (XX, CPMG,
+    determined by the chosen ``sequence``.  Named sequences (XX, YY, CPMG,
     XY4, XY8, XXYX) distribute their pulses at *equal* spacing (CPMG
     convention); ``UDDn`` uses the Uhrig non-uniform spacing
     ``t_k = sin^2(k*pi/(2*(n+1)))``, which suppresses dephasing to n-th
     order.
 
+    When ``max_blocks`` is ``None`` or an int ``> 1`` and the window is
+    large enough, the pulse sequence is repeated to fill the window with
+    as many blocks as fit (mitiq ``repeated_rule`` / fieldqkit
+    ``n_dd = idle // (t1g*seq_len)``).  More pulses in a long idle window
+    means stronger decoherence suppression; the single-block case
+    (``max_blocks == 1``) is the legacy behaviour.  UDD uses non-uniform
+    spacing and is never repeated.
+
+    Each free-evolution delay is quantised to the device's minimum delay
+    grid (``gate_times["delay_grid"]``, default ``MIN_DELAY_DURATION``).
+    A window that cannot fit its pulses plus grid-sized delays is
+    skipped (returns ``[]``) rather than emitting sub-grid delays that
+    the hardware rejects.
+
     Args:
-        idle_duration: Duration of the idle window in microseconds.
-        sequence: One of "XX", "CPMG", "XY4", "XY8", "XXYX", or
+        idle_duration: Duration of the idle window in seconds.
+        sequence: One of "XX", "YY", "CPMG", "XY4", "XY8", "XXYX", or
             "UDD<n>" (e.g. "UDD8") for n-th-order Uhrig DD.
         gate_times: Gate duration mapping; uses "x" or "default".
+            Optional "delay_grid" sets the hardware minimum delay grid.
         qubit: Target qubit index.
+        max_blocks: Maximum number of sequence-block repetitions.
+            ``1`` (default) = single block (legacy behaviour).
+            ``None`` = fill the window with as many blocks as fit.
+            An int ``> 1`` enables multi-block fill, capped at the value.
 
     Returns:
-        List of operations (Delay + pi-pulses) spanning the window, or an
-        empty list if the window is too short to hold the pulses.
+        List of operations (Delay + pi-pulses) spanning the window, or
+        an empty list if the window is too short to hold the pulses.
     """
     pulses = _resolve_sequence(sequence)
     n = len(pulses)
-    pulse_duration = gate_times.get("x", gate_times.get("default", 0.02))
+    pulse_duration = gate_times.get("x", gate_times.get("default", 8e-8))
     total_pulse_time = n * pulse_duration
+    # Hardware minimum delay grid. Sub-grid delays are rejected by quafu
+    # with "delay duration has reached the hardeare limit".
+    delay_grid = gate_times.get("delay_grid", MIN_DELAY_DURATION)
 
     if idle_duration <= total_pulse_time:
         return []
 
-    idle_duration - total_pulse_time
+    is_udd = sequence.upper().startswith("UDD")
+
+    # Decide how many sequence blocks to repeat.  UDD spacing is
+    # non-uniform and is not repeated.  For uniform sequences, one block
+    # occupies at least n pulses + (n+1) grid delays; fit as many as the
+    # window allows, capped by max_blocks.
+    if is_udd or max_blocks == 1:
+        n_blocks = 1
+    else:
+        block_min = total_pulse_time + (n + 1) * delay_grid
+        if block_min <= 0:
+            n_blocks = 1
+        else:
+            n_blocks = max(1, int(idle_duration // block_min))
+            if max_blocks is not None:
+                n_blocks = min(n_blocks, int(max_blocks))
+
+    total_pulses = n * n_blocks
+    all_pulse_time = total_pulses * pulse_duration
+    full_pulses = pulses * n_blocks
 
     # Pulse *centres* relative to window start, as a fraction of the
-    # total window.  Equal spacing for named sequences; Uhrig spacing for
-    # UDD.  mitiq places the k-th pulse centre at the k-th fraction.
-    if sequence.upper().startswith("UDD"):
+    # total window.  Equal spacing for named sequences (over all pulses
+    # of all blocks); Uhrig spacing for UDD (single block only).
+    if is_udd:
         order = n
         centres_frac = [
             (np.sin(np.pi * k / (2 * (order + 1)))) ** 2
             for k in range(1, order + 1)
         ]
     else:
-        centres_frac = [(k + 0.5) / n for k in range(n)]
+        centres_frac = [(k + 0.5) / total_pulses for k in range(total_pulses)]
 
     # Convert centre fractions to absolute times within the window, then
     # interleave Delay + pulse so the emitted op stream reproduces them.
     centres = [c * idle_duration for c in centres_frac]
-    ops: list[BaseOperation] = []
+    raw_delays: list[float] = []
     prev_edge = 0.0
-    for k, gate_name in enumerate(pulses):
+    for k in range(total_pulses):
         pulse_start = centres[k] - pulse_duration / 2.0
         pre_delay = pulse_start - prev_edge
+        raw_delays.append(max(0.0, pre_delay))
+        prev_edge = pulse_start + pulse_duration
+    trailing = idle_duration - prev_edge
+    raw_delays.append(max(0.0, trailing))
+
+    # Quantise each free-evolution delay to the hardware grid. Every
+    # non-zero delay is bumped up to at least one grid unit so the device
+    # accepts it; a zero delay (pulses touching) emits no Delay op.
+    quantised = [
+        _quantize_delay(d, delay_grid) if d > 1e-12 else 0.0
+        for d in raw_delays
+    ]
+    # If quantisation expanded the sequence beyond the window, retry as a
+    # single block before giving up: a multi-block layout has finer
+    # delays that are more vulnerable to grid inflation.
+    total_dd_time = sum(quantised) + all_pulse_time
+    if total_dd_time > idle_duration + 1e-9:
+        if n_blocks > 1:
+            return generate_dd_sequence(
+                idle_duration, sequence, gate_times, qubit, max_blocks=1
+            )
+        return []
+
+    ops: list[BaseOperation] = []
+    for k, gate_name in enumerate(full_pulses):
+        pre_delay = quantised[k]
         if pre_delay > 0:
             ops.append(_make_delay(pre_delay, qubit))
         ops.append(_make_gate(gate_name, qubit))
-        prev_edge = pulse_start + pulse_duration
     # trailing free evolution
-    trailing = idle_duration - prev_edge
-    if trailing > 1e-12:
-        ops.append(_make_delay(trailing, qubit))
+    if quantised[-1] > 1e-12:
+        ops.append(_make_delay(quantised[-1], qubit))
     return ops
 
 
@@ -247,9 +340,20 @@ def _resolve_sequence(sequence: str) -> list[str]:
             ) from exc
         return udd_pulses(order)
     if name in _DD_SEQUENCES:
-        return list(_DD_SEQUENCES[name])
-    logger.warning("Unknown DD sequence '%s', using XY4", sequence)
-    return list(XY4_PULSES)
+        pulses = list(_DD_SEQUENCES[name])
+    else:
+        logger.warning("Unknown DD sequence '%s', using XY4", sequence)
+        pulses = list(XY4_PULSES)
+    # Non-UDD sequences must be a net identity (even pulse count) so DD
+    # does not flip the logical state. mitiq verifies this with a matrix
+    # product up to global phase; the even-length invariant is the cheap
+    # equivalent for X/Y pi-pulse sequences.
+    if len(pulses) % 2 != 0:
+        raise ValueError(
+            f"DD sequence '{sequence}' has an odd number of pulses "
+            f"({len(pulses)}); a non-UDD sequence must be a net identity."
+        )
+    return pulses
 
 
 def _make_delay(duration: float, qubit: int) -> Delay:
@@ -263,13 +367,17 @@ def insert_dd_into_circuit(
     circuit: QuantumCircuit,
     sequence: str = "XY4",
     gate_times: dict[str, float] | None = None,
+    max_blocks: int | None = 1,
 ) -> tuple[QuantumCircuit, dict[str, Any]]:
     """Insert DD sequences into idle windows of a circuit.
 
     Args:
         circuit: The transpiled quantum circuit.
-        sequence: "XY4" or "CPMG".
+        sequence: "XY4", "CPMG", "XY8", "XXYX", "XX", "YY" or "UDD<n>".
         gate_times: Gate duration mapping. If None, DD is skipped.
+        max_blocks: Max sequence-block repetitions per window.
+            ``1`` (default) = single block; ``None`` = fill the window;
+            int ``> 1`` = fill capped at the value.
 
     Returns:
         Tuple of (new_circuit_with_dd, metadata).
@@ -282,8 +390,19 @@ def insert_dd_into_circuit(
     num_qubits = circuit.num_qubits
     idle_windows = detect_idle_windows(operations, num_qubits, gate_times)
 
-    min_pulse_time = gate_times.get("x", gate_times.get("default", 0.02))
-    min_idle = 4 * min_pulse_time
+    min_pulse_time = gate_times.get("x", gate_times.get("default", 8e-8))
+    # The pre-filter threshold must match the actual sequence length, not
+    # a fixed 4-pulse assumption: CPMG/XX (2 pulses) can fill windows far
+    # shorter than XY4 (4) needs. generate_dd_sequence re-checks the exact
+    # fit, so this is just a cheap early prune.
+    num_pulses = len(_resolve_sequence(sequence))
+    # Each free-evolution delay is quantised to the device delay grid
+    # (gate_times["delay_grid"], default MIN_DELAY_DURATION). A window
+    # must hold the pulses *and* at least one grid unit of delay between
+    # each pulse pair, otherwise generate_dd_sequence skips it; mirror
+    # that here to avoid a wasted call.
+    delay_grid = gate_times.get("delay_grid", MIN_DELAY_DURATION)
+    min_idle = num_pulses * min_pulse_time + (num_pulses + 1) * delay_grid
 
     dd_insertions: dict[int, list[tuple[float, list[BaseOperation]]]] = {
         q: [] for q in range(num_qubits)
@@ -294,7 +413,11 @@ def insert_dd_into_circuit(
         for window in windows:
             if window["duration"] >= min_idle:
                 dd_ops = generate_dd_sequence(
-                    window["duration"], sequence, gate_times, q
+                    window["duration"],
+                    sequence,
+                    gate_times,
+                    q,
+                    max_blocks=max_blocks,
                 )
                 if dd_ops:
                     dd_insertions[q].append((window["start"], dd_ops))
@@ -433,20 +556,29 @@ class DDMitigation(MitigationBase):
         self,
         sequence: str = "XY4",
         gate_times: dict[str, float] | None = None,
+        max_blocks: int | None = 1,
     ):
         """Initialize DD mitigation.
 
         Args:
-            sequence: "XY4" or "CPMG".
-            gate_times: Gate duration mapping in microseconds.
+            sequence: "XY4", "CPMG", "XY8", "XXYX", "XX", "YY" or "UDD<n>".
+            gate_times: Gate duration mapping in seconds.
+            max_blocks: Max sequence-block repetitions per idle window.
+                ``1`` (default) = single block (legacy); ``None`` = fill
+                the window with as many blocks as fit; int ``> 1`` caps
+                the repetition count.
         """
         super().__init__("dd")
         self._sequence = sequence
         self._gate_times = gate_times
+        self._max_blocks = max_blocks
 
     def set_config(self, config: dict[str, Any]) -> None:
         super().set_config(config)
         self._sequence = config.get("sequence", self._sequence)
+        if "max_blocks" in config:
+            mb = config["max_blocks"]
+            self._max_blocks = None if mb is None else int(mb)
 
     def validate_device(self, device_config: dict[str, Any]) -> tuple:
         gate_times = device_config.get("gate_times")
@@ -478,7 +610,7 @@ class DDMitigation(MitigationBase):
         """
         gate_times = self._gate_times or self._config.get("gate_times")
         new_circuit, dd_metadata = insert_dd_into_circuit(
-            circuit, self._sequence, gate_times
+            circuit, self._sequence, gate_times, self._max_blocks
         )
         return [
             {
