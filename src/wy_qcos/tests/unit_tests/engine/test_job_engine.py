@@ -2534,9 +2534,10 @@ class TestRunMitigationVariants:
         })
 
         driver = Mock()
-        driver.get_results.side_effect = (
-            lambda job_id, index: {"00": 500, "11": 500}
-        )
+        driver.get_results.side_effect = lambda job_id, index: {
+            "00": 500,
+            "11": 500,
+        }
 
         results = _run_mitigation_variants(
             mgr,
@@ -2655,9 +2656,10 @@ class TestRunMitigationVariants:
         driver.get_default_data_type.return_value = (
             DriverBase.DATA_TYPE_GATE_SEQUENCE
         )
-        driver.get_results.side_effect = (
-            lambda job_id, index: {"00": 500, "11": 500}
-        )
+        driver.get_results.side_effect = lambda job_id, index: {
+            "00": 500,
+            "11": 500,
+        }
 
         job_info = {
             "data": {

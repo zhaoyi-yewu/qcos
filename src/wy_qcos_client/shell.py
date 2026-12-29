@@ -2376,7 +2376,7 @@ class SubmitJob(Command):
             dest="qem_options",
             type=str,
             default=None,
-            help='Error mitigation options (JSON string), e.g. '
+            help="Error mitigation options (JSON string), e.g. "
             '\'{"zne": {"enabled": true, "scale_factors": [1, 2, 3]}}\'. '
             "Techniques: readout, zne, dd",
         )
