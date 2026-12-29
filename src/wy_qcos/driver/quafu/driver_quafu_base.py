@@ -346,14 +346,16 @@ class DriverQuafuBase(DriverGateBase):
         logger.info("5. normalize results")
         raw_results, mitigated_counts = self.convert_results(_results)
 
-        enable_raw_results = self.driver_options.get("enable_raw_results", False)
+        enable_raw_results = self.driver_options.get(
+            "enable_raw_results", False
+        )
         raw_results = None
         if enable_raw_results:
             raw_results = _results
         self.set_results(
             job_id,
             data_index,
-            results=results,
+            results=mitigated_counts,
             raw_results=raw_results,
             result_type=Constant.RESULT_TYPE_SAMPLING,
         )
@@ -370,7 +372,8 @@ class DriverQuafuBase(DriverGateBase):
         repeat, remainder = divmod(shots, cls.shots_per_repeat)
         if repeat < 1 or remainder:
             raise ValueError(
-                "Quafu shots must be a positive multiple of " f"{cls.shots_per_repeat}"
+                "Quafu shots must be a positive multiple of "
+                f"{cls.shots_per_repeat}"
             )
         return repeat
 
@@ -417,7 +420,8 @@ class DriverQuafuBase(DriverGateBase):
 
         if not isinstance(status, str) or not status:
             raise ValueError(
-                f"Invalid Quafu task status response for {task_id}: " f"{response!r}"
+                f"Invalid Quafu task status response for {task_id}: "
+                f"{response!r}"
             )
 
         expected_statuses = (
@@ -456,10 +460,14 @@ class DriverQuafuBase(DriverGateBase):
 
             if isinstance(response, dict):
                 error_detail = (
-                    error_detail or response.get("error") or response.get("message")
+                    error_detail
+                    or response.get("error")
+                    or response.get("message")
                 )
             if not error_detail and result_fetch_error:
-                error_detail = f"failed to fetch remote result: {result_fetch_error}"
+                error_detail = (
+                    f"failed to fetch remote result: {result_fetch_error}"
+                )
             suffix = f": {error_detail}" if error_detail else ""
             raise ValueError(
                 f"Quafu task {task_id} failed with status {status}{suffix}"
@@ -528,6 +536,7 @@ class DriverQuafuBase(DriverGateBase):
                 if total_shots > 0 and corrected_sum > 0:
                     scale = total_shots / corrected_sum
                     mitigated = {
-                        k: max(0, int(round(v * scale))) for k, v in corrected.items()
+                        k: max(0, int(round(v * scale)))
+                        for k, v in corrected.items()
                     }
         return raw, mitigated
