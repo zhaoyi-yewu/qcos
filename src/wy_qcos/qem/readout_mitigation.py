@@ -25,6 +25,7 @@ measurement probabilities.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 from collections.abc import Sequence
 
@@ -47,6 +48,14 @@ from wy_qcos.qem.utils import (
 logger = logging.getLogger(__name__)
 
 MAX_GLOBAL_MATRIX_QUBITS = 15
+
+# 2x2 identity confusion matrix. Used as a passthrough for qubits
+# without a healthy cached matrix (uncalibrated or bad/denied), so a
+# tensored mitigation built over several qubits still corrects the
+# healthy ones instead of falling back for the whole circuit. The
+# identity is both row- and column-stochastic, so it is neutral under
+# either confusion-matrix convention.
+IDENTITY_CONFUSION = np.eye(2)
 
 
 def build_local_confusion_matrix(
@@ -265,24 +274,31 @@ class ReadoutMitigation(MitigationBase):
     def __init__(
         self,
         calibration_shots: int = 8192,
-        cache_ttl: int = 43200,
+        cache_ttl: int = 3600,
         max_correction_threshold: float = 0.30,
+        cache_dir: str | None = None,
     ):
         """Initialize readout mitigation.
 
         Args:
             calibration_shots: Number of shots for calibration circuits.
-            cache_ttl: Calibration cache time-to-live in seconds.
+            cache_ttl: Calibration cache time-to-live in seconds. 3600 (1h)
+                by default -- quafu readout characteristics drift on an
+                hourly timescale, so longer TTLs cause stale calibration
+                that under-corrects.
             max_correction_threshold: Safety threshold (0-1). If the
                 pseudo-inverse shifts any probability by more than this
                 fraction, REM treats the correction as noise amplification
                 and falls back to the raw counts for that circuit. 0.30 by
                 default; set to 0 to disable the guard.
+            cache_dir: Directory for the on-disk readout calibration
+                cache. None disables caching (re-calibrate every run).
         """
         super().__init__("readout")
         self._calibration_shots = calibration_shots
         self._cache_ttl = cache_ttl
         self._max_correction_threshold = max_correction_threshold
+        self._cache_dir = cache_dir
         self._calibration_data: dict[str, Any] | None = None
 
     def set_config(self, config: dict[str, Any]) -> None:
@@ -295,6 +311,8 @@ class ReadoutMitigation(MitigationBase):
             self._max_correction_threshold = float(
                 config["max_correction_threshold"]
             )
+        if "cache_dir" in config and config["cache_dir"]:
+            self._cache_dir = config["cache_dir"]
 
     def needs_calibration(self) -> bool:
         return True
@@ -338,6 +356,197 @@ class ReadoutMitigation(MitigationBase):
                     "shots": self._calibration_shots,
                 })
         return circuits
+
+    def plan_calibration(
+        self,
+        measured_phy: list[int],
+        num_qubits: int,
+        chip_name: str | None = None,
+    ) -> dict[str, Any]:
+        r"""Decide which physical qubits need confusion-matrix calibration.
+
+        Consults the on-disk cache first; only qubits without a fresh
+        cached matrix are scheduled for re-calibration. The calibration
+        circuits mirror the workload circuit's structure exactly — same
+        register width, the SAME measured physical qubits measured in the
+        same order — so the returned counts' bit order is unambiguous and
+        each qubit's marginal comes from its own bit position.
+
+        Args:
+            measured_phy: Physical qubit indices measured by the workload
+                circuit (sorted, physical numbering).
+            num_qubits: Register width of the workload circuit (>= max
+                of measured_phy + 1).
+            chip_name: Chip name for cache scoping.
+
+        Returns:
+            Plan dict:
+              - "cached": {qubit: 2x2 matrix} fresh from cache.
+              - "missing": physical qubits to re-calibrate.
+              - "circuits": list of calibration circuit descriptors,
+                one all-\|0> and one all-\|1> preparation over the missing
+                qubits (empty when everything is cached).
+              - "bit_pos": {qubit: bit index} of each missing qubit in
+                the calibration circuits' returned bitstrings.
+        """
+        cached, missing = self.load_cached_calibration(
+            list(measured_phy), chip_name
+        )
+        circuits: list[dict[str, Any]] = []
+        bit_pos: dict[int, int] = {}
+        if missing:
+            for prepared_state in ("0", "1"):
+                qc = QuantumCircuit(num_qubits, num_qubits)
+                if prepared_state == "1":
+                    for q in missing:
+                        qc.append(
+                            GateOperation(
+                                "x",
+                                targets=[q],
+                                operation_type=(
+                                    OperationType.SINGLE_QUBIT_OPERATION.value
+                                ),
+                            )
+                        )
+                for q in missing:
+                    qc.append(Measure(targets=[q]))
+                circuits.append({
+                    "prepared_state": prepared_state,
+                    "circuit": qc,
+                    "qubits": list(missing),
+                    "shots": self._calibration_shots,
+                })
+            # Measure order == sorted(missing); quafu returns the
+            # little-endian bitstring flipped to big-endian, so bit
+            # index i corresponds to measured_phy[i].
+            bit_pos = {q: i for i, q in enumerate(missing)}
+        return {
+            "cached": cached,
+            "missing": missing,
+            "circuits": circuits,
+            "bit_pos": bit_pos,
+        }
+
+    @staticmethod
+    def extract_calibration_marginals(
+        counts_by_state: dict[str, dict[str, int]],
+        missing_qubits: list[int],
+        bit_pos: dict[int, int],
+    ) -> dict[int, dict[str, dict[str, int]]]:
+        r"""Extract per-qubit marginals from calibration counts.
+
+        Args:
+            counts_by_state: {"0"|"1": counts} — measured counts of the
+                all-\|0> / all-\|1> calibration circuits, big-endian
+                (the i-th measured qubit is the i-th char from the left).
+            missing_qubits: Physical qubits the circuits calibrated.
+            bit_pos: {qubit: bit index} — the index of the qubit in the
+                circuits' measure order (0 = first measured).
+
+        Returns:
+            {qubit: {"0": {"0": n, "1": m}, "1": {...}}} — per qubit the
+            marginal single-qubit counts for each prepared state, ready
+            for ``process_calibration_results``.
+        """
+        cal_res: dict[int, dict[str, dict[str, int]]] = {}
+        for phys_q in missing_qubits:
+            pos = bit_pos.get(phys_q)
+            if pos is None:
+                continue
+            per_q = {}
+            for prepared_state, counts in counts_by_state.items():
+                single = {"0": 0, "1": 0}
+                for bs, cnt in (counts or {}).items():
+                    # Collected counts are big-endian over the measure
+                    # order: char i from the left = the i-th measured
+                    # qubit (the little-endian platform string is
+                    # flipped once, at collection).
+                    ch = bs[pos] if pos < len(bs) else "0"
+                    single[ch] = single.get(ch, 0) + cnt
+                per_q[prepared_state] = single
+            cal_res[phys_q] = per_q
+        return cal_res
+
+    def load_cached_calibration(
+        self, target_qubits: list[int], chip_name: str | None
+    ) -> tuple[dict[int, np.ndarray], list[int]]:
+        """Return fresh cached confusion matrices and the missing qubits.
+
+        Args:
+            target_qubits: Physical qubit indices to look up.
+            chip_name: Chip name for cache scoping.
+
+        Returns:
+            (cached, missing) where ``cached`` maps qubit -> 2x2 array
+            for entries still within TTL, and ``missing`` lists the
+            qubits that are stale or absent and need re-calibration.
+            Returns ``({}, list(target_qubits))`` when caching is
+            disabled.
+        """
+        if not self._cache_dir:
+            return {}, list(target_qubits)
+        from wy_qcos.qem.calibration_cache import (
+            cache_file,
+            cache_is_fresh,
+            load_timestamped_payload,
+        )
+        from datetime import datetime, timezone
+
+        path = cache_file(Path(self._cache_dir), chip_name=chip_name)
+        timestamps, per_qubit = load_timestamped_payload(
+            path, payload_key="per_qubit_confusion"
+        )
+        now = datetime.now(timezone.utc)
+        cached: dict[int, np.ndarray] = {}
+        missing: list[int] = []
+        for q in target_qubits:
+            ts_str = timestamps.get(str(q))
+            mat = per_qubit.get(str(q))
+            if (
+                ts_str is not None
+                and mat is not None
+                and cache_is_fresh(
+                    ts_str, now=now, ttl_seconds=self._cache_ttl
+                )
+            ):
+                cached[q] = np.asarray(mat, dtype=float)
+            else:
+                missing.append(q)
+        return cached, missing
+
+    def save_calibration_cache(
+        self,
+        per_qubit_confusion: dict[int, np.ndarray],
+        chip_name: str | None,
+    ) -> None:
+        """Persist per-qubit confusion matrices to the disk cache.
+
+        Merges with existing cache entries (other qubits untouched).
+        No-op when caching is disabled.
+        """
+        if not self._cache_dir:
+            return
+        from wy_qcos.qem.calibration_cache import (
+            cache_file,
+            load_timestamped_payload,
+            save_timestamped_payload,
+        )
+        from datetime import datetime, timezone
+
+        path = cache_file(Path(self._cache_dir), chip_name=chip_name)
+        timestamps, per_qubit = load_timestamped_payload(
+            path, payload_key="per_qubit_confusion"
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        for q, mat in per_qubit_confusion.items():
+            timestamps[str(q)] = now
+            per_qubit[str(q)] = np.asarray(mat, dtype=float).tolist()
+        save_timestamped_payload(
+            path,
+            payload_key="per_qubit_confusion",
+            timestamps=timestamps,
+            payload=per_qubit,
+        )
 
     def process_calibration_results(
         self,

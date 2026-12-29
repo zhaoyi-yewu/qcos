@@ -459,3 +459,128 @@ class TestReadoutPostprocessEdgeCases:
         output = rem.postprocess(results, num_qubits=1, target_qubits=[0])
         variant = output["metadata"]["variants"][0]
         assert variant["applied"] is True
+
+
+class TestReadoutCalibrationCache:
+    """Test the on-disk readout calibration cache."""
+
+    def test_disabled_cache_returns_all_missing(self):
+        rem = ReadoutMitigation(cache_dir=None)
+        cached, missing = rem.load_cached_calibration([1, 7], "Dongling")
+        assert cached == {}
+        assert missing == [1, 7]
+
+    def test_save_then_load_hit(self, tmp_path):
+        rem = ReadoutMitigation(cache_dir=str(tmp_path), cache_ttl=43200)
+        cm1 = np.array([[0.92, 0.08], [0.08, 0.92]])
+        cm7 = np.array([[0.55, 0.45], [0.45, 0.55]])
+        rem.save_calibration_cache({1: cm1, 7: cm7}, "Dongling")
+        cached, missing = rem.load_cached_calibration([1, 7, 8], "Dongling")
+        assert sorted(cached.keys()) == [1, 7]
+        assert missing == [8]
+        assert np.allclose(cached[1], cm1)
+        assert np.allclose(cached[7], cm7)
+
+    def test_stale_entry_is_missing(self, tmp_path):
+        rem = ReadoutMitigation(cache_dir=str(tmp_path), cache_ttl=0)
+        cm = np.array([[0.9, 0.1], [0.1, 0.9]])
+        rem.save_calibration_cache({1: cm}, "Dongling")
+        # TTL=0 -> immediately stale
+        cached, missing = rem.load_cached_calibration([1], "Dongling")
+        assert cached == {}
+        assert missing == [1]
+
+    def test_cache_dir_via_set_config(self, tmp_path):
+        rem = ReadoutMitigation()
+        rem.set_config({
+            "enabled": True,
+            "cache_dir": str(tmp_path),
+            "cache_ttl": 100,
+        })
+        assert rem._cache_dir == str(tmp_path)
+        assert rem._cache_ttl == 100
+
+
+class TestPlanCalibration:
+    """Test the module-driven calibration planning entry."""
+
+    def test_cold_cache_builds_two_mirrored_circuits(self):
+        rem = ReadoutMitigation(cache_dir=None)
+        plan = rem.plan_calibration([1, 7, 8], 9, "Dongling")
+        assert plan["cached"] == {}
+        assert plan["missing"] == [1, 7, 8]
+        assert len(plan["circuits"]) == 2
+        assert [c["prepared_state"] for c in plan["circuits"]] == ["0", "1"]
+        for cal in plan["circuits"]:
+            qc = cal["circuit"]
+            # Register width mirrors the workload circuit's.
+            assert qc.num_qubits == 9
+            ops = qc.get_operations()
+            measures = [op for op in ops if op.name == "measure"]
+            # Same measured physical qubits, same (sorted) order.
+            assert [m.targets[0] for m in measures] == [1, 7, 8]
+        # prep1 carries X on every missing qubit, prep0 only measures.
+        prep0_ops = plan["circuits"][0]["circuit"].get_operations()
+        prep1_ops = plan["circuits"][1]["circuit"].get_operations()
+        assert all(op.name != "x" for op in prep0_ops)
+        assert sorted(op.targets[0] for op in prep1_ops if op.name == "x") == [
+            1,
+            7,
+            8,
+        ]
+        # Bit positions follow the measure order.
+        assert plan["bit_pos"] == {1: 0, 7: 1, 8: 2}
+
+    def test_fully_cached_plan_has_no_circuits(self, tmp_path):
+        rem = ReadoutMitigation(cache_dir=str(tmp_path), cache_ttl=43200)
+        cm = np.array([[0.9, 0.1], [0.1, 0.9]])
+        rem.save_calibration_cache({1: cm, 7: cm}, "Dongling")
+        plan = rem.plan_calibration([1, 7], 8, "Dongling")
+        assert plan["missing"] == []
+        assert plan["circuits"] == []
+        assert sorted(plan["cached"].keys()) == [1, 7]
+
+    def test_partial_cache_only_calibrates_missing(self, tmp_path):
+        rem = ReadoutMitigation(cache_dir=str(tmp_path), cache_ttl=43200)
+        cm = np.array([[0.9, 0.1], [0.1, 0.9]])
+        rem.save_calibration_cache({1: cm}, "Dongling")
+        plan = rem.plan_calibration([1, 7], 8, "Dongling")
+        assert plan["missing"] == [7]
+        assert sorted(plan["cached"].keys()) == [1]
+        assert len(plan["circuits"]) == 2
+        assert plan["bit_pos"] == {7: 0}
+
+
+class TestExtractCalibrationMarginals:
+    """Test marginal extraction from the mirrored calibration circuits."""
+
+    def test_marginals_from_two_state_counts(self):
+        # Counts are big-endian: char i from the left = bit_pos i
+        # (the i-th measured qubit). bit_pos {1: 0, 7: 1, 8: 2}.
+        counts = {
+            "0": {"000": 900, "100": 20, "010": 50, "001": 54},
+            "1": {"111": 800, "011": 100, "101": 60, "110": 64},
+        }
+        cal_res = ReadoutMitigation.extract_calibration_marginals(
+            counts, [1, 7, 8], {1: 0, 7: 1, 8: 2}
+        )
+        # qubit 1 = char 0: prep0 "000"->0, "100"->1, "010"->0, "001"->0
+        assert cal_res[1]["0"] == {"0": 1004, "1": 20}
+        # prep1 "111"->1, "011"->0, "101"->1, "110"->1
+        assert cal_res[1]["1"] == {"0": 100, "1": 924}
+        # qubit 7 = char 1: prep0 "000"->0, "100"->0, "010"->1, "001"->0
+        assert cal_res[7]["0"] == {"0": 974, "1": 50}
+        # prep1 "111"->1, "011"->1, "101"->0, "110"->1
+        assert cal_res[7]["1"] == {"0": 60, "1": 964}
+        # qubit 8 = char 2: prep0 "000"->0, "100"->0, "010"->0, "001"->1
+        assert cal_res[8]["0"] == {"0": 970, "1": 54}
+        # prep1 "111"->1, "011"->1, "101"->1, "110"->0
+        assert cal_res[8]["1"] == {"0": 64, "1": 960}
+
+    def test_short_bitstring_treats_missing_as_zero(self):
+        # bit_pos 1 points past the 1-char string: counts as zero.
+        cal_res = ReadoutMitigation.extract_calibration_marginals(
+            {"0": {"1": 10}}, [0, 1], {0: 0, 1: 1}
+        )
+        assert cal_res[0]["0"] == {"0": 0, "1": 10}
+        assert cal_res[1]["0"] == {"0": 10, "1": 0}
