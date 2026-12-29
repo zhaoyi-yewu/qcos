@@ -47,10 +47,16 @@ class QasmConverter:
         header = [
             "OPENQASM 2.0;",
             'include "qelib1.inc";',
-            f"qreg q[{self.qubit_num}];",
-            f"creg c[{self.qubit_num}];",
-            "",
         ]
+        # DD (DynamicalDecoupling) inserts Delay ops; emit them as a custom
+        # opaque gate so quafu's quarkcircuit compiler preserves the idle
+        # timing instead of dropping it. Mirrors fieldqkit's to_openqasm2.
+        has_delay = any(op.name.lower() == "delay" for op in self.operations)
+        if has_delay:
+            header.append("opaque delay(param0) q0;")
+        header.append(f"qreg q[{self.qubit_num}];")
+        header.append(f"creg c[{self.qubit_num}];")
+        header.append("")
 
         body = []
         for op in self.operations:
@@ -62,7 +68,15 @@ class QasmConverter:
         """Convert a single operation into QASM2 format."""
         name = op.name.lower()
         if name == "delay":
-            return ""
+            # Emit ``delay(duration) q[qubit];`` — the opaque gate declared
+            # in the header makes quafu treat this as a timed idle. Without
+            # this, the delay is dropped and DD pulse sequences collapse
+            # into back-to-back pi-pulses that destroy the logical state.
+            duration = getattr(op, "duration", None)
+            if duration is None:
+                return ""
+            targets = op.targets or []
+            return "".join(f"delay({duration}) q[{q}];" for q in targets)
         if name == "reset":
             return self._handle_special_qasm2(op)
         elif name == "measure":
@@ -104,7 +118,12 @@ class QasmConverter:
         """Convert a single operation into QASM3 format."""
         name = op.name.lower()
         if name == "delay":
-            return ""
+            duration = getattr(op, "duration", None)
+            if duration is None:
+                return ""
+            targets = op.targets or []
+            # QASM3 native: delay[duration] q[qubit]; (duration in seconds)
+            return "".join(f"delay[{duration}] q[{q}];" for q in targets)
         t = op.targets
         if name == "measure":
             return f"measure q[{t[0]}] -> c[{t[0]}];"

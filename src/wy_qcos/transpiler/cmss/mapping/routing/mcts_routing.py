@@ -1241,7 +1241,12 @@ class MCTSRouting(ABC):
         dg_qct = search_tree.to_dg()
         dg_qct.num_q = max(list(ag.nodes)) + 1
 
-        # 获取映射后的IR，保留SWAP门供后续基础门分解
+        # Keep SWAPs literal so the downstream Decomposer rewrites them
+        # into the target basis. to_ir(decompose_swap=True) hardcodes
+        # swap->3cx, and cx is not always in the decompose-rule source
+        # set (the set is built from the input circuit's gate names),
+        # so those cx pass through unrewritten and break drivers whose
+        # method_mapping lacks cx (e.g. lq).
         mapped_ir = dg_qct.to_ir(decompose_swap=False)
 
         # 计算SWAP映射
