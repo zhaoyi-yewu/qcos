@@ -236,6 +236,7 @@ def fold_gates(
     strategy: str = "left",
     gate_names: Sequence[str] | None = None,
     seed: int | None = None,
+    fidelities: dict[str, float] | None = None,
 ) -> QuantumCircuit:
     """Fold gates to scale circuit noise by an arbitrary factor.
 
@@ -261,6 +262,15 @@ def fold_gates(
             all self-inverse two-qubit gates (CZ/CX), matching the
             legacy CZ-only intent while allowing CX devices.
         seed: RNG seed for the ``"random"`` strategy.
+        fidelities: Optional mapping of gate name -> process fidelity
+            in ``[0, 1]``.  When supplied, the partial (fractional)
+            fold is directed to the *noisiest* gates first -- weight
+            ``1 - fidelity`` -- instead of honouring ``strategy``,
+            following mitiq's ``_create_fold_mask`` greedy-by-weight.
+            Gates absent from the map default to ``0.99 ** n_qubits``
+            (mitiq's default), so two-qubit gates are treated as
+            ~10x noisier than single-qubit gates.  ``None`` keeps the
+            legacy ``strategy``-based selection (equal weights).
 
     Returns:
         New circuit with gates folded to approximate ``scale``.
@@ -298,7 +308,23 @@ def fold_gates(
     num_extra = int(round((scale - 1.0 - 2.0 * num_uniform) * n / 2.0))
     num_extra = max(0, min(num_extra, n))
 
-    if strategy == "right":
+    # Weighted partial fold: when gate fidelities are supplied, direct
+    # the fractional extra folds to the noisiest gates (highest
+    # ``1 - fidelity``) first, following mitiq's ``_create_fold_mask``
+    # greedy-by-weight.  Falls back to the strategy-based selection
+    # (left/right/random, equal weights) when no fidelities are given.
+    if fidelities:
+        weights: list[float] = []
+        for i in foldable_idx:
+            op = ops[i]
+            fid = fidelities.get(op.name)
+            if fid is None:
+                n_targets = len(op.targets) if op.targets else 1
+                fid = 0.99**n_targets
+            weights.append(max(0.0, 1.0 - float(fid)))
+        order = sorted(range(n), key=lambda k: weights[k], reverse=True)
+        extra_idx = {foldable_idx[k] for k in order[:num_extra]}
+    elif strategy == "right":
         extra_idx = set(foldable_idx[n - num_extra :])
     elif strategy == "random":
         rng = random.Random(seed)
@@ -442,7 +468,10 @@ def extrapolate_to_zero(
     probs_matrix: np.ndarray,
     method: str = "richardson",
     polynomial_degree: int | None = None,
-) -> np.ndarray:
+    *,
+    asymptote: float | None = None,
+    full_output: bool = False,
+) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """Extrapolate per-element probabilities to the zero-noise limit.
 
     Args:
@@ -454,10 +483,19 @@ def extrapolate_to_zero(
         polynomial_degree: Polynomial degree for the ``polynomial``
             method.  Defaults to ``n - 1`` (interpolating); a lower degree
             gives a least-squares fit that suppresses shot noise.
+        asymptote: Known asymptote for the ``exponential`` method
+            (superconducting T1/T2 relaxation relaxes to a known level,
+            often the maximally-mixed ``1/dim``).  Enables the stable
+            log-linearised fit; ``None`` uses the nonlinear
+            ``a + b*exp(c*lam)`` fit.
+        full_output: If True, return ``(value, error)`` where ``error``
+            is the per-element standard error of the zero-noise estimate
+            (mitiq ``get_zero_noise_limit_error``).  Default False returns
+            only ``value``.
 
     Returns:
-        Extrapolated probability vector of length ``dim``.  Not clipped
-        or renormalised.
+        Extrapolated probability vector of length ``dim`` (not clipped or
+        renormalised), or ``(value, error)`` when ``full_output=True``.
 
     Raises:
         ValueError: If ``method`` is unknown.
@@ -475,50 +513,113 @@ def extrapolate_to_zero(
 
     if method == "richardson":
         coeffs = richardson_coefficients(scales)
-        return coeffs @ probs_matrix
-
-    if method == "linear":
+        value = coeffs @ probs_matrix
+        error = _polyfit_error_per_col(scales, probs_matrix, max(n - 1, 0))
+    elif method == "linear":
         if n < 2:
-            return probs_matrix[0].copy()
-        l1, l2 = scales[0], scales[1]
-        y1, y2 = probs_matrix[0], probs_matrix[1]
-        return (l2 * y1 - l1 * y2) / (l2 - l1)
-
-    if method == "polynomial":
+            value = probs_matrix[0].copy()
+        else:
+            l1, l2 = scales[0], scales[1]
+            y1, y2 = probs_matrix[0], probs_matrix[1]
+            value = (l2 * y1 - l1 * y2) / (l2 - l1)
+        # Two-point linear extrapolation has no residual degrees of
+        # freedom; a statistical error cannot be estimated from two points.
+        error = np.full(probs_matrix.shape[1], float("nan"))
+    elif method == "polynomial":
         degree = polynomial_degree if polynomial_degree is not None else n - 1
         degree = max(0, min(int(degree), n - 1))
         # np.polyfit returns coefficients highest-power first; the value
-        # at lambda=0 is the constant term (last row).
-        coeffs = np.polyfit(scales, probs_matrix, degree)
-        return coeffs[-1]
+        # at lambda=0 is the constant term (last row).  cov=True gives the
+        # parameter covariance for the error bar.
+        value, error = _polyfit_value_error(scales, probs_matrix, degree)
+    elif method == "exponential":
+        value, error = _exponential_extrapolate(
+            scales, probs_matrix, asymptote
+        )
+    else:
+        raise ValueError(
+            "Unknown ZNE extrapolation method '"
+            + method
+            + "'. Expected one of: "
+            + str(_EXTRAPOLATION_METHODS)
+        )
 
-    if method == "exponential":
-        return _exponential_extrapolate(scales, probs_matrix)
-
-    raise ValueError(
-        "Unknown ZNE extrapolation method '"
-        + method
-        + "'. Expected one of: "
-        + str(_EXTRAPOLATION_METHODS)
-    )
+    value = np.asarray(value, dtype=float).ravel()
+    error = np.asarray(error, dtype=float).ravel()
+    if full_output:
+        return value, error
+    return value
 
 
-def _exponential_extrapolate(
-    scales: np.ndarray, probs_matrix: np.ndarray
+def _summarise_error(error_arr: np.ndarray) -> float | None:
+    """Reduce a per-element std-error array to one summary number.
+
+    Returns the largest finite error (most pessimistic), or ``None`` when
+    no element has a finite error estimate.
+    """
+    arr = np.asarray(error_arr, dtype=float)
+    if arr.size == 0:
+        return None
+    finite = arr[np.isfinite(arr)]
+    if finite.size == 0:
+        return None
+    return float(np.max(finite))
+
+
+def _polyfit_value_error(
+    scales: np.ndarray, probs_matrix: np.ndarray, degree: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Polynomial fit value at ``lambda=0`` and per-column std error.
+
+    The value is the constant term of the least-squares fit (mitiq
+    ``mitiq_polyfit``); the error is the standard error of that term from
+    the ``np.polyfit(..., cov=True)`` covariance.  ``nan`` where the fit
+    fails or has too few points to estimate a covariance.
+    """
+    dim = probs_matrix.shape[1]
+    coeffs = np.polyfit(scales, probs_matrix, degree)
+    value = np.asarray(coeffs[-1], dtype=float).ravel()
+    errors = np.full(dim, float("nan"))
+    for j in range(dim):
+        try:
+            _, cov = np.polyfit(scales, probs_matrix[:, j], degree, cov=True)
+            if cov is not None:
+                errors[j] = float(np.sqrt(np.abs(cov[-1, -1])))
+        except (ValueError, np.linalg.LinAlgError):
+            pass
+    return value, errors
+
+
+def _polyfit_error_per_col(
+    scales: np.ndarray, probs_matrix: np.ndarray, degree: int
 ) -> np.ndarray:
-    """Fit ``a + b*exp(c*lambda)`` per element and evaluate at ``lambda=0``.
+    """Per-column std error of the constant term (value already known)."""
+    dim = probs_matrix.shape[1]
+    errors = np.full(dim, float("nan"))
+    if degree < 0:
+        return errors
+    for j in range(dim):
+        try:
+            _, cov = np.polyfit(scales, probs_matrix[:, j], degree, cov=True)
+            if cov is not None:
+                errors[j] = float(np.sqrt(np.abs(cov[-1, -1])))
+        except (ValueError, np.linalg.LinAlgError):
+            pass
+    return errors
 
-    The decay rate ``c`` is constrained to be non-positive so the model
+
+def _exp_fit_element(scales: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Fit ``a + b*exp(c*lambda)`` to one element, evaluate at ``lambda=0``.
+
+    The decay rate ``c`` is constrained non-positive so the model
     describes a signal relaxing toward an asymptote as noise grows, which
-    also keeps ``exp`` from overflowing.  Elements whose nonlinear fit
-    does not converge fall back to a degree-1 polynomial fit.
+    also keeps ``exp`` from overflowing.  Returns ``(value, error)`` where
+    error is the standard error of the asymptote ``a`` from the curve_fit
+    covariance, or ``nan`` when the fit falls back to a degree-1 polyfit.
     """
     import warnings
 
     from scipy.optimize import curve_fit
-
-    dim = probs_matrix.shape[1]
-    result = np.zeros(dim)
 
     def model(lam, a, b, c):
         return a + b * np.exp(c * lam)
@@ -527,31 +628,90 @@ def _exponential_extrapolate(
     # probability asymptote and b the zero-noise offset.
     lower = np.array([-0.5, -1.5, -10.0])
     upper = np.array([1.5, 1.5, 0.0])
+    a0 = float(np.clip(y[-1], -0.4, 1.4))
+    b0 = float(np.clip(y[0] - a0, -1.4, 1.4))
+    c0 = -0.3
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            popt, pcov = curve_fit(
+                model,
+                scales,
+                y,
+                p0=[a0, b0, c0],
+                bounds=(lower, upper),
+                maxfev=2000,
+            )
+        value = float(model(0.0, *popt))
+        if not np.isfinite(value):
+            raise RuntimeError("non-finite fit")
+        err = (
+            float(np.sqrt(np.abs(pcov[0, 0])))
+            if pcov is not None
+            else float("nan")
+        )
+        return value, err
+    except (RuntimeError, ValueError, np.linalg.LinAlgError):
+        fallback = np.polyfit(scales, y, 1)
+        return float(fallback[-1]), float("nan")
+
+
+def _exponential_extrapolate(
+    scales: np.ndarray,
+    probs_matrix: np.ndarray,
+    asymptote: float | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Exponential extrapolation to zero noise.
+
+    Two modes (mirroring mitiq ``PolyExpFactory``):
+
+    - ``asymptote is None``: per-element nonlinear fit ``a + b*exp(c*lam)``
+      with ``c <= 0`` (decaying-noise physics).  Elements whose fit does
+      not converge fall back to a degree-1 polynomial.
+    - ``asymptote`` known (superconducting T1/T2 relaxation relaxes to a
+      known level, often the maximally-mixed ``1/dim``): log-linearise
+      ``y - a`` and fit a line to ``log(y - a)`` vs ``lam`` with
+      ``weights=sqrt(|y-a|)`` to counter the log transform's error
+      amplification near zero (mitiq ``inference.py:1443``).  Far more
+      stable than the nonlinear fit and vectorised per element.
+
+    Returns ``(value, error)`` arrays of length ``dim``.
+    """
+    dim = probs_matrix.shape[1]
+    result = np.zeros(dim)
+    error = np.full(dim, float("nan"))
+
+    if asymptote is not None:
+        a = float(asymptote)
+        for j in range(dim):
+            shifted = probs_matrix[:, j] - a
+            if np.any(shifted <= 1e-12):
+                # log undefined for this element -> nonlinear fallback
+                v, e = _exp_fit_element(scales, probs_matrix[:, j])
+                result[j] = v
+                error[j] = e
+                continue
+            log_col = np.log(shifted)
+            w = np.sqrt(np.abs(shifted))
+            try:
+                coeffs, cov = np.polyfit(scales, log_col, 1, w=w, cov=True)
+                b = float(np.exp(coeffs[-1]))
+                result[j] = a + b
+                if cov is not None:
+                    # var(b) ≈ b^2 * var(log_b)
+                    var_logb = float(np.abs(cov[-1, -1]))
+                    error[j] = abs(b) * np.sqrt(var_logb)
+            except (ValueError, np.linalg.LinAlgError):
+                v, e = _exp_fit_element(scales, probs_matrix[:, j])
+                result[j] = v
+                error[j] = e
+        return result, error
 
     for j in range(dim):
-        y = probs_matrix[:, j]
-        a0 = float(np.clip(y[-1], -0.4, 1.4))
-        b0 = float(np.clip(y[0] - a0, -1.4, 1.4))
-        c0 = -0.3
-        try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                popt, _ = curve_fit(
-                    model,
-                    scales,
-                    y,
-                    p0=[a0, b0, c0],
-                    bounds=(lower, upper),
-                    maxfev=2000,
-                )
-            value = float(model(0.0, *popt))
-            if not np.isfinite(value):
-                raise RuntimeError("non-finite fit")
-            result[j] = value
-        except (RuntimeError, ValueError, np.linalg.LinAlgError):
-            fallback = np.polyfit(scales, y, 1)
-            result[j] = fallback[-1]
-    return result
+        v, e = _exp_fit_element(scales, probs_matrix[:, j])
+        result[j] = v
+        error[j] = e
+    return result, error
 
 
 def _probs_to_counts(
@@ -755,6 +915,8 @@ class ZNEMitigation(MitigationBase):
         folding_strategy: str = DEFAULT_FOLDING_STRATEGY,
         folding_seed: int | None = None,
         fold_gate_names: Sequence[str] | None = None,
+        exponential_asymptote: float | None = None,
+        fidelities: dict[str, float] | None = None,
     ):
         """Initialise ZNE mitigation.
 
@@ -773,6 +935,14 @@ class ZNEMitigation(MitigationBase):
             fold_gate_names: Gate names eligible for folding.  Defaults
                 to all self-inverse two-qubit gates; restricting to
                 ``["cz"]`` reproduces the legacy CZ-only behaviour.
+            exponential_asymptote: Optional asymptotic noise floor
+                (``A``) for the ``"exponential"`` extrapolator's
+                ``f(x) = A + B*exp(-C*x)`` model; ``None`` lets mitiq
+                fit ``A`` freely.
+            fidelities: Optional per-gate-name process fidelity map
+                in ``[0, 1]``; when set, the fractional partial fold
+                targets the noisiest gates first (see :func:`fold_gates`).
+                ``None`` keeps equal-weight folding (legacy behaviour).
         """
         super().__init__("zne")
         if scale_factors is not None:
@@ -798,6 +968,8 @@ class ZNEMitigation(MitigationBase):
         self._fold_gate_names = (
             ("cz",) if fold_gate_names is None else tuple(fold_gate_names)
         )
+        self._exponential_asymptote = exponential_asymptote
+        self._fidelities = dict(fidelities) if fidelities else None
 
     def set_config(self, config: dict[str, Any]) -> None:
         """Set configuration from a dictionary."""
@@ -832,6 +1004,14 @@ class ZNEMitigation(MitigationBase):
         if "fold_gate_names" in config:
             gns = config["fold_gate_names"]
             self._fold_gate_names = None if gns is None else tuple(gns)
+        if "exponential_asymptote" in config:
+            ea = config["exponential_asymptote"]
+            self._exponential_asymptote = None if ea is None else float(ea)
+        if "fidelities" in config:
+            fids = config["fidelities"]
+            self._fidelities = (
+                {str(k): float(v) for k, v in fids.items()} if fids else None
+            )
         self._scale_factor = max(self._scale_factors)
 
     def validate_device(self, device_config: dict[str, Any]) -> tuple:
@@ -870,6 +1050,7 @@ class ZNEMitigation(MitigationBase):
         use_legacy = (
             self._folding_strategy == "left"
             and self._fold_gate_names == ("cz",)
+            and not self._fidelities
         )
         variants: list[dict[str, Any]] = []
         for scale in self._scale_factors:
@@ -882,6 +1063,7 @@ class ZNEMitigation(MitigationBase):
                     strategy=self._folding_strategy,
                     gate_names=self._fold_gate_names,
                     seed=self._folding_seed,
+                    fidelities=self._fidelities,
                 )
             achieved = count_cz_gates(scaled) / cz_count if cz_count else 1.0
             variants.append({
@@ -1051,10 +1233,16 @@ class ZNEMitigation(MitigationBase):
         probs_matrix = np.vstack([p[1] for p in pruned])
         method = self._extrapolation_method
 
-        extrapolated = extrapolate_to_zero(
-            scales, probs_matrix, method, self._polynomial_degree
+        extrapolated, zne_error_arr = extrapolate_to_zero(
+            scales,
+            probs_matrix,
+            method,
+            self._polynomial_degree,
+            asymptote=self._exponential_asymptote,
+            full_output=True,
         )
         extrapolated = np.asarray(extrapolated, dtype=float).ravel()
+        zne_error_arr = np.asarray(zne_error_arr, dtype=float).ravel()
 
         neg_mass = float(-np.sum(np.minimum(extrapolated, 0.0)))  # type: ignore[operator]
         finite = bool(np.all(np.isfinite(extrapolated)))
@@ -1091,6 +1279,7 @@ class ZNEMitigation(MitigationBase):
                 "fallback": used_fallback,
                 "fallback_threshold": self._fallback_threshold,
                 "pruned_points": len(points) - len(pruned),
+                "zne_error": _summarise_error(zne_error_arr),
             },
         }
 
@@ -1122,16 +1311,16 @@ class ZNEMitigation(MitigationBase):
         )
         raw_exp1 = float(expectations[0]) if scales.size else 0.0
 
-        extrapolated: float = float(
-            np.asarray(
-                extrapolate_to_zero(
-                    [float(s) for s in scales],
-                    expectations.reshape(-1, 1),
-                    method,
-                    self._polynomial_degree,
-                )
-            ).ravel()[0]
+        _exp_val, _exp_err = extrapolate_to_zero(
+            [float(s) for s in scales],
+            expectations.reshape(-1, 1),
+            method,
+            self._polynomial_degree,
+            asymptote=self._exponential_asymptote,
+            full_output=True,
         )
+        extrapolated: float = float(np.asarray(_exp_val).ravel()[0])
+        zne_error_exp: float = float(np.asarray(_exp_err).ravel()[0])
 
         finite = bool(np.isfinite(extrapolated))
         # Expectation values are bounded in [-1, 1]; a divergent fit
@@ -1167,5 +1356,8 @@ class ZNEMitigation(MitigationBase):
                 "expectations": [float(e) for e in expectations],
                 "fallback": used_fallback,
                 "fallback_threshold": self._fallback_threshold,
+                "zne_error": zne_error_exp
+                if np.isfinite(zne_error_exp)
+                else None,
             },
         }

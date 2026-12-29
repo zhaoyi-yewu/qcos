@@ -595,6 +595,181 @@ class TestFoldGates:
         assert count_cz_gates(variants[1]["circuit"]) == 6  # scale 3
 
 
+def _make_mixed_circuit(num_pairs):
+    """Circuit with `num_pairs` interleaved cz/x gates (both foldable)."""
+    qc = QuantumCircuit(2)
+    for _ in range(num_pairs):
+        qc.append(
+            GateOperation(
+                "cz",
+                targets=[0, 1],
+                operation_type=OperationType.DOUBLE_QUBIT_OPERATION.value,
+            )
+        )
+        qc.append(
+            GateOperation(
+                "x",
+                targets=[0],
+                operation_type=OperationType.SINGLE_QUBIT_OPERATION.value,
+            )
+        )
+    return qc
+
+
+def _gate_counts(circuit):
+    """Count operations by gate name in a circuit."""
+    counts: dict[str, int] = {}
+    for op in circuit.get_operations():
+        counts[op.name] = counts.get(op.name, 0) + 1
+    return counts
+
+
+class TestFoldGatesWeighted:
+    """H2: fidelity-weighted partial fold directs folds to noisiest gates."""
+
+    def test_noisiest_gates_folded_first(self):
+        # 3 cz + 3 x, scale 2 -> 3 partial folds. cz fidelity 0.99 (noisier,
+        # weight 0.01) vs x 0.9999 (weight 0.0001) -> all 3 folds hit cz.
+        qc = _make_mixed_circuit(3)
+        scaled = fold_gates(
+            qc,
+            2.0,
+            gate_names=("cz", "x"),
+            fidelities={"cz": 0.99, "x": 0.9999},
+        )
+        counts = _gate_counts(scaled)
+        assert counts["cz"] == 9  # 3 cz folded once -> 3*3
+        assert counts["x"] == 3  # 3 x untouched
+
+    def test_weight_flips_selection(self):
+        # Same circuit, x now noisier -> x folded, cz untouched.
+        qc = _make_mixed_circuit(3)
+        scaled = fold_gates(
+            qc,
+            2.0,
+            gate_names=("cz", "x"),
+            fidelities={"cz": 0.9999, "x": 0.99},
+        )
+        counts = _gate_counts(scaled)
+        assert counts["cz"] == 3
+        assert counts["x"] == 9
+
+    def test_fidelities_none_honours_strategy(self):
+        # No fidelities -> strategy honoured (left picks first 3 foldable:
+        # cz@0, x@1, cz@2 folded -> 7 cz, 5 x).
+        qc = _make_mixed_circuit(3)
+        scaled = fold_gates(
+            qc,
+            2.0,
+            strategy="left",
+            gate_names=("cz", "x"),
+        )
+        counts = _gate_counts(scaled)
+        assert counts["cz"] == 7
+        assert counts["x"] == 5
+
+    def test_equal_fidelities_match_left(self):
+        # Equal weights -> stable greedy picks first num_extra, matching
+        # the left strategy exactly (op-for-op).
+        qc = _make_mixed_circuit(3)
+        weighted = fold_gates(
+            qc,
+            2.0,
+            gate_names=("cz", "x"),
+            fidelities={"cz": 0.99, "x": 0.99},
+        )
+        left = fold_gates(
+            qc,
+            2.0,
+            strategy="left",
+            gate_names=("cz", "x"),
+        )
+        assert [op.name for op in weighted.get_operations()] == [
+            op.name for op in left.get_operations()
+        ]
+
+    def test_integer_scale_unaffected_by_fidelities(self):
+        # scale 3 (odd) -> every foldable gate folded once regardless of
+        # weights; fidelities only redistribute the *partial* fold.
+        qc = _make_mixed_circuit(2)
+        scaled = fold_gates(
+            qc,
+            3.0,
+            gate_names=("cz", "x"),
+            fidelities={"cz": 0.99, "x": 0.9999},
+        )
+        counts = _gate_counts(scaled)
+        assert counts["cz"] == 6  # 2 cz * 3
+        assert counts["x"] == 6  # 2 x * 3
+
+    def test_unlisted_gate_uses_default_weight(self):
+        # cz listed (0.99, weight 0.01); x unlisted -> default 0.99**1=0.99
+        # (weight 0.01) -> equal weights -> left-equivalent selection.
+        qc = _make_mixed_circuit(3)
+        scaled = fold_gates(
+            qc,
+            2.0,
+            gate_names=("cz", "x"),
+            fidelities={"cz": 0.99},
+        )
+        left = fold_gates(
+            qc,
+            2.0,
+            strategy="left",
+            gate_names=("cz", "x"),
+        )
+        assert [op.name for op in scaled.get_operations()] == [
+            op.name for op in left.get_operations()
+        ]
+
+
+class TestZNEMitigationFidelities:
+    """H2: ZNEMitigation threads the fidelities config into fold_gates."""
+
+    def test_init_fidelities_directs_folding(self):
+        qc = _make_mixed_circuit(3)
+        zne = ZNEMitigation(
+            scale_factors=[1, 2],
+            fold_gate_names=["cz", "x"],
+            fidelities={"cz": 0.99, "x": 0.9999},
+        )
+        variants = zne.transform_circuit(qc)
+        # scale-2 variant: cz folded (9), x untouched (3).
+        counts = _gate_counts(variants[1]["circuit"])
+        assert counts["cz"] == 9
+        assert counts["x"] == 3
+
+    def test_set_config_reads_fidelities(self):
+        zne = ZNEMitigation(scale_factors=[1, 2])
+        zne.set_config({
+            "enabled": True,
+            "fold_gate_names": ["cz", "x"],
+            "fidelities": {"cz": 0.99, "x": 0.9999},
+        })
+        assert zne._fidelities == {"cz": 0.99, "x": 0.9999}
+        qc = _make_mixed_circuit(3)
+        variants = zne.transform_circuit(qc)
+        counts = _gate_counts(variants[1]["circuit"])
+        assert counts["cz"] == 9
+        assert counts["x"] == 3
+
+    def test_fidelities_none_keeps_legacy_path(self):
+        # No fidelities + cz-only left -> legacy apply_zne_cz_folding path,
+        # whose floor-based partial fold on 3 cz @ scale 2 folds only 1 cz
+        # (-> 5 cz, achieved 1.667). fold_gates would fold 2 (-> 7 cz), so
+        # observing 5 proves the legacy path is taken.
+        zne = ZNEMitigation(scale_factors=[1, 2])
+        qc = make_circuit_with_cz(3)
+        variants = zne.transform_circuit(qc)
+        assert count_cz_gates(variants[1]["circuit"]) == 5
+
+    def test_set_config_fidelities_none_clears(self):
+        zne = ZNEMitigation(scale_factors=[1, 2], fidelities={"cz": 0.99})
+        assert zne._fidelities is not None
+        zne.set_config({"enabled": True, "fidelities": None})
+        assert zne._fidelities is None
+
+
 class TestExpectationValueExtrapolation:
     """Test the mitiq-standard expectation-value ZNE mode."""
 
