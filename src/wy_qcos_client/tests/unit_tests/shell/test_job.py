@@ -168,12 +168,136 @@ class TestSubmitJob:
         )
         mock_client.source_code_files = ["/qcos/test.qasm"]
         mock_client.qec_options = None
+        mock_client.qem_options = None
         mock_client.flavor = None
         mock_client.extra_specs = None
         mock_client.params = None
         mock_client.options = None
 
         assert submit_job.take_action(mock_client) is None
+
+    @patch.object(Client, "submit_job")
+    @patch.object(Client, "version")
+    @patch.object(CommandHelper, "handle_invalid_arguments")
+    @patch("wy_qcos_client.shell.get_content_by_type")
+    @patch.object(CommandHelper, "check_results")
+    def test_take_action_with_qem_options(
+        self,
+        mock_check_results,
+        mock_get_content_by_type,
+        mock_handle_invalid_arguments,
+        mock_version,
+        mock_submit_job,
+    ):
+        """Test SubmitJob passes parsed qem_options to the client."""
+        mock_version.return_value = -1, None, None, None
+        mock_handle_invalid_arguments.return_value = None
+        mock_get_content_by_type.return_value = (True, "no", "qcos")
+        mock_check_results.return_value = {
+            "capabilities": {
+                "job_types": ["sample"],
+                "profiling": 1,
+                "tech_types": "ion_trap",
+                "drivers": "DriverUQCMatrix2",
+                "transpilers": {"cmss": "cmss"},
+                "driver_transpiler_mappings": None,
+            },
+            "version": "0.0.1",
+            "api_version": "0.1.0",
+            "supported_api_versions": "0.1.0",
+            "platform_version": "1.0.0",
+        }
+        mock_submit_job.return_value = -1, None, None, None
+        qem = '{"zne": {"enabled": true, "scale_factors": [1, 2, 3]}}'
+
+        mock_client = Mock(spec=Namespace)
+        mock_client.filters = None
+        mock_client.page = None
+        mock_client.page_size = None
+        mock_client.sort = None
+        mock_client.job_name = "test-job"
+        mock_client.dry_run = False
+        mock_client.code_type = Constant.CODE_TYPE_QASM
+        mock_client.job_id = job_id
+        mock_client.circuit_aggregation = None
+        mock_client.job_type = Constant.JOB_TYPE_SAMPLING
+        mock_client.job_priority = Constant.DEFAULT_JOB_PRIORITY
+        mock_client.description = None
+        mock_client.shots = Constant.DEFAULT_SHOTS
+        mock_client.backend = "dummy"
+        mock_client.driver_options = None
+        mock_client.transpiler = Constant.TRANSPILER_CMSS
+        mock_client.transpiler_options = None
+        mock_client.profiling = None
+        mock_client.callbacks = None
+        mock_client.source_code_files = ["/qcos/test.qasm"]
+        mock_client.qec_options = None
+        mock_client.qem_options = qem
+        mock_client.flavor = None
+        mock_client.extra_specs = None
+        mock_client.params = None
+        mock_client.options = None
+
+        submit_job.take_action(mock_client)
+
+        call_kwargs = mock_submit_job.call_args.kwargs
+        assert call_kwargs["qem_options"] == {
+            "zne": {"enabled": True, "scale_factors": [1, 2, 3]}
+        }
+
+    @patch.object(Client, "version")
+    @patch("wy_qcos_client.shell.get_content_by_type")
+    @patch.object(CommandHelper, "check_results")
+    def test_take_action_invalid_qem_options(
+        self,
+        mock_check_results,
+        mock_get_content_by_type,
+        mock_version,
+    ):
+        """Test SubmitJob rejects malformed qem_options JSON."""
+        mock_version.return_value = -1, None, None, None
+        mock_get_content_by_type.return_value = (True, "no", "qcos")
+        mock_check_results.return_value = {
+            "capabilities": {
+                "job_types": ["sample"],
+                "profiling": 1,
+                "tech_types": "ion_trap",
+                "drivers": "DriverUQCMatrix2",
+                "transpilers": {"cmss": "cmss"},
+                "driver_transpiler_mappings": None,
+            },
+            "version": "0.0.1",
+            "api_version": "0.1.0",
+            "supported_api_versions": "0.1.0",
+            "platform_version": "1.0.0",
+        }
+        mock_client = Mock(spec=Namespace)
+        mock_client.job_name = "test-job"
+        mock_client.dry_run = False
+        mock_client.code_type = Constant.CODE_TYPE_QASM
+        mock_client.job_id = job_id
+        mock_client.circuit_aggregation = None
+        mock_client.job_type = Constant.JOB_TYPE_SAMPLING
+        mock_client.job_priority = Constant.DEFAULT_JOB_PRIORITY
+        mock_client.description = None
+        mock_client.shots = Constant.DEFAULT_SHOTS
+        mock_client.backend = "dummy"
+        mock_client.flavor = None
+        mock_client.extra_specs = None
+        mock_client.driver_options = None
+        mock_client.transpiler = Constant.TRANSPILER_CMSS
+        mock_client.transpiler_options = None
+        mock_client.profiling = None
+        mock_client.callbacks = None
+        mock_client.source_code_files = ["/qcos/test.qasm"]
+        mock_client.qec_options = None
+        mock_client.qem_options = '{"zne": "not-a-json'
+        mock_client.params = None
+        mock_client.options = None
+
+        with pytest.raises(Exception) as e:
+            submit_job.take_action(mock_client)
+        assert "qem_options" in str(e) or "Invalid" in str(e)
 
     def test_get_parser(self):
         """Test parser creation for SubmitJob command."""
