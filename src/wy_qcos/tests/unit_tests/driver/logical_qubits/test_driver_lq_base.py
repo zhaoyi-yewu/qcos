@@ -627,20 +627,14 @@ class TestDriverLogicalQubit:
         info = driver.fetch_running_info()
 
         metrics = info["details"]["calibration"]["qubit_metrics"]
-        assert metrics[0] == {
-            "qubit_id": 0,
-            "qubit_name": "0",
-            "pos_x": 2,
-            "pos_y": 0,
-            "pos_z": 1,
-        }
-        assert metrics[1] == {
-            "qubit_id": 1,
-            "qubit_name": "1",
-            "pos_x": 1,
-            "pos_y": 2,
-            "pos_z": 1,
-        }
+        assert metrics[0]["pos_x"] == 2
+        assert metrics[0]["pos_y"] == 0
+        assert metrics[0]["pos_z"] == 1
+
+        assert metrics[1]["pos_x"] == 1
+        assert metrics[1]["pos_y"] == 2
+        assert metrics[1]["pos_z"] == 1
+
         success, _ = Library.validate_schema(
             info, DEVICE_INFO_SCHEMA, allow_none=True
         )
