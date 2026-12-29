@@ -55,9 +55,9 @@ QEM模块由五个主要部分组成：
 
    [线路变换阶段]
    transform_circuit(circuit)
-   -> DD: 在空闲窗口插桩解耦脉冲序列（保留原 label）
+   -> DD: 在空闲窗口插桩解耦脉冲序列（保留原线路为 "dd_raw" 基线）
    -> ZNE: 对每个变体按 scale_factors 折叠 CZ 门生成变体
-      （label 覆盖为 original/scaled）
+      （label 为技术原生的 "zne_s<achieved>"）
 
    [硬件执行]
    原始线路 + 噪声放大变体 + 校准线路
@@ -506,38 +506,55 @@ QEM 模块与作业引擎（``job_engine``）集成，通过作业提交参数 `
 
 .. code-block:: text
 
-   qem_options = job_data.get("qem_options")
-   -> MitigationManager().configure(qem_options)  # 配置技术实例
-   -> validate_device(device_configs)  # 设备能力校验
-   -> needs_calibration()  # 是否需要校准
-   -> get_calibration_circuits()  # 生成校准线路（REM）
-   -> _run_calibration_circuits()  # 通过 driver 执行校准线路
-   -> process_calibration_results()  # 构建混淆矩阵并缓存
-   -> driver.run()  # 执行原始线路
-   -> _apply_zne_circuit_transform()  # ZNE CZ 三倍折叠变体
-   -> driver.run()  # 执行噪声放大变体
-   -> postprocess_results(variant_results)  # DD → REM → ZNE 级联后处理
+    qem_options = job_data.get("qem_options")
+    -> MitigationManager().configure(qem_options)  # 配置技术实例
+    -> validate_device(device_configs)  # 设备能力校验
+    -> needs_calibration()  # 是否需要校准
+    -> get_calibration_circuits()  # 生成校准线路（REM）
+    -> _run_calibration_circuits()  # 通过 driver 执行校准线路
+    -> process_calibration_results()  # 构建混淆矩阵并缓存
+    -> driver.run()  # 执行原始线路
+    -> transform_circuit(circuit)  # 线路变换（DD 插桩 + ZNE 折叠变体）
+    -> _run_mitigation_variants()  # 通过 driver 执行各变体线路
+    -> postprocess_results(variant_results)  # DD → REM → ZNE 级联后处理
+
+``_run_mitigation_variants`` 逐个执行 ``transform_circuit`` 产出的变体：
+与已执行原线路门序列完全相同的变体（ZNE scale-1、DD 的 ``dd_raw``
+基线）直接复用原线路计数，不产生额外硬件开销；其余变体（DD 插桩
+线路、ZNE 各倍率折叠线路）各执行一次并按变体 label 收集结果。单个
+变体执行失败时跳过该点，后处理阶段自然降级（可信点不足时 ZNE 回退
+原始结果）。
 
 作业提交示例：
 
 .. code-block:: python
 
-   job_info = {
-       "dry_run": False,
-       "backend": "quafu",
-       "qem_options": {
-           "readout": {"enabled": True, "calibration_shots": 8192},
-           "zne": {
-               "enabled": True,
-               "scale_factors": [1, 3, 5],
-               "extrapolation_method": "polynomial",
-               "polynomial_degree": 1,
-           },
-       },
-       "shots": 1000,
-   }
+    job_info = {
+        "dry_run": False,
+        "backend": "quafu",
+        "qem_options": {
+            "readout": {"enabled": True, "calibration_shots": 8192},
+            "zne": {
+                "enabled": True,
+                "scale_factors": [1, 2, 3],
+                "extrapolation_method": "polynomial",
+                "polynomial_degree": 1,
+            },
+        },
+        "shots": 1000,
+    }
 
-ZNE 变体线路的 label 经 ``MitigationManager.transform_circuit`` 后会被
-覆盖为 ``original``（scale_factor == 1）或 ``scaled``（其余），作业引擎
-据此在 ``variant_results`` 中组织 ``{"original": ..., "scaled": ...}``
-供后处理使用。
+ZNE 变体线路的 label 由 ``ZNEMitigation.transform_circuit`` 生成，
+形如 ``zne_s<achieved>``（如 ``zne_s1`` / ``zne_s2`` / ``zne_s3``），
+其中 ``<achieved>`` 为实际达成的噪声倍率（部分折叠受门数整除限制，
+请求倍率 2 在 19 个 CZ 的线路上实际达成 1.94737）。作业引擎据此在
+``variant_results`` 中按 label 组织各变体计数供后处理使用；DD 启用
+时额外产出 ``dd_raw``（原线路基线）与 ``dd_applied``（插桩线路）两
+个 label，最终结果优先取 ``dd_applied``，DD+ZNE 组合时 ZNE 在 DD
+插桩线路的各倍率变体上外推。
+
+``qem_options`` 在作业提交时经 ``MitigationManager.build_qem_options_schema``
+做严格校验：顶层键必须是已注册技术名（``readout`` / ``zne`` / ``dd``
+及 legacy 别名 ``rem``），技术配置须符合各技术声明的
+``qem_options_schema``；未知技术名或字段在提交时即被拒绝（HTTP 400），
+而非执行期静默跳过。

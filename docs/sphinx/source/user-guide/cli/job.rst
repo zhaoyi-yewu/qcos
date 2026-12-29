@@ -21,7 +21,8 @@
                               [--driver-options DRIVER_OPTIONS] [--transpiler TRANSPILER]
                               [--transpiler-options TRANSPILER_OPTIONS]
                               [--profiling [{all,code,queuing,scheduling,driver:parse,driver:transpile,driver:run,machine} ...]]
-                              [--callbacks CALLBACKS] [-D] [--qec-options QEC_OPTIONS] -f SOURCE_CODE_FILES [SOURCE_CODE_FILES ...]
+                              [--callbacks CALLBACKS] [-D] [--qec-options QEC_OPTIONS]
+                              [--qem-options QEM_OPTIONS] -f SOURCE_CODE_FILES [SOURCE_CODE_FILES ...]
 
    Submit job.
 
@@ -71,10 +72,14 @@
                            dummy/cmss_qubo: none
      --profiling [{all,code,queuing,scheduling,driver:parse,driver:transpile,driver:run,machine} ...]
                            Profiling types: all,code,queuing,scheduling,driver:parse,driver:transpile,driver:run,machine
-     --qec-options QEC_OPTIONS
-                           Set qec options
-     --callbacks CALLBACKS
-                           Callbacks list
+      --qec-options QEC_OPTIONS
+                            Set qec options
+      --qem-options QEM_OPTIONS
+                            Error mitigation options (JSON string), e.g.
+                            '{"zne": {"enabled": true, "scale_factors": [1, 2, 3]}}'.
+                            Techniques: readout, zne, dd
+      --callbacks CALLBACKS
+                            Callbacks list
      -D, --dry-run         Dry run
      -f SOURCE_CODE_FILES [SOURCE_CODE_FILES ...], --source-code-file SOURCE_CODE_FILES [SOURCE_CODE_FILES ...]
                            Source code files (space-separated, at least one required)
@@ -334,7 +339,17 @@ Qiskit Aer 独立环境进行理想态矢模拟，直接从 OpenQASM 2.0 源码�
    qcos-cli submit-job --code-type qasm2 --shots 100 --backend stim --transpiler-options '{"enable_mapping": false}' --qec-options '{"qec_code": "shor", "error_inject": {"error_type": "x_error", "noise_prob": 0.05}}' -f ./samples/qasm/2.0/simple-qasm-1-bit.qasm
    qcos-cli submit-job --code-type qasm2 --shots 100 --backend stim --transpiler-options '{"enable_mapping": false}' --qec-options '{"qec_code": "shor", "error_inject": {"error_type": "y_error", "noise_prob": 0.02}}' -f ./samples/qasm/2.0/simple-qasm-1-bit.qasm
    qcos-cli submit-job --code-type qasm2 --shots 100 --backend stim --transpiler-options '{"enable_mapping": false}' --qec-options '{"qec_code": "shor", "error_inject": {"error_type": "z_error", "noise_prob": 0.03}}' -f ./samples/qasm/2.0/simple-qasm-1-bit.qasm
-   qcos-cli submit-job --code-type qasm2 --shots 100 --backend stim --transpiler-options '{"enable_mapping": false}' --qec-options '{"qec_code": "shor", "error_inject": {"error_type": "random", "noise_prob": 0.01}}' -f ./samples/qasm/2.0/simple-qasm-1-bit.qasm
+    qcos-cli submit-job --code-type qasm2 --shots 100 --backend stim --transpiler-options '{"enable_mapping": false}' --qec-options '{"qec_code": "shor", "error_inject": {"error_type": "random", "noise_prob": 0.01}}' -f ./samples/qasm/2.0/simple-qasm-1-bit.qasm
+
+- 量子错误缓解 (QEM) — 详见 :doc:`/user-guide/cli/qem`
+
+.. code-block:: shell
+
+   # 启用 ZNE（倍率 1/2/3，一阶多项式外推）
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu_dongling --qem-options '{"zne": {"enabled": true, "scale_factors": [1, 2, 3]}}' -f ./samples/qasm/2.0/simple-qasm.qasm
+
+   # 启用 REM + ZNE 级联
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu_dongling --qem-options '{"readout": {"enabled": true, "calibration_shots": 8192}, "zne": {"enabled": true, "scale_factors": [1, 2, 3]}}' -f ./samples/qasm/2.0/simple-qasm.qasm
 
 
 更新作业

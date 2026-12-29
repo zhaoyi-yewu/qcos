@@ -42,7 +42,10 @@
 
 ### 修复问题
 
-- 无
+- 修复作业引擎 QEM 执行链：ZNE 变体此前硬编码为 CZ 三倍折叠
+  （scale_factors 等配置不生效），DD 插桩未接入作业通路；现改为
+  经 transform_circuit 按配置生成并执行全部变体，变体标签对齐
+  zne_s<achieved> 协议
 
 ### 移除内容
 

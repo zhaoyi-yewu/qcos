@@ -10,8 +10,11 @@ QCOS 提供读出错误缓解（REM）、零噪声外推（ZNE）和动力学解
 
    - QEM 通过作业提交参数 ``qem_options`` 启用，作用于真实量子后端
      （如 ``quafu``、``cetc_baihua`` 等超导设备）
-   - ``qcos-cli`` 命令行当前暂未暴露 ``--qem-options`` 参数，
-     错误缓解需通过 :doc:`/user-guide/sdk` 的 ``submit_job(qem_options=...)`` 启用
+   - 启用方式：``qcos-cli submit-job`` 的 ``--qem-options`` 参数
+     （见 :doc:`/user-guide/cli/qem`），或
+     :doc:`/user-guide/sdk` 的 ``submit_job(qem_options=...)``
+   - 提交时服务端会对 ``qem_options`` 做严格校验，未知技术名或未知
+     字段将被拒绝
    - 三种策略的算法细节与级联顺序详见 :doc:`/design/module-design/qem`
 
 QEM 执行流程
@@ -71,9 +74,17 @@ REM 通过校准每个量子比特的混淆矩阵并施加伪逆校正，修正�
        },
    )
 
-   job_id = json.loads(text)["result"]["job_id"]
-   # 等待作业完成后获取缓解后的结果
-   status_code, reason, text, result = client.get_job_results(job_id)
+    job_id = json.loads(text)["result"]["job_id"]
+    # 等待作业完成后获取缓解后的结果
+    status_code, reason, text, result = client.get_job_results(job_id)
+
+命令行等价用法（``submit-job --qem-options``）：
+
+.. code-block:: bash
+
+   qcos-cli submit-job --code-type qasm --shots 1024 --backend quafu_dongling \
+       --qem-options '{"readout": {"enabled": true, "calibration_shots": 8192}}' \
+       -f ./samples/qasm/2.0/simple-qasm.qasm
 
 零噪声外推（ZNE）
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
