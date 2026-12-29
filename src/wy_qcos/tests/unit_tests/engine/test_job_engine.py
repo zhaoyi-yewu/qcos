@@ -22,12 +22,16 @@ from datetime import datetime
 from unittest.mock import MagicMock, Mock, call, patch
 
 from wy_qcos.common.constant import Constant
+from wy_qcos.common.cmss.base_operation import OperationType
+from wy_qcos.common.cmss.gate_operation import GateOperation
+from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit
 from wy_qcos.driver.driver_base import DriverBase
 from wy_qcos.driver.dummy.driver_dummy import DriverDummy
 from wy_qcos.engine.job_engine import (
     _prepare_wirecut_batch_data,
     _resolve_driver_task_timeout,
     _run_code,
+    _run_mitigation_variants,
     attach_fidelity_benchmark,
     counts_to_probs,
     create_src_code_info,
@@ -62,6 +66,7 @@ from wy_qcos.engine.job_engine import (
     update_src_code_info,
 )
 from wy_qcos.engine.job_engine import SourceCodeInfo
+from wy_qcos.qem.mitigation_manager import MitigationManager
 from wy_qcos.transpiler.transpiler_base import TranspilerBase
 
 
@@ -2477,3 +2482,211 @@ class TestFlowRunDriverBatchTimeout:
         job_info = {"data": {"job_id": "test-job-4"}}
         with pytest.raises(RuntimeError, match="batch error"):
             flow_run_driver_batch(job_info, driver, [])
+
+
+class TestRunMitigationVariants:
+    """Test _run_mitigation_variants (QEM variant execution)."""
+
+    JOB_ID = "00000000-0000-4000-8000-000000000009"
+    ORIGINAL_COUNTS = {"00": 600, "11": 400}
+
+    @staticmethod
+    def _make_cz_ops(num_cz=2, num_qubits=2):
+        qc = QuantumCircuit(num_qubits)
+        for _ in range(num_cz):
+            qc.append(
+                GateOperation(
+                    "cz",
+                    targets=[0, 1],
+                    operation_type=(
+                        OperationType.DOUBLE_QUBIT_OPERATION.value
+                    ),
+                )
+            )
+        return qc.get_operations()
+
+    def _make_context(self, ops):
+        job_info = {
+            "data": {
+                "job_id": self.JOB_ID,
+                "shots": 100,
+                "dry_run": False,
+            },
+            "device": {"configs": {"basis_gates": ["cz", "h"]}},
+        }
+        data = {
+            "index": "job-0",
+            "source_code": "",
+            "transpile_results": ops,
+        }
+        return job_info, data
+
+    def test_zne_reuses_scale1_and_executes_scaled(self):
+        """ZNE scale-1 reuses the original counts.
+
+        Only scaled variants hit the driver.
+        """
+        ops = self._make_cz_ops(num_cz=2)
+        job_info, data = self._make_context(ops)
+        mgr = MitigationManager()
+        mgr.configure({
+            "zne": {"enabled": True, "scale_factors": [1, 2, 3]},
+        })
+
+        driver = Mock()
+        driver.get_results.side_effect = (
+            lambda job_id, index: {"00": 500, "11": 500}
+        )
+
+        results = _run_mitigation_variants(
+            mgr,
+            driver,
+            job_info,
+            data,
+            2,
+            DriverBase.DATA_TYPE_GATE_SEQUENCE,
+            self.ORIGINAL_COUNTS,
+            None,
+        )
+
+        # 2 CZ gates: scale-2 folds one gate, scale-3 triples both ->
+        # exactly 2 extra driver passes; scale-1 is signature-identical
+        # to the executed original and must reuse its counts.
+        assert driver.run.call_count == 2
+        assert results["zne_s1"] is self.ORIGINAL_COUNTS
+        assert "zne_s2" in results
+        assert "zne_s3" in results
+        variant_indexes = [
+            c.args[2]["index"] for c in driver.run.call_args_list
+        ]
+        assert "job-0_qem_zne_s2" in variant_indexes
+        assert "job-0_qem_zne_s3" in variant_indexes
+
+    def test_readout_only_reuses_original(self):
+        """REM only transforms nothing: zero extra driver passes."""
+        ops = self._make_cz_ops(num_cz=1)
+        job_info, data = self._make_context(ops)
+        mgr = MitigationManager()
+        mgr.configure({"readout": {"enabled": True}})
+
+        driver = Mock()
+
+        results = _run_mitigation_variants(
+            mgr,
+            driver,
+            job_info,
+            data,
+            2,
+            DriverBase.DATA_TYPE_GATE_SEQUENCE,
+            self.ORIGINAL_COUNTS,
+            None,
+        )
+
+        assert driver.run.call_count == 0
+        assert results == {"original": self.ORIGINAL_COUNTS}
+
+    def test_failed_variant_is_skipped(self):
+        """A variant whose driver.run raises is skipped.
+
+        The rest of the points survive and post-processing degrades
+        gracefully.
+        """
+        ops = self._make_cz_ops(num_cz=2)
+        job_info, data = self._make_context(ops)
+        mgr = MitigationManager()
+        mgr.configure({
+            "zne": {"enabled": True, "scale_factors": [1, 2, 3]},
+        })
+
+        driver = Mock()
+        driver.run.side_effect = Exception("backend boom")
+
+        results = _run_mitigation_variants(
+            mgr,
+            driver,
+            job_info,
+            data,
+            2,
+            DriverBase.DATA_TYPE_GATE_SEQUENCE,
+            self.ORIGINAL_COUNTS,
+            None,
+        )
+
+        # both scaled variants failed -> only the reused scale-1 point
+        assert results == {"zne_s1": self.ORIGINAL_COUNTS}
+
+    def test_no_transpile_results_returns_original(self):
+        job_info, data = self._make_context(None)
+        mgr = MitigationManager()
+        mgr.configure({"zne": {"enabled": True}})
+
+        driver = Mock()
+
+        results = _run_mitigation_variants(
+            mgr,
+            driver,
+            job_info,
+            data,
+            2,
+            DriverBase.DATA_TYPE_GATE_SEQUENCE,
+            self.ORIGINAL_COUNTS,
+            None,
+        )
+
+        assert driver.run.call_count == 0
+        assert results == {"original": self.ORIGINAL_COUNTS}
+
+    @patch("wy_qcos.engine.job_engine.post_run")
+    @patch("wy_qcos.engine.job_engine.format_run_results")
+    def test_driver_run_qem_zne_end_to_end(
+        self, mock_format_run_results, mock_post_run
+    ):
+        """driver_run with qem_options end-to-end.
+
+        Executes the original plus the scaled variants and returns the
+        extrapolated results with the mitigation metadata attached.
+        """
+        mock_format_run_results.return_value = {
+            "results": dict(self.ORIGINAL_COUNTS)
+        }
+        mock_post_run.return_value = None
+
+        driver = Mock()
+        driver.get_default_data_type.return_value = (
+            DriverBase.DATA_TYPE_GATE_SEQUENCE
+        )
+        driver.get_results.side_effect = (
+            lambda job_id, index: {"00": 500, "11": 500}
+        )
+
+        job_info = {
+            "data": {
+                "job_id": self.JOB_ID,
+                "shots": 100,
+                "dry_run": False,
+                "qem_options": {
+                    "zne": {"enabled": True, "scale_factors": [1, 2, 3]},
+                },
+            },
+            "device": {"configs": {"basis_gates": ["cz", "h"]}},
+        }
+        data = {
+            "index": "job-0",
+            "source_code": "",
+            "transpile_results": self._make_cz_ops(num_cz=2),
+        }
+
+        result = driver_run.fn(job_info, driver, 2, data)
+
+        # original execution + zne_s2 + zne_s3 variant executions
+        assert driver.run.call_count == 3
+        assert driver.get_results.call_count == 2
+        # extrapolated distribution replaced the raw results
+        assert isinstance(result["results"], dict)
+        assert set(result["results"].keys()) == {"00", "11"}
+        # mitigation metadata recorded for auditability
+        mitigation = result["metadata"]["mitigation"]
+        assert "zne" in mitigation["techniques_applied"]
+        zne_meta = mitigation["pipeline_steps"][-1]["metadata"]
+        assert zne_meta["applied"] is True
+        assert zne_meta["scale_factors"] == [1.0, 2.0, 3.0]

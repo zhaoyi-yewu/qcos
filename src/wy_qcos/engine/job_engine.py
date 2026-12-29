@@ -492,24 +492,94 @@ def _run_calibration_circuits(driver, transpiler, job_info, cal_circuits):
     return calibration_results
 
 
-def _apply_zne_circuit_transform(transpile_results):
-    """Apply ZNE CZ-tripling to transpiled gate sequence.
+def _run_mitigation_variants(
+    mitigation_mgr,
+    driver,
+    job_info,
+    data,
+    num_qubits,
+    data_type,
+    original_counts,
+    qec_options,
+):
+    """Execute the mitigation manager's circuit variants on the driver.
+
+    Variants whose gate list is identical to the already-executed
+    original circuit (ZNE scale-1, the DD raw baseline) reuse the
+    original counts, so no extra hardware pass is spent on them.  Each
+    remaining variant (DD-pulsed circuit, ZNE noise-scaled circuits)
+    is submitted under a suffixed index; a failed variant is skipped so
+    the post-processing degrades gracefully (the ZNE technique falls
+    back to the raw result when fewer than two trustworthy points
+    remain).
 
     Args:
-        transpile_results: List of transpiled gate operations.
+        mitigation_mgr: Configured MitigationManager.
+        driver: Initialized driver instance.
+        job_info: Job info dict.
+        data: Per-circuit data dict with "index"/"transpile_results".
+        num_qubits: Number of qubits of the executed circuit.
+        data_type: Driver data type.
+        original_counts: Counts of the already-executed original circuit.
+        qec_options: QEC options to pass through to driver.run.
 
     Returns:
-        New gate list with each CZ gate tripled.
+        Dict mapping variant label to counts, ready for
+        MitigationManager.postprocess_results().
     """
-    from wy_qcos.qem.zne_mitigation import apply_zne_cz_tripling
     from wy_qcos.common.cmss.quantum_circuit import QuantumCircuit
 
-    if transpile_results is None:
-        return None
+    transpile_results = data.get("transpile_results")
+    if not transpile_results:
+        return {"original": original_counts}
 
-    qc = QuantumCircuit.from_ir(transpile_results)
-    scaled_qc = apply_zne_cz_tripling(qc)
-    return scaled_qc.get_operations()
+    circuit = QuantumCircuit.from_ir(transpile_results, num_qubits)
+    original_signature = tuple(
+        (op.name, tuple(op.targets or ())) for op in transpile_results
+    )
+
+    job_data = job_info["data"]
+    job_id = job_data["job_id"]
+    shots = job_data.get("shots", Constant.DEFAULT_SHOTS)
+
+    variant_results = {}
+    for variant in mitigation_mgr.transform_circuit(circuit):
+        label = variant["label"]
+        variant_ops = variant["circuit"].get_operations()
+        signature = tuple(
+            (op.name, tuple(op.targets or ())) for op in variant_ops
+        )
+        if signature == original_signature:
+            # Identical to the executed original circuit (ZNE scale-1
+            # or the DD raw baseline): reuse its counts.
+            variant_results[label] = original_counts
+            continue
+        variant_index = f"{data['index']}_qem_{label}"
+        variant_data = {
+            "index": variant_index,
+            "source_code": data.get("source_code", ""),
+            "transpile_results": variant_ops,
+        }
+        try:
+            driver.run(
+                job_id,
+                num_qubits,
+                variant_data,
+                data_type=data_type,
+                shots=shots,
+                qec_options=qec_options,
+            )
+            variant_counts = driver.get_results(job_id, variant_index)
+        except Exception as exc:
+            logger.warning(
+                "Mitigation variant '{}' execution failed: {}",
+                label,
+                exc,
+            )
+            continue
+        if variant_counts:
+            variant_results[label] = variant_counts
+    return variant_results
 
 
 @task(persist_result=False)
@@ -542,6 +612,9 @@ def driver_run(job_info, driver, num_qubits, data, transpiler=None):
         mitigation_metadata = None
 
         if qem_options and not dry_run:
+            if isinstance(qem_options, dict) and "auto" in qem_options:
+                logger.info("Auto QEM is not supported; running raw")
+                qem_options = {}
             mitigation_mgr = MitigationManager()
             mitigation_mgr.configure(qem_options)
 
@@ -637,40 +710,20 @@ def driver_run(job_info, driver, num_qubits, data, transpiler=None):
         if mitigation_mgr and mitigation_mgr.has_enabled():
             original_counts = run_results.get("results")
             if original_counts and isinstance(original_counts, dict):
-                variant_results = {"original": original_counts}
-
-                zne_tech = mitigation_mgr.get_technique("zne")
-                if zne_tech and zne_tech.enabled and not dry_run:
-                    try:
-                        scaled_ops = _apply_zne_circuit_transform(
-                            data.get("transpile_results")
-                        )
-                        if scaled_ops is not None:
-                            scaled_data = {
-                                "index": f"{data['index']}_zne_scaled",
-                                "source_code": data.get("source_code", ""),
-                                "transpile_results": scaled_ops,
-                            }
-                            driver.run(
-                                job_id,
-                                num_qubits,
-                                scaled_data,
-                                data_type=data_type,
-                                shots=shots,
-                                qec_options=qec_options,
-                            )
-                            scaled_counts = driver.get_results(
-                                job_id, scaled_data["index"]
-                            )
-                            if scaled_counts:
-                                variant_results["scaled"] = scaled_counts
-                                logger.info(
-                                    "ZNE scaled circuit executed successfully"
-                                )
-                    except Exception as exc:
-                        logger.warning(
-                            "ZNE scaled circuit execution failed: {}", exc
-                        )
+                # Execute every circuit variant the manager requests
+                # (DD-pulsed circuits, ZNE noise-scaled circuits);
+                # variants identical to the already-executed original
+                # circuit reuse its counts (zero extra hardware passes).
+                variant_results = _run_mitigation_variants(
+                    mitigation_mgr,
+                    driver,
+                    job_info,
+                    data,
+                    num_qubits,
+                    data_type,
+                    original_counts,
+                    qec_options,
+                )
 
                 mitigated_output = mitigation_mgr.postprocess_results(
                     variant_results,
@@ -680,16 +733,34 @@ def driver_run(job_info, driver, num_qubits, data, transpiler=None):
 
                 mitigated_counts = mitigated_output.get("results", {})
                 if isinstance(mitigated_counts, dict):
-                    first_key = next(iter(mitigated_counts), None)
-                    if first_key and isinstance(
-                        mitigated_counts[first_key], dict
-                    ):
-                        best_result = next(iter(mitigated_counts.values()))
+                    # Prefer explicit result entries over positional
+                    # lookup: the DD-pulsed circuit ("dd_applied") wins
+                    # over its raw baseline ("dd_raw", kept only for
+                    # comparison in mitigation_metadata), and the ZNE
+                    # "extrapolated" distribution overrides everything
+                    # it appears in.  Fall back to the first dict entry
+                    # (e.g. REM-only: {"original": corrected counts})
+                    # or to the whole dict when it is a plain counts map.
+                    best_result = None
+                    for key in ("extrapolated", "dd_applied"):
+                        value = mitigated_counts.get(key)
+                        if isinstance(value, dict):
+                            best_result = value
+                            break
+                    if best_result is None:
+                        first_value = next(
+                            iter(mitigated_counts.values()), None
+                        )
+                        if isinstance(first_value, dict):
+                            best_result = first_value
+                    if best_result is not None:
                         run_results["results"] = best_result
-                    elif first_key and isinstance(
-                        mitigated_counts[first_key], int
-                    ):
-                        run_results["results"] = mitigated_counts
+                    else:
+                        first_key = next(iter(mitigated_counts), None)
+                        if first_key and isinstance(
+                            mitigated_counts[first_key], int
+                        ):
+                            run_results["results"] = mitigated_counts
 
                 mitigation_metadata = mitigated_output.get(
                     "mitigation_metadata"
