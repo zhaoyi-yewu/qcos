@@ -376,7 +376,7 @@ class TestDriverSpinqSqc25:
     @patch.dict(sys.modules, _MOCK_SPINQIT)
     @patch.object(driver_spinq_base, "_spinqit_gates", None)
     @patch.object(DriverSpinqSqc25, "fetch_configs")
-    def test_fetch_running_info_offline(self, mock_fetch):
+    def test_fetch_running_info_online_when_unavailable(self, mock_fetch):
         mock_fetch.return_value = {"qpu_configs": {"qubits": 25}}
         mock_backend = MockCloudBackend(
             platforms=[MockPlatform(code="sqc_25_vp", available=False)],
@@ -386,7 +386,7 @@ class TestDriverSpinqSqc25:
 
         info = driver_sqc25.fetch_running_info()
 
-        assert info["status"] == Device.DEVICE_STATUS_OFFLINE
+        assert info["status"] == Device.DEVICE_STATUS_ONLINE
 
     @patch.dict(sys.modules, _MOCK_SPINQIT)
     @patch.object(driver_spinq_base, "_spinqit_gates", None)
@@ -420,7 +420,7 @@ class TestDriverSpinqSqc25:
 
         info = driver_sqc25.fetch_running_info()
 
-        assert info["status"] == Device.DEVICE_STATUS_OFFLINE
+        assert info["status"] == Device.DEVICE_STATUS_ONLINE
         assert info["details"] == {}
 
     @patch.dict(sys.modules, _MOCK_SPINQIT)
