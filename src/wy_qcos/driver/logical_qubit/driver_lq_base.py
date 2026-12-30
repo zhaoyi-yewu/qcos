@@ -19,6 +19,7 @@ import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+import numpy as np
 from loguru import logger
 from lqcloud import LQCloudProvider, QuantumCircuit
 from schema import And, Optional, Or, Schema
@@ -271,9 +272,9 @@ class DriverLogicalQubitBase(DriverGateBase):
             if operation.arg_value:
                 if gate_name == "u2":
                     method_mapping[gate_name](
+                        np.pi / 2,
                         operation.arg_value[0],
                         operation.arg_value[1],
-                        0,
                         operation.targets[0],
                     )
                 elif gate_name == "u3" or gate_name == "u":
@@ -285,9 +286,9 @@ class DriverLogicalQubitBase(DriverGateBase):
                     )
                 elif gate_name == "u1":
                     method_mapping[gate_name](
+                        0,
+                        0,
                         operation.arg_value[0],
-                        0,
-                        0,
                         operation.targets[0],
                     )
                 else:
@@ -409,14 +410,12 @@ class DriverLogicalQubitBase(DriverGateBase):
             qubit_name = str(idx)
             coordinate = qubit_coordinates.get(qubit_name) or []
             if len(coordinate) >= 2:
-                qubit_data.update(
-                    {
-                        "qubit_name": qubit_name,
-                        "pos_x": coordinate[0],
-                        "pos_y": coordinate[1],
-                        "pos_z": 1,
-                    }
-                )
+                qubit_data.update({
+                    "qubit_name": qubit_name,
+                    "pos_x": coordinate[0],
+                    "pos_y": coordinate[1],
+                    "pos_z": 1,
+                })
             fidelity_1q_values_list.append(qubit_data)
 
         device_running_info["details"] = {}
@@ -501,11 +500,6 @@ class DriverLogicalQubitBase(DriverGateBase):
                 default_layout[i] = i
             default_layout_dict = {f"{job_id}": default_layout}
             final_layout = default_layout_dict
-        else:
-            values = next(iter(final_layout.values()))
-            self.initial_layout = []
-            for key, value in values.items():
-                self.initial_layout.append(value)
         phys_to_logical = self._phys_to_logical(final_layout)
 
         self.set_progress_by_task(self.TASK_STAGE_START)

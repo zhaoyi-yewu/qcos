@@ -50,7 +50,7 @@
 | 玻色量子-天工100 光量子伊辛机驱动 | 玻色量子 | DriverTiangong100 | 0.0.1 | 光量子 | 100 | cmss_qubo | × | 玻色量子-天工100 光量子伊辛机驱动 |
 | 玻色量子-天工1000光量子伊辛机驱动-V2 | 玻色量子 | DriverTiangong1000V2 | 0.0.1 | 光量子 | 1000 | dummy | √ | 玻色量子-天工1000光量子伊辛机驱动-V2 |
 | 玻色量子-天工550光量子伊辛机驱动-V2 | 玻色量子 | DriverTiangong550V2 | 0.0.1 | 光量子 | 550 | dummy | √ | 玻色量子-天工550光量子伊辛机驱动-V2 |
-| 逻辑比特 AGate-100 超导驱动 | 逻辑比特 | DriverLqAGate100 | 0.0.1 | 超导 | 101 | cmss | √ | 逻辑比特 AGate-100 超导驱动 |
+| 逻辑比特 AGate-100 超导驱动 | 逻辑比特 | DriverLqAGate100 | 0.0.1 | 超导 | 100 | cmss | √ | 逻辑比特 AGate-100 超导驱动 |
 | 逻辑比特 MQ02 超导脉冲驱动 | 逻辑比特 | DriverLqMQ02Pulse | 0.0.1 | 超导 | 17 | cmss | √ | 逻辑比特 MQ02 超导脉冲驱动 |
 | 逻辑比特 MQ02 超导驱动 | 逻辑比特 | DriverLqMQ02 | 0.0.1 | 超导 | 24 | cmss | √ | 逻辑比特 MQ02 超导驱动 |
 | 逻辑比特 QZ01-repetition_code 超导驱动 | 逻辑比特 | DriverLqQZ01RepetitionCode | 0.0.1 | 超导 | 17 | cmss | √ | 逻辑比特 QZ01-repetition_code 超导驱动 |
