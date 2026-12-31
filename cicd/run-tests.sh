@@ -431,9 +431,16 @@ function print_report {
   fi
 }
 
-# active venv if sandbox venv exists
+# active venv if sandbox venv exists, otherwise fall back to the
+# project venv in dev environments
 if [ -f "/var/lib/qcos/venv/sandbox/bin/activate" ]; then
   source /var/lib/qcos/venv/sandbox/bin/activate
+elif [ -x "${TOP_DIR}/.venv/bin/python3" ]; then
+  # prepend the project venv bin so python3 resolves to it; do not
+  # source activate because a copied venv keeps stale absolute paths
+  # inside its activate script
+  export PATH="${TOP_DIR}/.venv/bin:${PATH}"
+  export VIRTUAL_ENV="${TOP_DIR}/.venv"
 fi
 mkdir -p ${QCOS_REPORT_DIR} ${QCOS_CLIENT_REPORT_DIR}
 run_tests
