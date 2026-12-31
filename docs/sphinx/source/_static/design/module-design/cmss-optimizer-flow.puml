@@ -1,0 +1,29 @@
+@startuml
+title 线路优化流程图
+
+skinparam ActivityBackgroundColor #dbe7fb
+skinparam ActivityBorderColor #0066cc
+skinparam ArrowColor #0066cc
+
+start
+:输入操作序列(IR);
+if (optimization_level 为 0?) then (是)
+  :不做优化, 原样返回;
+  stop
+endif
+:删除 id 门;
+:暂存 measure 门;
+if (并行线程数大于 1?) then (是)
+  :按拓扑层把操作序列切分成若干段;
+  :各线程对各自的段独立执行串行优化;
+  :按拓扑顺序合并各段的优化结果;
+else (否)
+  :把操作序列转换为 DAG;
+  repeat
+    :按优化级别依次执行 pass 列表;
+  repeat while (一轮结束后门数仍在减少, 且未启用快速模式?) is (是) not (否)
+endif
+:把 measure 门追加到线路末尾;
+:输出优化后的操作序列;
+stop
+@enduml

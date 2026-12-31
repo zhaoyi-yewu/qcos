@@ -1,0 +1,37 @@
+@startuml
+title 映射与路由流程图
+
+skinparam ActivityBackgroundColor #dbe7fb
+skinparam ActivityBorderColor #0066cc
+skinparam ArrowColor #0066cc
+
+start
+:输入逻辑门序列;
+:分离 measure 门;
+if (逻辑比特编号稀疏?) then (是)
+  :逻辑比特稠密化;
+endif
+if (含两比特门?) then (否)
+  :全单比特门直接映射\n(按 target_bits 或保真度选位);
+else (是)
+  if (指定了 initial_l2p?) then (是)
+    :按输入电路的逻辑编号重排 initial_l2p;
+  else (否)
+    if (耦合图为单个连通分量?) then (是)
+      if (layout_method 为 vf2_layout?) then (是)
+        :VF2 完美嵌入;
+      endif
+      :DenseLayout 选区域 + SABRE 精化\n(VF2 未找到完美嵌入时回退);
+    else (否)
+      :多连通分量映射:\n逻辑分量拆分 -> 容量分配\n-> 分量内布局 -> 合并校验;
+    endif
+  endif
+  :SABRE 路由循环\n(前沿层 + 扩展集启发式选择 SWAP);\n卡死时回退到最短路径插入;
+endif
+:measure 追加到末尾并转为物理编号;
+if (做过稠密化?) then (是)
+  :映射还原为原始逻辑编号;
+endif
+:输出物理门序列、初始映射与最终映射;
+stop
+@enduml

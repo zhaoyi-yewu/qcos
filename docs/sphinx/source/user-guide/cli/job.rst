@@ -272,7 +272,7 @@ Qiskit Aer 独立环境进行理想态矢模拟，直接从 OpenQASM 2.0 源码�
        -f ./samples/qasm/2.0/simple-qasm.qasm \
        --backend spinq_rpc \
        --transpiler cmss \
-       --transpiler-options '{"sc_mapping_options": {"routing_algorithm": "sabre", "sabre_extention_size": 20, "sabre_weight": 0.5, "sabre_decay": 0.001}}'
+       --transpiler-options '{"sc_mapping_options": {"routing_algorithm": "sabre", "sabre_extension_size": 20, "sabre_weight": 0.5, "sabre_decay": 0.001}}'
 
 - 国基量子
 
