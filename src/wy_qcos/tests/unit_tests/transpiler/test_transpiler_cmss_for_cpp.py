@@ -77,7 +77,7 @@ class TestTranspilerHighPerformanceCmss:
             for actual, expected in zip(basis_gate_list, ir_ops)
         )
         assert mapping_dict is None
-        assert final_layout_dict is None
+        assert final_layout_dict == []
 
     def test_transpile_skips_core_logic_via_update_transpiler_options(self):
         """运行时通过 update_transpiler_options 关闭转译器同样生效."""
@@ -94,7 +94,7 @@ class TestTranspilerHighPerformanceCmss:
             for actual, expected in zip(basis_gate_list, ir_ops)
         )
         assert mapping_dict is None
-        assert final_layout_dict is None
+        assert final_layout_dict == []
 
     def test_transpile_skip_keeps_multi_circuit_order(self):
         """关闭转译器时多电路解析结果按原始顺序拼接透传."""
@@ -118,10 +118,10 @@ class TestTranspilerHighPerformanceCmss:
             for actual, expected in zip(basis_gate_list, expected_ops)
         )
         assert mapping_dict is None
-        assert final_layout_dict is None
+        assert final_layout_dict == []
 
     def test_transpile_skip_returns_target_bits_layout(self):
-        """关闭转译器且指定 target_bits 时返回直通 final_layout_dict."""
+        """关闭转译器且指定 target_bits 时原样作为 final_layout 返回."""
         transpiler = TranspilerHighPerformanceCmss(enable_transpiler=False)
         transpiler.update_transpiler_options({"target_bits": [9]})
         parse_result = transpiler.parse({"000": SIMPLE_DATA})
@@ -135,10 +135,10 @@ class TestTranspilerHighPerformanceCmss:
             for actual, expected in zip(basis_gate_list, ir_ops)
         )
         assert mapping_dict is None
-        assert final_layout_dict == {"000": {0: 9}}
+        assert final_layout_dict == [9]
 
-    def test_transpile_skip_target_bits_maps_by_index(self):
-        """直通布局按逻辑比特索引逐一映射到 target_bits 物理比特."""
+    def test_transpile_skip_returns_multi_target_bits_list(self):
+        """关闭转译器时多个 target_bits 原样返回为列表."""
         transpiler = TranspilerHighPerformanceCmss(enable_transpiler=False)
         transpiler.update_transpiler_options({"target_bits": [3, 5]})
         parse_result = transpiler.parse({"job-0": TWO_QUBIT_DATA})
@@ -148,10 +148,10 @@ class TestTranspilerHighPerformanceCmss:
         ir_ops = list(parse_result.values())[0][1]
         assert len(basis_gate_list) == len(ir_ops)
         assert mapping_dict is None
-        assert final_layout_dict == {"job-0": {0: 3, 1: 5}}
+        assert final_layout_dict == [3, 5]
 
-    def test_transpile_skip_empty_target_bits_keeps_layout_none(self):
-        """关闭转译器且 target_bits 为空时 final_layout_dict 仍为 None."""
+    def test_transpile_skip_empty_target_bits_returns_empty_list(self):
+        """关闭转译器且 target_bits 为空时 final_layout 为空列表."""
         transpiler = TranspilerHighPerformanceCmss(enable_transpiler=False)
         transpiler.update_transpiler_options({"target_bits": []})
         parse_result = transpiler.parse({"000": SIMPLE_DATA})
@@ -161,10 +161,10 @@ class TestTranspilerHighPerformanceCmss:
         ir_ops = list(parse_result.values())[0][1]
         assert len(basis_gate_list) == len(ir_ops)
         assert mapping_dict is None
-        assert final_layout_dict is None
+        assert final_layout_dict == []
 
     def test_transpile_skip_target_bits_via_update_transpiler_options(self):
-        """运行时同时关闭转译器并设置 target_bits 同样返回直通布局."""
+        """运行时同时关闭转译器并设置 target_bits 同样原样返回列表."""
         transpiler = TranspilerHighPerformanceCmss()
         transpiler.update_transpiler_options({
             "enable_transpiler": False,
@@ -177,4 +177,4 @@ class TestTranspilerHighPerformanceCmss:
         ir_ops = list(parse_result.values())[0][1]
         assert len(basis_gate_list) == len(ir_ops)
         assert mapping_dict is None
-        assert final_layout_dict == {"111": {0: 4, 1: 2}}
+        assert final_layout_dict == [4, 2]

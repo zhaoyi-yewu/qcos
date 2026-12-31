@@ -133,7 +133,8 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
                 "alias_name": "启用转译器",
                 "description": (
                     "是否执行转译核心流程；设为 False 时跳过优化、映射与"
-                    "门分解，直接透传解析结果且不产生映射信息。"
+                    "门分解，直接透传解析结果，并将 target_bits 原样作为"
+                    "最终布局返回。"
                 ),
             },
             "enable_na_move": {
@@ -171,7 +172,8 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
                 "alias_name": "目标物理比特",
                 "description": (
                     "限制高性能超导映射可使用的物理比特索引列表，"
-                    "仅在启用映射时生效。"
+                    "仅在启用映射时生效；转译器关闭时原样作为最终布局"
+                    "返回。"
                 ),
                 "field_constraints": {
                     "runtime": {
@@ -516,10 +518,14 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
             basis gate list(list): basis gate list by cmss transpiler
             mapping_dict(dict): mapping dict by cmss mapping.
             only for neutral atom now
-            final_layout_dict(dict): final layout dict keyed by job_id;
-            each value maps the logical qubit index to its final physical
-            qubit id after routing (entries with negative physical ids
-            are filtered out).
+            final_layout(dict or list): final layout dict keyed by
+            job_id; each value maps the logical qubit index to its final
+            physical qubit id after routing (entries with negative
+            physical ids are filtered out). The type distinguishes the
+            scenario: dict means the mapping pipeline produced a layout,
+            while a list means the transpiler was disabled and
+            target_bits is passed through as-is (an empty list when
+            target_bits is unset).
         """
         # when the transpiler is disabled, skip the core transpile
         # pipeline (optimize/mapping/decompose) and pass through the
@@ -534,18 +540,14 @@ class TranspilerHighPerformanceCmss(TranspilerBase):
                 for operation in ir_ops
             ]
             logger.debug(f"final basis_gate_list: {basis_gate_list}")
-
-            # target_bits is only used for mapping, so we can skip it
-            # when the transpiler is disabled
+            # when the transpiler is disabled, pass target_bits through
+            # as-is: final_layout is the raw target_bits list (an empty
+            # list when unset); the list type marks the disabled
+            # scenario, while a dict means the mapping pipeline produced
+            # a layout.
             target_bits = self.transpiler_options.get("target_bits", [])
-            if target_bits:
-                key = next(iter(parse_result))
-                final_layout = {}
-                for i in range(len(target_bits)):
-                    final_layout[i] = target_bits[i]
-                final_layout_dict = {key: final_layout}
-                return basis_gate_list, None, final_layout_dict
-            return basis_gate_list, None, None
+            final_layout = target_bits
+            return basis_gate_list, None, final_layout
 
         enable_na_move = self.transpiler_options.get("enable_na_move", False)
         # support cz gate for NARoute

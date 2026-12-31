@@ -26,7 +26,8 @@
 #       -t qcos-compiler:1.5.0 \
 #       --build-arg COMPILER_BASE_IMAGE=qcos-compiler-bc-oe-base:1.5.0 .
 
-ARG COMPILER_BASE_IMAGE=qcos-compiler-bc-oe-base:1.5.0
+# ARG COMPILER_BASE_IMAGE=qcos-compiler-bc-oe-base:1.5.0
+ARG COMPILER_BASE_IMAGE=qcos-compiler-base:1.5.0
 FROM ${COMPILER_BASE_IMAGE}
 
 ARG BUILD_CONTEXT=/tmp/build-context
@@ -57,7 +58,7 @@ RUN set -e && \
     fi && \
     ln -sf libgtest.so.1.8.1 /usr/lib64/libgmock.so.1.8.1 && \
     ln -sf libgtest_main.so.1.8.1 /usr/lib64/libgmock_main.so.1.8.1 && \
-    ${VENV_PATH}/bin/pip install --no-cache-dir cmake && \
+    ${VENV_PATH}/bin/pip install --no-cache-dir cmake setuptools wheel && \
     BUILD_TARGET=high_performance bash ${BUILD_CONTEXT}/src_cpp/transpiler_cpp/build-cpp.sh release rebuild && \
     SKIP_CPP_EXTENSION=1 ${VENV_PATH}/bin/pip install --no-cache-dir --no-build-isolation ${BUILD_CONTEXT} && \
     VENV_TRANSPILER_DIR=$(${VENV_PATH}/bin/python -c \

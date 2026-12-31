@@ -221,6 +221,27 @@ def _full_connect4_topology():
     return FULL_CONNECT4_TOPOLOGY
 
 
+# 501 one-qubit h gates on a single qubit: circuit depth 501 and total
+# gate count 501, both beyond the legacy verifier caps (depth 200 /
+# total gates 500). CMSSVerifier no longer enforces those limits, while
+# QuafuVerifier still rejects this circuit on depth. The compiled output
+# stays below the 5120-char response limit, so the whole cmss
+# verify-then-compile workflow succeeds.
+DEPTH_501_QASM = (
+    'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\ncreg c[2];\n'
+    + "h q[0];\n" * 501
+    + "measure q[0] -> c[0];\n"
+)
+
+# 250 two-qubit cz gates: multi-qubit gate count 250, beyond the legacy
+# 200-gate cap. CMSSVerifier must accept it, QuafuVerifier must reject.
+CZ_250_QASM = (
+    'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\ncreg c[2];\n'
+    + "cz q[0],q[1];\n" * 250
+    + "measure q[0] -> c[0];\n"
+)
+
+
 def _decode_msg(msg: str) -> str:
     """Decode the base64-encoded verifier failure message carried in ``msg``.
 
@@ -727,6 +748,50 @@ class TestCompileQasm:
         assert resp.code == CODE_FAIL
         assert resp.msg == MSG_QASM3_NOT_SUPPORTED
 
+    # --- depth / gate-count caps: cmss unlimited, quarkcircuit capped ---
+
+    def test_cmss_depth_beyond_old_limit_passes(self):
+        # 501 1-qubit gates -> depth 501 (> 200) and total 501 (> 500).
+        # CMSSVerifier must not limit circuit depth or gate count, so the
+        # whole verify-then-compile workflow succeeds.
+        resp = compile_qasm(_valid_request(qasm=DEPTH_501_QASM))
+        assert resp.code == CODE_SUCCESS
+        assert resp.msg == MSG_SUCCESS
+        assert resp.data is not None
+        assert resp.data.compiled is not None
+        assert resp.data.compiled.startswith("OPENQASM 2.0;")
+
+    def test_cmss_gate_count_beyond_old_limit_passes(self):
+        # 250 cz gates -> multi-qubit gate count 250 (> 200) and the
+        # legacy total-gate cap 500 is also exceeded after decomposition.
+        # CMSSVerifier must not limit gate count, so verification passes.
+        resp = compile_qasm(_valid_request(qasm=CZ_250_QASM))
+        assert resp.code == CODE_SUCCESS
+        assert resp.msg == MSG_SUCCESS
+        assert resp.data is not None
+
+    def test_quarkcircuit_depth_beyond_limit_rejected(self):
+        # QuafuVerifier still caps depth at 200: the 501-gate circuit is
+        # rejected with the translated depth failure reason.
+        resp = compile_qasm(
+            _valid_request(compiler="quarkcircuit", qasm=DEPTH_501_QASM)
+        )
+        assert resp.code == CODE_FAIL
+        decoded = _decode_msg(resp.msg)
+        assert "深度校验错误" in decoded
+        assert "超过上限" in decoded
+
+    def test_quarkcircuit_gate_count_beyond_limit_rejected(self):
+        # QuafuVerifier still caps multi-qubit gates at 200: the 250-cz
+        # circuit is rejected with the translated gate-count reason.
+        resp = compile_qasm(
+            _valid_request(compiler="quarkcircuit", qasm=CZ_250_QASM)
+        )
+        assert resp.code == CODE_FAIL
+        decoded = _decode_msg(resp.msg)
+        assert "门数量校验错误" in decoded
+        assert "超过上限" in decoded
+
     def test_qasm3_metadata_rejected_even_with_qasm2_content(self):
         # qasmType=3 is a valid API field value, but the service only
         # supports QASM2.0. The metadata is checked before circuit parsing,
@@ -1214,6 +1279,54 @@ class TestCompileEndpoint:
         data = r.json()
         assert data["code"] == 0
         assert "不能为负数" in _decode_msg(data["msg"])
+
+    def test_post_cmss_depth_beyond_old_limit_passes(self, client):
+        # CMSSVerifier does not limit depth/gate count: a 501-gate
+        # circuit (depth 501, total 501) still compiles successfully.
+        r = client.post(
+            "/compiler/qasm/compile",
+            json=self._body(qasm=DEPTH_501_QASM),
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["code"] == 1
+        assert data["msg"] == MSG_SUCCESS
+        assert data["data"]["compiled"] is not None
+
+    def test_post_cmss_gate_count_beyond_old_limit_passes(self, client):
+        # CMSSVerifier does not limit gate count: 250 cz gates pass.
+        r = client.post(
+            "/compiler/qasm/compile",
+            json=self._body(qasm=CZ_250_QASM),
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["code"] == 1
+        assert data["msg"] == MSG_SUCCESS
+
+    def test_post_quarkcircuit_depth_beyond_limit_rejected(self, client):
+        # QuafuVerifier still caps depth at 200 (control group for the
+        # cmss-unlimited cases above).
+        r = client.post(
+            "/compiler/qasm/compile",
+            json=self._body(compiler="quarkcircuit", qasm=DEPTH_501_QASM),
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["code"] == 0
+        assert "深度校验错误" in _decode_msg(data["msg"])
+
+    def test_post_quarkcircuit_gate_count_beyond_limit_rejected(self, client):
+        # QuafuVerifier still caps multi-qubit gates at 200 (control
+        # group for the cmss-unlimited cases above).
+        r = client.post(
+            "/compiler/qasm/compile",
+            json=self._body(compiler="quarkcircuit", qasm=CZ_250_QASM),
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["code"] == 0
+        assert "门数量校验错误" in _decode_msg(data["msg"])
 
     def test_post_topology_missing_required_field(self, client):
         # topology present but missing singleParam/doubleParam -> pydantic
